@@ -150,6 +150,10 @@ function foundText(entry: ShortlistEntry): string {
     // По товарной группе слов позиции в карточке нет: строка называет группу.
     if (entry.cardGroup !== undefined) return `найден в базе по товарной группе ${entry.cardGroup}`;
     // Категория называет товар, а цены в прайсах нет: честно просим уточнить цену.
+    if (entry.priceNote !== undefined) {
+      const where = entry.categoryConfirmed === true ? 'по категории товара' : 'по товару заявки';
+      return `найден в базе ${where}, ${entry.priceNote}`;
+    }
     return entry.categoryConfirmed === true
       ? 'найден в базе по категории товара, цены нет - уточните цену'
       : 'найден в базе по товару заявки';

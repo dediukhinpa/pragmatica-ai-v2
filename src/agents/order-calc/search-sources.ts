@@ -32,7 +32,7 @@ import {
 } from '../../kit/domain/product-search';
 import { type PriceItem, type PriceTier, type PurchaseRequest } from '../../kit/domain/models';
 import { ADJECTIVE_SUBJECT_MARK } from '../../kit/domain/shortlist-compare';
-import { type MarketPriceSample } from '../../kit/domain/market-price';
+import { formatPriceAmount, type MarketPriceSample } from '../../kit/domain/market-price';
 import { pickStockFields } from '../../kit/domain/price-stock';
 import { articleDescription, pickArticles } from '../../kit/domain/shortlist-articles';
 import { articleLinkOnSite, linkInPriceRow } from '../../kit/domain/article-link';
@@ -797,6 +797,9 @@ function lowestPriceOf(row: GradedPriceRow['row']): number {
 interface CriteriaApplied {
   rows: GradedPriceRow[];
   allOverBudget: boolean;
+  /** Строки, отсечённые бюджетом (есть подходящие по бюджету), и сам бюджет. */
+  droppedOverBudget: GradedPriceRow[];
+  budget?: number | undefined;
 }
 
 /**
@@ -808,7 +811,9 @@ function withCriteria(
   criteria: RequestCriteria | undefined,
   rows: readonly GradedPriceRow[],
 ): CriteriaApplied {
-  if (criteria === undefined) return { rows: [...rows], allOverBudget: false };
+  if (criteria === undefined) {
+    return { rows: [...rows], allOverBudget: false, droppedOverBudget: [] };
+  }
   const judged = rows.map((entry) => ({
     entry,
     // Обычная цена и ступени передаются как есть: бюджет, который проходит только ступень
@@ -847,7 +852,10 @@ function withCriteria(
     const reason = [entry.reason, verdict.note, condition, budgetNote].filter(Boolean).join('; ');
     return { ...entry, grade: 'analog', fit: allOverBudget ? 'conflict' : verdict.fit, reason };
   });
-  return { rows: result, allOverBudget };
+  const droppedOverBudget = allOverBudget
+    ? []
+    : judged.filter(({ verdict }) => verdict.overBudget).map(({ entry }) => entry);
+  return { rows: result, allOverBudget, droppedOverBudget, budget: criteria.maxPrice };
 }
 
 /**
@@ -1674,6 +1682,20 @@ export const knowledgeSearch = {
           withCriteria(criteriaForItemName(request, perQuery[index]?.query ?? ''), graded),
         );
         const byCriteria = criteriaApplied.map((applied) => applied.rows);
+        // Строка поставщика отсечена бюджетом: подпись карточки без цены называет эту причину, а не
+        // «цены нет» (приёмка .82, дополнение к D3). Берётся самая дешёвая отсечённая строка.
+        const overBudgetNotes = new Map<string, { price: number; note: string }>();
+        for (const applied of criteriaApplied) {
+          for (const { row } of applied.droppedOverBudget) {
+            const known = overBudgetNotes.get(row.supplierId);
+            if (known !== undefined && known.price <= row.price) continue;
+            const currency = row.currency === 'RUB' ? '₽' : row.currency;
+            overBudgetNotes.set(row.supplierId, {
+              price: row.price,
+              note: `цена ${formatPriceAmount(row.price)} ${currency} - выше бюджета ${applied.budget ?? ''} ₽`,
+            });
+          }
+        }
         const overBudget = criteriaApplied.some((applied) => applied.allOverBudget);
         const budget = request.items.find((item) => item.criteria?.maxPrice !== undefined)
           ?.criteria?.maxPrice;
@@ -1946,6 +1968,9 @@ export const knowledgeSearch = {
             draft.cardGroup,
           ),
           ...(draft.goodsUnchecked === true ? { goodsUnchecked: true as const } : {}),
+          ...((draft.prices?.length ?? 0) === 0 && overBudgetNotes.has(draft.card.id)
+            ? { priceNote: overBudgetNotes.get(draft.card.id)?.note }
+            : {}),
           ...(draft.definitionConfirmed === true ? { definitionConfirmed: true as const } : {}),
           ...(draft.categoryConfirmed === true ? { categoryConfirmed: true as const } : {}),
           // Задача 207: карточка из файла с именем-обрывком и без ИНН, сайта и контактов в подбор

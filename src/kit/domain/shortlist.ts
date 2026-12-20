@@ -116,7 +116,9 @@ const MODEL_RATING_SOURCE = 'model';
 type RatingSource = typeof MODEL_RATING_SOURCE;
 
 /** Предел пометки «по товарной группе» у строки: группа и несколько слов словаря. */
-export const CARD_GROUP_MAX_CHARS = 200;
+export /** Длина пометки о причине отсутствия цены. */
+const PRICE_NOTE_MAX_CHARS = 200;
+const CARD_GROUP_MAX_CHARS = 200;
 
 /**
  * Сведения о поставщике для строки шорт-листа (ТЗ, разд. 4). Все поля необязательны: старые
@@ -189,6 +191,8 @@ interface SupplierDetails {
   definitionConfirmed?: true | undefined;
   /** Категория карточки называет предмет каждой позиции (код): ярус выше «похожего» товара. */
   categoryConfirmed?: true | undefined;
+  /** Почему цены нет, хотя строка прайса была: «цена 900 ₽ - выше бюджета 550 ₽» (ставит код). */
+  priceNote?: string | undefined;
   /**
    * Главная цена строки - со страницы сайта (`webPrices`): точность строки взята у находки сайта,
    * а цены базы неточнее. Показ, сравнение и «почему в списке» ставят цены сайта первыми.
@@ -258,6 +262,7 @@ const supplierDetailsShape = {
   accuracyByGoods: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
   definitionConfirmed: z.literal(true).optional(),
   categoryConfirmed: z.literal(true).optional(),
+  priceNote: z.string().min(1).max(PRICE_NOTE_MAX_CHARS).optional(),
   webPriceLead: z.literal(true).optional(),
   rating: z.number().min(CANDIDATE_RATING_MIN).max(CANDIDATE_RATING_MAX).nullable().optional(),
   ratingSource: z.literal(MODEL_RATING_SOURCE).optional(),
@@ -742,6 +747,7 @@ interface Group {
   accuracyByGoods: number | undefined;
   definitionConfirmed: boolean;
   categoryConfirmed: boolean;
+  priceNote: string | undefined;
   /** Лучшая точность находок с ценой: базы (и канала), сайта; без цены (`adoptAccuracy`). */
   baseAccuracy: GroupAccuracy | undefined;
   webAccuracy: GroupAccuracy | undefined;
@@ -863,6 +869,7 @@ export function mergeCandidates(
         accuracyByGoods: undefined,
         definitionConfirmed: false,
         categoryConfirmed: false,
+        priceNote: undefined,
         baseAccuracy: undefined,
         webAccuracy: undefined,
         plainAccuracy: undefined,
@@ -914,6 +921,7 @@ export function mergeCandidates(
       group.goodsUnchecked ||= candidate.goodsUnchecked === true;
       group.definitionConfirmed ||= candidate.definitionConfirmed === true;
       group.categoryConfirmed ||= candidate.categoryConfirmed === true;
+      group.priceNote ??= candidate.priceNote;
     }
     // Рейтинг, источник и обоснование берутся вместе из одного кандидата. Условие прежнее
     // (`??=`): пока оценки нет (undefined или null), её занимает следующий кандидат, в том
@@ -1007,6 +1015,7 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.accuracyByGoods === undefined ? {} : { accuracyByGoods: group.accuracyByGoods }),
     ...(group.definitionConfirmed ? { definitionConfirmed: true as const } : {}),
     ...(group.categoryConfirmed ? { categoryConfirmed: true as const } : {}),
+    ...(group.priceNote === undefined ? {} : { priceNote: group.priceNote }),
     ...(group.webLead && (group.prices.size > 0 || group.articles.length > 0)
       ? { webPriceLead: true as const }
       : {}),
