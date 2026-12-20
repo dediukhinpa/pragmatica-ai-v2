@@ -61,10 +61,16 @@ import {
   type PriceProposal,
 } from '../prices/price-proposals';
 import { rateSupplierCards, type CardRating } from './supplier-rating';
-import { markWebFields, planWebQueries, webProductName, type WebFound } from './web-enrichment';
+import {
+  markWebFields,
+  planRetryWebQueries,
+  planWebQueries,
+  webProductName,
+  type WebFound,
+} from './web-enrichment';
 import { enrichCandidatesWithinReserve } from './web-details';
 import { TIME_RESERVE_REASON } from './turn-reserve';
-import { refineWebHits } from './web-hits';
+import { refineWebHits, type RefinedWebHits } from './web-hits';
 import {
   filterRelevantPrices,
   MATERIAL_UNKNOWN_NOTE,
@@ -123,7 +129,63 @@ function failureCode(error: unknown): string {
 /** Результат поиска по источнику: кандидаты и, если выдача неполная, код причины. */
 interface PartialFind {
   candidates: SupplierCandidate[];
-  reason: string;
+  reason?: string | undefined;
+  /** Модель отвергла все найденные сайты, повтор поиска тоже ничего не дал (R7). */
+  webAllRejected?: true | undefined;
+  /** Проверка найденных сайтов моделью не сработала: сайты не показаны, повтор не нужен. */
+  webCheckFailed?: true | undefined;
+}
+
+/** Хост ссылки без `www.`: по нему повтор отличает сайты, уже отвергнутые первой выдачей. */
+function hostKeyOf(url: string): string {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Повтор веб-поиска другими словами (R7), когда модель отвергла все сайты первой выдачи. Запросы
+ * строит `planRetryWebQueries` (прежние ей показаны), число поисков не больше остатка лимита хода
+ * (`room`), находки проверяет тот же `refineWebHits`. Отмена хода, исчерпанный лимит, отсутствие
+ * новых слов - повтора нет (`null`): вызывающий код отвечает «подходящих не нашли».
+ */
+async function retryRejectedWebSearch(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  request: PurchaseRequest,
+  tried: readonly WebFound[],
+  usedQueries: readonly string[],
+  room: number,
+): Promise<RefinedWebHits | null> {
+  if (room <= 0 || context.signal?.aborted === true) return null;
+  const planned = await planRetryWebQueries(deps, request, usedQueries, context.signal);
+  if (planned === null || context.signal?.aborted === true) return null;
+  const seen = new Set(tried.map(({ hit }) => hostKeyOf(hit.url)));
+  const again: WebFound[] = [];
+  for (const query of withRequestCity(request, planned).slice(0, room)) {
+    if (context.signal?.aborted === true) return null;
+    let hits: Awaited<ReturnType<typeof runAuditedWebSearch>>['hits'];
+    try {
+      ({ hits } = await runAuditedWebSearch(deps, context, query, { limit: SOURCE_RESULT_LIMIT }));
+    } catch (error) {
+      // Лимит или сбой посреди повтора: что набрано - проверяется, дальше не ищем.
+      deps.log?.('web_retry_search_stopped', { code: webSearchLimitReason(error) ?? 'error' });
+      break;
+    }
+    hits.forEach((hit, index) => {
+      const host = hostKeyOf(hit.url);
+      if (hit.title.trim() === '' || seen.has(host)) return;
+      seen.add(host);
+      again.push({
+        candidate: { name: hit.title, reference: hit.url, score: rankScore(index, hits.length) },
+        hit,
+      });
+    });
+  }
+  if (again.length === 0 || context.signal?.aborted === true) return null;
+  return refineWebHits(deps, context, request, again);
 }
 
 /** Код причины недоступности источника: лимит веб-поиска назван своим кодом. */
@@ -1432,7 +1494,9 @@ async function searchSource(
       : {
           source,
           status: 'ok',
-          reason: found.reason,
+          ...(found.reason === undefined ? {} : { reason: found.reason }),
+          ...(found.webAllRejected === true ? { webAllRejected: true as const } : {}),
+          ...(found.webCheckFailed === true ? { webCheckFailed: true as const } : {}),
           candidates: withAccuracy(request, found.candidates),
         };
   } catch (error) {
@@ -2141,7 +2205,25 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
           });
         }
         // Хиты -> компании: отсев площадок и тары, склейка по сайту, название компании.
-        const refined = await refineWebHits(deps, context, request, found);
+        let refined = await refineWebHits(deps, context, request, found);
+        // R7: модель отвергла все сайты - один повтор другими словами в пределах лимита хода;
+        // снова ничего - источник помечается, ответ скажет «в интернете подходящих не нашли».
+        // Сбой проверки сайтов моделью (нет вердиктов) - не отказ: повтор поиска не поможет.
+        let allRejected = false;
+        let checkFailed = refined.checkFailed;
+        if (!checkFailed && refined.allRejected) {
+          const again = await retryRejectedWebSearch(
+            deps,
+            context,
+            request,
+            found,
+            planned,
+            WEB_SEARCH_MAX_PER_TURN - planned.length,
+          );
+          if (again?.checkFailed === true) checkFailed = true;
+          else if (again !== null && again.primary.length > 0) refined = again;
+          else allRejected = true;
+        }
         // Город, контакты, цена и срок со страницы лучших кандидатов (ТЗ, разд. 4); прочие
         // ссылки сайтов добавляются после, чтобы не занимать места обогащения.
         const enriched = await enrichCandidatesWithinReserve(
@@ -2156,8 +2238,18 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
         );
         const candidates = [...enriched.candidates, ...refined.extras].map(markWebFields);
         // Время вышло раньше, чем прочитаны все сайты: менеджер увидит это под списком.
-        if (enriched.pending.size > 0) return { candidates, reason: TIME_RESERVE_REASON };
-        if (partialReason !== undefined) return { candidates, reason: partialReason };
+        // Признаки взаимоисключающие; сбой проверки сильнее (сайты не видны, а не отвергнуты).
+        const rejectedMark = checkFailed
+          ? { webCheckFailed: true as const }
+          : allRejected
+            ? { webAllRejected: true as const }
+            : {};
+        if (enriched.pending.size > 0) {
+          return { candidates, reason: TIME_RESERVE_REASON, ...rejectedMark };
+        }
+        if (partialReason !== undefined || allRejected || checkFailed) {
+          return { candidates, reason: partialReason, ...rejectedMark };
+        }
         return candidates;
       },
       undefined,
