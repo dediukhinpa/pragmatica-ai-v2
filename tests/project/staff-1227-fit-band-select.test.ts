@@ -38,14 +38,18 @@ function groupOnly(): ShortlistEntry[] {
 }
 const exactCategory = [
   // Другой город и вид «нанесение» / пустой вид: прежде уходили за карточки по группе.
-  entry('cat-stock', { city: 'Санкт-Петербург', categoryConfirmed: true, kinds: ['stock', 'contract'] }),
+  entry('cat-stock', {
+    city: 'Санкт-Петербург',
+    categoryConfirmed: true,
+    kinds: ['stock', 'contract'],
+  }),
   entry('cat-empty', { city: 'Челябинск', categoryConfirmed: true }),
   entry('cat-branding', { city: 'Обнинск', categoryConfirmed: true, kinds: ['branding'] }),
 ];
 
 describe('полоса пригодности выше вида и города при отборе', () => {
   for (const wish of [undefined, 'contract', 'stock'] as const) {
-    test(`вид ${wish ?? 'не задан'}: точные категории в первых ${LIMIT}, выше карточек по группе`, () => {
+    test(`вид ${wish ?? 'не задан'}: точные категории в первых ${LIMIT}, выше группы`, () => {
       const pool = [...groupOnly(), ...exactCategory];
       const plan = planShortlist(pool, LIMIT, ['Екатеринбург'], undefined, wish);
       const shown = arrangeShortlist(plan, pool, LIMIT, ['Екатеринбург']).map((e) => e.supplierId);
@@ -78,8 +82,8 @@ describe('полоса пригодности выше вида и города 
 });
 
 /**
- * Город входит в точность находки (D5: поле `accuracy` не меняется), но порядок отбора берёт точность
- * по товару и критериям без города: «другой город» не уводит точную категорию за карточки по группе.
+ * Город входит в точность находки (D5: поле `accuracy` не меняется), но порядок отбора берёт
+ * точность по товару и критериям без города: «другой город» не уводит точную категорию в хвост.
  */
 describe('точность без города', () => {
   const placeConflict = (id: string, extra: Partial<ShortlistEntry>): ShortlistEntry =>

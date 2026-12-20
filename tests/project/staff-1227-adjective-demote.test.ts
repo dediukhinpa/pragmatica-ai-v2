@@ -4,7 +4,11 @@ import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { loadProposal } from '../../src/agents/order-calc/state';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
 import type { ShortlistEntry } from '../../src/kit/domain/shortlist';
-import { SHORTLIST_TIERS, selectByTiers, shortlistTierOf } from '../../src/kit/domain/shortlist-compare';
+import {
+  SHORTLIST_TIERS,
+  selectByTiers,
+  shortlistTierOf,
+} from '../../src/kit/domain/shortlist-compare';
 import type { PurchaseRequest } from '../../src/kit/domain/models';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import type { PriceRelevanceInput } from '../../src/kit/ports/price-relevance';
@@ -45,6 +49,7 @@ describe('withSubjectChecked: прилагательное остаётся ст
   const row = (productName: string, grade: 'exact' | 'analog' = 'exact') => ({
     grade,
     row: { productName },
+    reason: undefined as string | undefined,
   });
 
   test('«Магнитная рамка» при «магниты» не удаляется', () => {
@@ -112,7 +117,9 @@ describe('полный путь: подвесной фонарь при «под
     const deps = await buildOrderDeps({ request });
     deps.priceRelevance = new MemoryPriceRelevanceChecker(allExact);
     const rows: Array<[string, string, number]> = [['lamp', 'Фонарь подвесной', 10]];
-    for (let at = 0; at < goodCount; at += 1) rows.push([`good${at}`, 'Подвес стеклянный', 50 + at]);
+    for (let at = 0; at < goodCount; at += 1) {
+      rows.push([`good${at}`, 'Подвес стеклянный', 50 + at]);
+    }
     for (const [id, name, price] of rows) {
       await deps.suppliers.saveCard(card(id, ['сувениры']));
       await deps.prices.saveImport(

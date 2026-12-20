@@ -289,7 +289,7 @@ type PlaceEntry = EntryPlaceFacts & {
   cardGroup?: string | undefined;
 };
 
-/** Полоса пригодности товара строки; нет данных о ценах и источнике (голые факты места) - «похожее». */
+/** Полоса пригодности товара строки; нет цен и источника (голые факты места) - «похожее». */
 function goodsBandOf(entry: PlaceEntry): number {
   return entry.sources === undefined
     ? FIT_BANDS.similar

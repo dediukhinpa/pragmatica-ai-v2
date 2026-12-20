@@ -120,7 +120,7 @@ const allExact = (input: PriceRelevanceInput): unknown => ({
 });
 
 describe('поиск: оценка строк после модели', () => {
-  test('подвесной фонарь и подвеска - «похожие», подвес и подвесик точные, подвес и подвесик точные', async () => {
+  test('подвесной фонарь и подвеска - «похожие», подвес и подвесик точные', async () => {
     const request: PurchaseRequest = {
       ...ORDER_REQUEST,
       items: [{ name: 'подвесы', quantity: 10, unit: 'не указана' }],

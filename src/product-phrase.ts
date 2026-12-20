@@ -802,7 +802,8 @@ export function rowSubjectOf(position: string, productName: string): RowSubject 
   let close: string | undefined;
   let adjective: string | undefined;
   const all = wordsOf(productName);
-  // Слитное написание («НаушникибеспроводныеJBL...») по словам не разобрать: правило не применяется.
+  // Слитное написание («НаушникибеспроводныеJBL...») по словам не разобрать: правило не
+  // применяется.
   if (all.some((word) => Array.from(word).length > FUSED_WORD_MIN)) return { kind: 'unrelated' };
   const compounds = compoundFirstParts(productName);
   const group = categoryGroupOf(position);
@@ -848,7 +849,8 @@ interface SubjectGraded {
 
 /**
  * Код поверх ответа модели о строках позиции (`rowSubjectOf`): строка, где предмет назван только
- * прилагательным («подвесной фонарь»), понижается до «похожего» с меткой (идёт после всех прочих); строка с близким существительным не выше
+ * прилагательным («подвесной фонарь»), понижается до «похожего» с меткой (идёт после всех прочих);
+ * строка с близким существительным не выше
  * «похожего», причина - честная подпись вместо ответа модели. Остальные не меняются. Непроверенные
  * (`unverified`) строки не трогаются: они и так не цены.
  */

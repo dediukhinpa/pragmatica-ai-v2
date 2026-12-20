@@ -40,7 +40,7 @@ const exactElsewhere = entry('exact', { city: 'Пермь', prices: priced });
 const groupUnknownCity = entry('group-unknown', { cardGroup: GROUP });
 
 describe('ярусы пригодности и город', () => {
-  const ids = (list: ReturnType<typeof placeArranged>) => list.map((item) => item.supplierId);
+  const ids = (list: ReadonlyArray<{ supplierId: string }>) => list.map((item) => item.supplierId);
 
   test('точная категория из другого города выше карточки по группе из нужного города', () => {
     const arranged = placeArranged(

@@ -81,7 +81,13 @@ function cheapRows(price: number) {
     name: `Склад ${at}`,
     categories: ['игрушки'],
     products: [
-      { supplierId: `cheap${at}`, productName: 'Брелок', price: price + at, currency: 'RUB', date: DATE },
+      {
+        supplierId: `cheap${at}`,
+        productName: 'Брелок',
+        price: price + at,
+        currency: 'RUB',
+        date: DATE,
+      },
     ],
   }));
 }

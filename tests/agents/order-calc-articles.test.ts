@@ -130,12 +130,13 @@ describe('артикулы из прайса', () => {
 
   test('строка прайса, ставшая ценой, - и артикул, не «Артикулы: нет данных»', async () => {
     const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
-    // Проверять нечем: цена - самая дешёвая строка выдачи, хотя слова позиции совпали не все.
+    // Проверять нечем: цена - строка с лучшим покрытием слов позиции (приёмка .82, D3), а не самая
+    // дешёвая («Кружка белая» за 10 слов «керамическая» не называет); при равном покрытии - дешевле.
     deps.priceRelevance = undefined;
     const found = await candidateOf(deps, 'a');
-    expect(found?.prices?.map((price) => price.amount)).toEqual([10]);
-    expect(found?.articles?.map((sample) => sample.sku)).toContain('G-1');
-    expect(found?.articles?.find((sample) => sample.sku === 'G-1')).toMatchObject({ amount: 10 });
+    expect(found?.prices?.map((price) => price.amount)).toEqual([120]);
+    expect(found?.articles?.map((sample) => sample.sku)).toContain('K-200');
+    expect(found?.articles?.find((sample) => sample.sku === 'K-200')).toMatchObject({ amount: 120 });
   });
 
   test('похожий товар - только без точных и с пометкой, отвергнутый - никогда', async () => {
