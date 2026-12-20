@@ -68,8 +68,9 @@ function matchedContact(
 }
 
 /** Подпись контакта: ФИО, иначе почта; без обоих - пусто. */
-const whoOf = (contact: SupplierContact | undefined): string =>
-  contact?.fullName ?? contact?.email ?? '';
+const whoOf = (
+  contact: { fullName?: string | undefined; email?: string | undefined } | undefined,
+): string => contact?.fullName ?? contact?.email ?? '';
 
 /** Контактные поля правки: ключ, подпись. */
 const CONTACT_LABELS = [

@@ -23,7 +23,7 @@ e2e/tests/l-handoff-ask.test.ts	4e7ff50abb637537d49ece182a3e5b049bac0521caac35b3
 e2e/tests/m-agent-call.test.ts	ca807e076b07f4ebeb0487752d2f941ba25e3e4e2443b088eb3de58834028ca7
 e2e/tests/n-handoff-access-expiry.test.ts	d8c7f652906005d6e0cccbd72ad6a808bf4aae0442d700d6de896a466f1f2889
 e2e/tests/p-monitoring.test.ts	f0ea11c5faecfb5b9824263ef7b3b1d157ea554a2ff3f1a65c0d39b465fe5418
-e2e/tests/q-supplier-cards.test.ts	b3c2caf96ef826718cea80a8a9378e59b5aa4bc82117d62dd8462369fd46e3b5
+e2e/tests/q-supplier-cards.test.ts	2674bd89b5c1c6fcc44ccee9330582158251aa080886bb310786f121e97613be
 e2e/tests/r-order-to-digest.test.ts	af3c75cde325768f0c9b6669a678ca3899eb21f893678d6b652f8a2188973ed6
 e2e/tests/r-stale-price-and-mail-trigger.test.ts	39d94b75a8c04fad81f82ce588009ede449453582f74b08a42a1cc20d345bf62
 e2e/tests/r-supplier-cards-bitrix24.test.ts	48bf7999c53d3c43351d21c5e5f7714c5e978d9f34d7355d23e7814a03617c70
