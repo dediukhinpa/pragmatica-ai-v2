@@ -4,13 +4,18 @@
  * сайтом), идут первыми из всех источников; у остальных - честная пометка «другой город: X» или
  * «город не подтверждён». Справочник мест общий с поиском кандидатов (`ru-places`).
  */
-import { accuracyKeyOf } from './kit/domain/shortlist-compare';
+import {
+  accuracyKeyOf,
+  SHORTLIST_TIERS,
+  shortlistTierOf,
+} from './kit/domain/shortlist-compare';
 import {
   supplierKindGroupOf,
   type RequestSupplyKind,
   type RequestSupplyKindBasis,
 } from './kit/domain/request-supply-kind';
 import type { SupplierKind } from './kit/domain/supplier-card-full';
+import type { ShortlistEntry } from './kit/domain/shortlist';
 import {
   cityMentions,
   parsePlaceRequest,
@@ -279,7 +284,33 @@ type PlaceEntry = EntryPlaceFacts & {
   definitionConfirmed?: boolean | undefined;
   goodsUnchecked?: boolean | undefined;
   kinds?: readonly SupplierKind[] | undefined;
+  /** Ярус по цене и категории: у строк шорт-листа есть, у голых фактов места - нет. */
+  sources?: ShortlistEntry['sources'] | undefined;
+  prices?: ShortlistEntry['prices'] | undefined;
+  webPrice?: ShortlistEntry['webPrice'] | undefined;
+  webPrices?: ShortlistEntry['webPrices'] | undefined;
+  categoryConfirmed?: true | undefined;
+  cardGroup?: string | undefined;
 };
+
+/** Ярусы пригодности внутри полосы точности (меньше - выше). */
+const FIT_TIER = { exactPrice: 0, exactCategory: 1, similar: 2, groupOnly: 3 } as const;
+
+/**
+ * Ярус пригодности товара: точная цена, точная категория карточки, похожее, карточка только по
+ * товарной группе. Город сортирует внутри яруса, а не поверх него (приёмка .82, D2).
+ */
+function fitTierOf(entry: PlaceEntry): number {
+  if (entry.sources === undefined) return FIT_TIER.similar;
+  const tier = shortlistTierOf({ ...entry, sources: entry.sources });
+  if (tier === SHORTLIST_TIERS.baseExact || tier === SHORTLIST_TIERS.webExact) {
+    return FIT_TIER.exactPrice;
+  }
+  if (tier === SHORTLIST_TIERS.categoryOnly) return FIT_TIER.exactCategory;
+  return entry.cardGroup !== undefined && tier === SHORTLIST_TIERS.none
+    ? FIT_TIER.groupOnly
+    : FIT_TIER.similar;
+}
 
 /** Вид запроса и кто его решил: от этого зависит, что важнее - вид поставщика или город. */
 export interface PlaceKindWish {
@@ -294,7 +325,7 @@ export interface PlaceKindWish {
  * другого города.
  */
 function fitBandOf(entry: PlaceEntry): number[] {
-  return [accuracyKeyOf(entry), entry.goodsUnchecked === true ? 1 : 0];
+  return [accuracyKeyOf(entry), fitTierOf(entry), entry.goodsUnchecked === true ? 1 : 0];
 }
 
 /** Сравнение полос пригодности по элементам. */
@@ -371,8 +402,13 @@ export function confirmedCount(
   entries: readonly EntryPlaceFacts[],
   required: RequiredPlace,
 ): number {
-  return entries.filter((entry) => entryPlaceVerdict(entry, required.target).status === 'local')
-    .length;
+  // Карточка, найденная лишь по товарной группе, предмета заявки не подтверждает: «в городе» она
+  // не считается (приёмка .82, D2).
+  return entries.filter(
+    (entry) =>
+      entryPlaceVerdict(entry, required.target).status === 'local' &&
+      fitTierOf(entry) !== FIT_TIER.groupOnly,
+  ).length;
 }
 
 /** Заявка для поиска требования места: названия и требования позиций. */
