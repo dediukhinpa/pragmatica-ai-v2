@@ -12,6 +12,11 @@ const OWNED_ROOT_FILES = [
   // Учёт расхода модели (10.12.2026): таблица цен алиаса шлюза, MODEL_PRICES_FILE.
   'model-prices.json',
   'access-actions.ts',
+  // R18 (.82): итоги разбора файлов прайсов диска К, подпись раздела, заполнение из TSV.
+  'file-origin-note.ts',
+  'price-file-supplier-fill-cli.ts',
+  'price-file-supplier-fill.ts',
+  'price-file-supplier.ts',
   'background-cli.ts',
   'background-crm-sync.ts',
   'background-digest-recipients.ts',

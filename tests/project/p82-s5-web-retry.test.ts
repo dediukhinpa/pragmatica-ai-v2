@@ -199,7 +199,11 @@ describe('R7: повтор поиска, когда отвергнуты все 
       call += 1;
       if (call > 1) return 'не по схеме';
       return {
-        results: input.hits.map((hit) => ({ domain: hit.domain, relevant: false, type: 'производитель' })),
+        results: input.hits.map((hit) => ({
+          domain: hit.domain,
+          relevant: false,
+          type: 'производитель',
+        })),
       };
     });
     await searchWeb.execute({ requestId: REQUEST_ID }, deps, CTX);
