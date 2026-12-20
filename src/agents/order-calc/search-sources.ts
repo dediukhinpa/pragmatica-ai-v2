@@ -1496,6 +1496,7 @@ async function searchSource(
           status: 'ok',
           ...(found.reason === undefined ? {} : { reason: found.reason }),
           ...(found.webAllRejected === true ? { webAllRejected: true as const } : {}),
+          ...(found.webCheckFailed === true ? { webCheckFailed: true as const } : {}),
           candidates: withAccuracy(request, found.candidates),
         };
   } catch (error) {

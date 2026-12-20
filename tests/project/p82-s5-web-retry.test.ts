@@ -163,6 +163,52 @@ describe('R7: повтор поиска, когда отвергнуты все 
     expect(saved?.webAllRejected).toBeUndefined();
   });
 
+  test('сбой проверки: webCheckFailed, без повтора и без webAllRejected', async () => {
+    const deps = await buildOrderDeps({ request: requestOf('Брелок металлический') });
+    const searches: string[] = [];
+    deps.web = {
+      async search(query: string) {
+        searches.push(query);
+        return hitsOf('bad', 3);
+      },
+    } as typeof deps.web;
+    deps.webQueryPlanner = new MemoryWebQueryPlanner(() => ['брелоки металлические']);
+    deps.webClassifier = new MemoryWebHitClassifier(() => 'не по схеме');
+    await searchWeb.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const saved = await loadSourceResult(deps, REQUEST_ID, 'web');
+    expect(searches).toHaveLength(1);
+    expect(saved?.webCheckFailed).toBe(true);
+    expect(saved?.webAllRejected).toBeUndefined();
+    expect(saved?.candidates).toEqual([]);
+  });
+
+  test('повтор закончился сбоем проверки: webCheckFailed, не webAllRejected', async () => {
+    const deps = await buildOrderDeps({ request: requestOf('Брелок металлический') });
+    const searches: string[] = [];
+    deps.web = {
+      async search(query: string) {
+        searches.push(query);
+        return searches.length === 1 ? hitsOf('bad', 3) : hitsOf('next', 2);
+      },
+    } as typeof deps.web;
+    deps.webQueryPlanner = new MemoryWebQueryPlanner((input) =>
+      input.avoid === undefined ? ['брелоки металлические'] : ['подвески для ключей на заказ'],
+    );
+    let call = 0;
+    deps.webClassifier = new MemoryWebHitClassifier((input) => {
+      call += 1;
+      if (call > 1) return 'не по схеме';
+      return {
+        results: input.hits.map((hit) => ({ domain: hit.domain, relevant: false, type: 'производитель' })),
+      };
+    });
+    await searchWeb.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const saved = await loadSourceResult(deps, REQUEST_ID, 'web');
+    expect(searches).toHaveLength(2);
+    expect(saved?.webCheckFailed).toBe(true);
+    expect(saved?.webAllRejected).toBeUndefined();
+  });
+
   test('ход отменён после первой проверки: повтора нет', async () => {
     const controller = new AbortController();
     const { searches, planner } = await run({
