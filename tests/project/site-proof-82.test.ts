@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { rejectedCards } from '../../src/card-fit-check';
-import { siteProofOf } from '../../src/site-product-proof';
+import { siteProofOf, type SiteProof } from '../../src/site-product-proof';
 import { CTX } from '../agents/support';
 import { ORDER_REQUEST, buildOrderDeps } from '../agents/order-support';
 
@@ -32,7 +32,7 @@ const PACK_MENU =
 const CALENDAR_ONLY_MENU = 'Каталог Календари настенные Календари карманные Контакты Доставка';
 
 describe('siteProofOf: что доказывает сайт карточки', () => {
-  const cases: Array<[string, string, string, string]> = [
+  const cases: Array<[string, string, SiteProof, string]> = [
     [POSITION, STUDIO_MENU, 'exact', 'предмет и определение названы'],
     [POSITION, PACK_MENU, 'none', 'предмета на сайте нет'],
     [POSITION, CALENDAR_ONLY_MENU, 'similar', 'предмет есть, определения нет'],
