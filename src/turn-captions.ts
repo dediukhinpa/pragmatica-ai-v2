@@ -51,7 +51,13 @@ export interface TurnCaptionSource {
 export interface EmployeeTextSink {
   /** Накопленный нормализованный текст треда; строки - сообщения. */
   readKnown(): Promise<string>;
-  note(text: string): Promise<void>;
+  /**
+   * Время последней реплики, записанной хуком входящих. Подпись хода, который был раньше
+   * неё, встаёт перед последней репликой, а не после: иначе старая подпись становилась бы
+   * «последним сообщением» и подменяла критерии текущей заявки.
+   */
+  readLastAt?(): Promise<Date | undefined>;
+  note(text: string, options?: { beforeLast?: boolean }): Promise<void>;
   /** Нормализация, общая с записью (`normalizeEmployeeText`). */
   normalize(text: string): string;
 }
@@ -83,12 +89,14 @@ export async function recordTurnCaptions(
     .filter((message) => message.role === 'user')
     .sort((a, b) => a.at.getTime() - b.at.getTime());
   const known = new Set((await sink.readKnown()).split('\n'));
+  const lastAt = await sink.readLastAt?.();
   let added = 0;
   for (const message of turns) {
     const caption = captionOf(message.text);
     const normalized = sink.normalize(caption);
     if (normalized === '' || known.has(normalized)) continue;
-    await sink.note(caption);
+    const older = lastAt !== undefined && message.at.getTime() < lastAt.getTime();
+    await sink.note(caption, { beforeLast: older });
     known.add(normalized);
     added += 1;
   }

@@ -7,8 +7,8 @@
 import { accuracyKeyOf } from './kit/domain/shortlist-compare';
 import {
   supplierKindGroupOf,
-  supplierKindRank,
   type RequestSupplyKind,
+  type RequestSupplyKindBasis,
 } from './kit/domain/request-supply-kind';
 import type { SupplierKind } from './kit/domain/supplier-card-full';
 import {
@@ -281,19 +281,20 @@ type PlaceEntry = EntryPlaceFacts & {
   kinds?: readonly SupplierKind[] | undefined;
 };
 
+/** Вид запроса и кто его решил: от этого зависит, что важнее - вид поставщика или город. */
+export interface PlaceKindWish {
+  kind: RequestSupplyKind;
+  basis: RequestSupplyKindBasis;
+}
+
 /**
  * Полоса пригодности строки (меньше - выше): точность по критериям запроса, затем товар
- * (проверенный раньше непроверенного), затем вид поставщика. Решение владельца: подходящий товар
- * обязателен, город сортирует среди подходящих - чужой товар из нужного города не стоит выше
- * точного товара из другого города.
+ * (проверенный раньше непроверенного). Решение владельца: подходящий товар обязателен, город
+ * сортирует среди подходящих - чужой товар из нужного города не стоит выше точного товара из
+ * другого города.
  */
-function fitBandOf(entry: PlaceEntry, wantedKind: RequestSupplyKind | undefined): number[] {
-  const kinds = entry.kinds === undefined ? undefined : [...entry.kinds];
-  return [
-    accuracyKeyOf(entry),
-    entry.goodsUnchecked === true ? 1 : 0,
-    supplierKindRank(supplierKindGroupOf(kinds, wantedKind)),
-  ];
+function fitBandOf(entry: PlaceEntry): number[] {
+  return [accuracyKeyOf(entry), entry.goodsUnchecked === true ? 1 : 0];
 }
 
 /** Сравнение полос пригодности по элементам. */
@@ -303,6 +304,22 @@ function compareBands(a: readonly number[], b: readonly number[]): number {
     if (diff !== 0) return diff;
   }
   return 0;
+}
+
+/** Вид решён словами сотрудника (слова заявки, форма), а не умолчанием или подсказкой модели. */
+function kindSaidByEmployee(wish: PlaceKindWish | undefined): boolean {
+  return wish !== undefined && (wish.basis === 'rule' || wish.basis === 'form');
+}
+
+/**
+ * Конфликт по виду: 1 - вид поставщика указан и не тот (`other`). Пустой вид - «неизвестен», а не
+ * конфликт: поставщик нужного товара из названного города с пустым видом не уходит ниже
+ * чужегородних с заполненным.
+ */
+function kindConflict(entry: PlaceEntry, wish: PlaceKindWish | undefined): number {
+  if (wish === undefined) return 0;
+  const kinds = entry.kinds === undefined ? undefined : [...entry.kinds];
+  return supplierKindGroupOf(kinds, wish.kind) === 'other' ? 1 : 0;
 }
 
 /** Строка без отнесения к локации: прежнее правило могло отнести одноимённый город. */
@@ -323,7 +340,7 @@ export type WithPlaceNote<T> = T & { placeNote?: string | undefined };
 export function arrangeByRequiredPlace<T extends PlaceEntry>(
   entries: readonly T[],
   required: RequiredPlace,
-  wantedKind?: RequestSupplyKind | undefined,
+  wish?: PlaceKindWish | undefined,
 ): Array<WithPlaceNote<T>> {
   const marked = entries.map((entry, index) => {
     const verdict = entryPlaceVerdict(entry, required.target);
@@ -331,15 +348,20 @@ export function arrangeByRequiredPlace<T extends PlaceEntry>(
       verdict.status === 'local'
         ? { ...entry, locationGroup: entry.locationGroup ?? required.target.label }
         : { ...withoutLocation(entry), placeNote: verdict.note };
+    const conflict = kindConflict(entry, wish);
     return {
       entry: withNote,
-      order: STATUS_ORDER[verdict.status],
-      band: fitBandOf(entry, wantedKind),
+      band: fitBandOf(entry),
+      // Вид решён словами сотрудника: сначала подошедшие и по виду, и по городу, затем вид,
+      // затем город. Вид по умолчанию или от модели: город важнее вида.
+      keys: kindSaidByEmployee(wish)
+        ? [conflict, STATUS_ORDER[verdict.status]]
+        : [STATUS_ORDER[verdict.status], conflict],
       index,
     };
   });
   marked.sort(
-    (a, b) => compareBands(a.band, b.band) || a.order - b.order || a.index - b.index,
+    (a, b) => compareBands(a.band, b.band) || compareBands(a.keys, b.keys) || a.index - b.index,
   );
   return marked.map((item) => item.entry);
 }
@@ -407,12 +429,12 @@ export function placeArranged<T extends PlaceEntry>(
   entries: readonly T[],
   namedCount: number,
   required: RequiredPlace | undefined,
-  wantedKind?: RequestSupplyKind | undefined,
+  wish?: PlaceKindWish | undefined,
 ): Array<WithPlaceNote<T>> {
   if (required === undefined) return [...entries];
   return [
     ...entries.slice(0, namedCount),
-    ...arrangeByRequiredPlace(entries.slice(namedCount), required, wantedKind),
+    ...arrangeByRequiredPlace(entries.slice(namedCount), required, wish),
   ];
 }
 

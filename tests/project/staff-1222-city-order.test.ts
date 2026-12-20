@@ -52,11 +52,50 @@ describe('порядок: товар обязателен, город сорти
     expect(arranged[1]?.placeNote).toContain('Пермь');
   });
 
-  test('вид поставщика важнее города: нужного вида из другого города выше другого вида', () => {
-    const stockElsewhere = entry('stock', { city: 'Пермь', kinds: ['stock'] });
-    const brandingInCity = entry('brand', { city: 'Екатеринбург', kinds: ['branding'] });
-    const arranged = placeArranged([brandingInCity, stockElsewhere], 0, required, 'stock');
-    expect(arranged.map((item) => item.supplierId)).toEqual(['stock', 'brand']);
+  const stockElsewhere = entry('stock', { city: 'Пермь', kinds: ['stock'] });
+  const brandingInCity = entry('brand', { city: 'Екатеринбург', kinds: ['branding'] });
+  const stockInCity = entry('both', { city: 'Екатеринбург', kinds: ['stock'] });
+
+  test('вид решён словами сотрудника: и вид и город, затем вид, затем город', () => {
+    const wish = { kind: 'stock', basis: 'rule' } as const;
+    const arranged = placeArranged(
+      [brandingInCity, stockElsewhere, stockInCity],
+      0,
+      required,
+      wish,
+    );
+    expect(arranged.map((item) => item.supplierId)).toEqual(['both', 'stock', 'brand']);
+  });
+
+  test('вид по форме и по просьбе об изготовителе - тоже решён словами', () => {
+    for (const basis of ['form', 'rule'] as const) {
+      const arranged = placeArranged([brandingInCity, stockElsewhere], 0, required, {
+        kind: 'contract',
+        basis,
+      });
+      expect(arranged.map((item) => item.supplierId)).toEqual(['stock', 'brand']);
+    }
+  });
+
+  test('вид по умолчанию или подсказке модели: город важнее вида', () => {
+    for (const basis of ['default', 'model'] as const) {
+      const arranged = placeArranged([stockElsewhere, brandingInCity], 0, required, {
+        kind: 'stock',
+        basis,
+      });
+      expect(arranged.map((item) => item.supplierId)).toEqual(['brand', 'stock']);
+    }
+  });
+
+  test('пустой вид - «неизвестен», а не конфликт: не уходит ниже чужегородних', () => {
+    const emptyInCity = entry('empty', { city: 'Екатеринбург', kinds: [] });
+    for (const basis of ['rule', 'default'] as const) {
+      const arranged = placeArranged([stockElsewhere, emptyInCity], 0, required, {
+        kind: 'stock',
+        basis,
+      });
+      expect(arranged.map((item) => item.supplierId)).toEqual(['empty', 'stock']);
+    }
   });
 });
 

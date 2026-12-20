@@ -131,6 +131,33 @@ export function maxPriceIn(text: string): number | undefined {
   return undefined;
 }
 
+/**
+ * Голый бюджет уточнения: «до 800», «не дороже 900» без валюты. Применяется только к уточнению
+ * заявки, у которой бюджет уже есть (решение 20.12): число без денег в обычном тексте бюджетом
+ * не считается. Если после числа названа другая единица («до 100 шт», «до 5 дней», «до 20 см»,
+ * «до 30%»), это не бюджет.
+ */
+const BARE_BUDGET = new RegExp(
+  String.raw`(?<!\p{L})(?:не\s+дороже|дешевле|не\s+выше|не\s+более|не\s+больше|до|максимум)` +
+    String.raw`[\s:=-]*(\d[\d\s]{0,12}(?:[.,]\d+)?)(?![\d%])(?!\s*%)(\s*[\p{L}/]*)`,
+  'giu',
+);
+/** Слова, после которых число остаётся бюджетом: «до 800 за штуку», «до 800 на единицу». */
+const BARE_BUDGET_TAIL = /^(?:за|на|\/)/u;
+
+/** Голый бюджет в тексте уточнения; нет - `undefined`. */
+export function bareBudgetIn(text: string): number | undefined {
+  for (const match of text.matchAll(BARE_BUDGET)) {
+    const value = Number((match[1] ?? '').replace(/\s+/gu, '').replace(',', '.'));
+    const tail = (match[2] ?? '').trim();
+    // После числа - конец, знак или «за/на»: иное слово - другая единица (шт, дней, мл, см).
+    if (Number.isFinite(value) && value > 0 && (tail === '' || BARE_BUDGET_TAIL.test(tail))) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
 /** Сколько слов после предлога смотрим на город. */
 const CITY_WORDS_MAX = 3;
 const CITY_AFTER_PREPOSITION = /(?<!\p{L})(?:в|во|для)\s+([\p{L}-]+(?:\s+[\p{L}-]+){0,2})/giu;

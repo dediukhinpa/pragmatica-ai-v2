@@ -569,7 +569,10 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
     event.userId !== '';
   if (noteWords) {
     try {
-      await noteEmployeeMessage(services.state, event.threadId, event.text);
+      // Время реплики нужно, чтобы подпись более раннего хода с файлом не встала после неё.
+      await noteEmployeeMessage(services.state, event.threadId, event.text, {
+        at: pragmatikaRuntime()?.clock.now() ?? new Date(),
+      });
     } catch (error) {
       wordsError = error;
     }

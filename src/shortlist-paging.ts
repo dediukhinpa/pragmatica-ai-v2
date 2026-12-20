@@ -51,7 +51,10 @@ import {
   withPoolKinds,
   withSupplierProfiles,
 } from './agents/order-calc/shortlist-profiles';
-import type { RequestSupplyKind } from './kit/domain/request-supply-kind';
+import type {
+  RequestSupplyKind,
+  RequestSupplyKindBasis,
+} from './kit/domain/request-supply-kind';
 import {
   XLSX_NOT_SENT_NOTE,
   isXlsxPlanned,
@@ -358,6 +361,8 @@ interface Work {
    * Нет у шорт-листа, сохранённого раньше: тогда только «без вида - в конце».
    */
   supplyKind?: RequestSupplyKind | undefined;
+  /** Кто решил вид: от этого зависит, что важнее при порядке мест, вид или город. */
+  supplyBasis?: RequestSupplyKindBasis | undefined;
   /** Источник страницы: `any` - смешанная, иначе только этот (patch-155). */
   source: PagingSource;
 }
@@ -918,7 +923,14 @@ async function buildPage(work: Work): Promise<PageBuild> {
     return group === undefined ? entry : { ...entry, locationGroup: group };
   });
   // Названное место - требование и на следующих страницах (order/2466).
-  const arranged = placeArranged(located, 0, work.place.required, work.supplyKind);
+  const arranged = placeArranged(
+    located,
+    0,
+    work.place.required,
+    work.supplyKind === undefined || work.supplyBasis === undefined
+      ? undefined
+      : { kind: work.supplyKind, basis: work.supplyBasis },
+  );
   return {
     page: arranged,
     remaining: merged.truncated,
@@ -1152,6 +1164,7 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       shown,
       shownIds: new Set(state.shownIds),
       supplyKind: proposal.supplyKind?.kind,
+      supplyBasis: proposal.supplyKind?.basis,
       source,
     };
     await loadChannelCards(work);
