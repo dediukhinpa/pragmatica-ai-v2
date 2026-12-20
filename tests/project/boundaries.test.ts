@@ -155,6 +155,9 @@ const OWNED_ROOT_FILES = [
   'product-phrase.ts',
   // Спорные карточки подбора проверяет модель (SUPPLIER_CARD_FIT_MODEL_ENABLED).
   'card-fit-check.ts',
+  // .82, D22: подтверждение товара карточки по её сайту.
+  'site-product-proof.ts',
+  'card-site-proof.ts',
   'shortlist-place.ts',
   'supplier-site-contacts.ts',
   'contact-values-prompt.ts',
