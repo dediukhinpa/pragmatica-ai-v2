@@ -407,7 +407,7 @@ describe('tools/route-manifest.ts: проблемы разбора и коман
     for (const path of DOCX_ROUTES) {
       expect(lines).toContain(`documents\tPOST\t${path}\troute`);
     }
-  });
+  }, RUN_TIMEOUT_MS);
 });
 
 describe('tools/route-flags.tsv: карта «маршрут -> флаг сервиса»', () => {
