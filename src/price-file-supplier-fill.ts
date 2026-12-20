@@ -64,7 +64,8 @@ export function parseFillTsv(text: string): ParsedFill {
       ...(cardId.trim() === '' ? {} : { cardId: cardId.trim() }),
     });
     if (!parsed.success) {
-      errors.push(`строка ${number}: ${parsed.error.issues[0]?.path.join('.') ?? 'запись'} не принята`);
+      const field = parsed.error.issues[0]?.path.join('.') ?? 'запись';
+      errors.push(`строка ${number}: ${field} не принята`);
       return;
     }
     seen.add(sourceFile);
@@ -90,7 +91,10 @@ export interface FillBackup {
 }
 
 const sameRecord = (a: FileSupplierRecord, b: FileSupplierRecord): boolean =>
-  a.name === b.name && a.confidence === b.confidence && a.basis === b.basis && a.cardId === b.cardId;
+  a.name === b.name &&
+  a.confidence === b.confidence &&
+  a.basis === b.basis &&
+  a.cardId === b.cardId;
 
 /** Параметры прохода. */
 export interface FillOptions {
@@ -169,7 +173,9 @@ export function parseFillArgs(argv: readonly string[]): FillArgs | { error: stri
     if (flag === '--apply') args.apply = true;
     else if (flag === '--tsv' || flag === '--backup' || flag === '--rollback') {
       const value = argv[at + 1];
-      if (value === undefined || value.startsWith('--')) return { error: `${flag}: нужно значение` };
+      if (value === undefined || value.startsWith('--')) {
+        return { error: `${flag}: нужно значение` };
+      }
       args[flag.slice(2) as 'tsv' | 'backup' | 'rollback'] = value;
       at += 1;
     } else return { error: `неизвестный аргумент: ${flag ?? ''}` };
@@ -183,7 +189,8 @@ export function parseFillArgs(argv: readonly string[]): FillArgs | { error: stri
 export function fillReportLines(report: FillReport): string[] {
   const { counts } = report;
   return [
-    `${report.applied ? 'ЗАПИСАНО' : 'ПРОБНЫЙ ПРОХОД, ничего не записано'}: добавить ${counts.add}, ` +
+    `${report.applied ? 'ЗАПИСАНО' : 'ПРОБНЫЙ ПРОХОД, ничего не записано'}: ` +
+      `добавить ${counts.add}, ` +
       `заменить ${counts.replace}, без изменений ${counts.same}, карточки нет ${counts.bad_card}`,
     ...report.actions.map((item) => `${item.action}\t${item.name}\t${item.sourceFile}`),
   ];

@@ -57,7 +57,8 @@ export async function saveFileSupplier(
   sourceFile: string,
   record: FileSupplierRecord,
 ): Promise<void> {
-  await writeState(state, FILE_SUPPLIER_NAMESPACE, sourceFile, fileSupplierRecordSchema.parse(record));
+  const checked = fileSupplierRecordSchema.parse(record);
+  await writeState(state, FILE_SUPPLIER_NAMESPACE, sourceFile, checked);
 }
 
 /** Убрать запись файла (откат заполнения). */
