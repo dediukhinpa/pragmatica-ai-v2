@@ -69,11 +69,12 @@ describe('порядок: товар обязателен, город сорти
 
   test('вид по форме и по просьбе об изготовителе - тоже решён словами', () => {
     for (const basis of ['form', 'rule'] as const) {
-      const arranged = placeArranged([brandingInCity, stockElsewhere], 0, required, {
+      const contractElsewhere = entry('contract', { city: 'Пермь', kinds: ['contract'] });
+      const arranged = placeArranged([brandingInCity, contractElsewhere], 0, required, {
         kind: 'contract',
         basis,
       });
-      expect(arranged.map((item) => item.supplierId)).toEqual(['stock', 'brand']);
+      expect(arranged.map((item) => item.supplierId)).toEqual(['contract', 'brand']);
     }
   });
 

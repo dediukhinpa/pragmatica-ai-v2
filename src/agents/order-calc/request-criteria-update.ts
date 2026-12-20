@@ -7,6 +7,7 @@ import { criteriaForItem } from '../../request-intake-grounding';
 import {
   ACCURACY_RANKS,
   betterAccuracy,
+  bareBudgetIn,
   extractRequestCriteria,
   sampleAccuracy,
   type CandidateAccuracy,
@@ -38,10 +39,17 @@ export async function withClarifiedCriteria(
   const items = request.items.map((item) => {
     let criteria = item.criteria;
     for (const text of clarifications) {
-      const update =
+      const found =
         names.length === 1
           ? extractRequestCriteria(text)
           : criteriaForItem(item.name, names, [text]);
+      // «нет, до 800» без валюты: бюджет уже есть у заявки, реплика - его уточнение. Только при
+      // одной позиции: при нескольких непонятно, к какой относится число.
+      const bare =
+        names.length === 1 && criteria?.maxPrice !== undefined && found?.maxPrice === undefined
+          ? bareBudgetIn(text)
+          : undefined;
+      const update = bare === undefined ? found : { ...(found ?? {}), maxPrice: bare };
       if (update !== undefined) criteria = overridden(criteria, update);
     }
     return criteria === undefined ? item : { ...item, criteria };

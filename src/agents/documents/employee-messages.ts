@@ -17,19 +17,53 @@ export const EMPLOYEE_TEXT_NAMESPACE = 'documents:employee-text';
 /** Сколько знаков текста сообщений треда храним для сверки (хвост самый свежий). */
 const EMPLOYEE_TEXT_MAX_CHARS = 40_000;
 
-const employeeTextSchema = z.object({ text: z.string() });
+/** `lastAt` - время последней реплики, записанной хуком входящих (старые записи его не имеют). */
+const employeeTextSchema = z.object({ text: z.string(), lastAt: z.string().optional() });
+
+/** Параметры записи сообщения. */
+export interface NoteEmployeeOptions {
+  /** Время реплики из хука входящих: по нему подпись более раннего хода встаёт перед ней. */
+  at?: Date | undefined;
+  /** Подпись хода, который был раньше последней реплики: встаёт перед ней, а не после. */
+  beforeLast?: boolean | undefined;
+}
 
 /** Запомнить сообщение сотрудника в треде. Пустой текст и отсутствие хранилища - без записи. */
 export async function noteEmployeeMessage(
   state: WorkflowStateStore | undefined,
   threadId: string,
   text: string,
+  options: NoteEmployeeOptions = {},
 ): Promise<void> {
   if (state === undefined || threadId === '' || text.trim() === '') return;
   const known = await readState(state, EMPLOYEE_TEXT_NAMESPACE, threadId, employeeTextSchema);
-  const next = appendEmployeeText(known?.text ?? '', text, EMPLOYEE_TEXT_MAX_CHARS);
-  if (next === (known?.text ?? '')) return;
-  await writeState(state, EMPLOYEE_TEXT_NAMESPACE, threadId, { text: next });
+  const knownText = known?.text ?? '';
+  const lastAt = lastAtOf(known?.lastAt, options.at);
+  const next =
+    options.beforeLast === true
+      ? insertBeforeLast(knownText, text)
+      : appendEmployeeText(knownText, text, EMPLOYEE_TEXT_MAX_CHARS);
+  if (next === knownText && lastAt === known?.lastAt) return;
+  await writeState(state, EMPLOYEE_TEXT_NAMESPACE, threadId, {
+    text: next,
+    ...(lastAt === undefined ? {} : { lastAt }),
+  });
+}
+
+/** Более позднее из записанного времени реплики и нового (подпись времени не двигает). */
+function lastAtOf(known: string | undefined, at: Date | undefined): string | undefined {
+  if (at === undefined) return known;
+  const added = at.toISOString();
+  return known === undefined || known < added ? added : known;
+}
+
+/** Сообщение перед последним в накопленном тексте; повтор уже записанного не добавляется. */
+function insertBeforeLast(known: string, text: string): string {
+  const next = normalizeEmployeeText(text);
+  const lines = known === '' ? [] : known.split('\n');
+  if (next === '' || lines.includes(next)) return known;
+  lines.splice(Math.max(0, lines.length - 1), 0, next);
+  return lines.join('\n').slice(-EMPLOYEE_TEXT_MAX_CHARS);
 }
 
 /**
@@ -55,7 +89,11 @@ export async function readEmployeeText(
   // Этап 9q: подпись к файлу платформа в хук входящих не отдаёт; дописываем её из истории треда.
   await recordTurnCaptions(turnCaptionSource(), threadId, {
     readKnown: () => readStoredText(state, threadId),
-    note: (text) => noteEmployeeMessage(state, threadId, text),
+    readLastAt: async () => {
+      const stored = await readState(state, EMPLOYEE_TEXT_NAMESPACE, threadId, employeeTextSchema);
+      return stored?.lastAt === undefined ? undefined : new Date(stored.lastAt);
+    },
+    note: (text, options) => noteEmployeeMessage(state, threadId, text, options),
     normalize: normalizeEmployeeText,
   });
   return readStoredText(state, threadId);
