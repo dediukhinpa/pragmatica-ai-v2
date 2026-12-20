@@ -8,7 +8,7 @@ import {
 } from '@business-ai/core';
 import { isMarketplaceSite } from '../../kit/domain/marketplace-sites';
 import { type PurchaseRequest } from '../../kit/domain/models';
-import { rowSubjectOf } from '../../product-phrase';
+import { titleSubjectOf } from '../../product-phrase';
 import { type SupplierCandidate } from '../../kit/domain/shortlist';
 import type { WebHitDigest } from '../../kit/ports/web-candidate-model';
 import type { ToolContext } from '@business-ai/core';
@@ -258,7 +258,7 @@ function subjectOfTitle(
   request: PurchaseRequest,
   title: string,
 ): 'same' | 'close' | 'adjective' | 'unrelated' {
-  const kinds = request.items.map((item) => rowSubjectOf(item.name, title).kind);
+  const kinds = request.items.map((item) => titleSubjectOf(item.name, title).kind);
   for (const kind of ['same', 'unrelated', 'adjective'] as const) {
     if (kinds.includes(kind)) return kind;
   }
