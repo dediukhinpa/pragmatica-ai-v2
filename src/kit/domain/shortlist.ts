@@ -520,6 +520,11 @@ export interface ShortlistProposal {
    * следующие страницы по нему же, показ объясняет выбор. Нет у записей, сохранённых раньше.
    */
   supplyKind?: RequestSupplyKindDecision | undefined;
+  /**
+   * Место, которое требовала заявка («в Екатеринбурге»): по нему шапка списка говорит, что
+   * подтверждённых в этом месте нет. Нет - место не требовали или запись сохранена раньше.
+   */
+  placeWhere?: string | undefined;
   /** Названия поставщиков, исключённых отказом сотрудника по заявке (строка «исключены»). */
   excludedNames?: string[] | undefined;
   /** Id отклонённых поставщиков: исключение идёт по ним, тёзки с другим id остаются. */
@@ -548,6 +553,7 @@ export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef,
       compared: z.number().int().positive().optional(),
       orderMethod: z.enum(SHORTLIST_ORDER_METHODS).optional(),
       supplyKind: requestSupplyKindDecisionSchema.optional(),
+      placeWhere: z.string().min(1).max(200).optional(),
       excludedNames: z.array(z.string().min(1)).optional(),
       excludedIds: z.array(z.string().min(1)).optional(),
     }),

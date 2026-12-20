@@ -1,0 +1,19 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -518,7 +518,7 @@
+     const wanted = offeringRequestOf(request, fields);
+     // Названное место - требование: подтверждённые из любого источника первыми, у остальных
+     // пометка «другой город»/«город не подтверждён» (order/2466).
+-    const placed = placeArranged(located, namedCount, place.required);
++    const placed = placeArranged(located, namedCount, place.required, supplyKind.kind);
+     const checked = await checkShownSites(deps, context, placed);
+     const profiled = await withSupplierProfiles(deps, checked, wanted, context.signal);
+     const contractSelection = isContractSelection(supplyKind.kind);
+@@ -600,6 +600,7 @@
+         ? {}
+         : { compared: ordered.compared, orderMethod: ordered.method }),
+       supplyKind,
++      ...(place.required === undefined ? {} : { placeWhere: place.required.target.where }),
+       ...(rejectedList.length === 0
+         ? {}
+         : {

@@ -546,7 +546,7 @@ export const buildShortlist = defineTool<
     const wanted = offeringRequestOf(request, fields);
     // Названное место - требование: подтверждённые из любого источника первыми, у остальных
     // пометка «другой город»/«город не подтверждён» (order/2466).
-    const placed = placeArranged(located, namedCount, place.required);
+    const placed = placeArranged(located, namedCount, place.required, supplyKind.kind);
     const checked = await checkShownSites(deps, context, placed);
     const profiled = await withSupplierProfiles(deps, checked, wanted, context.signal);
     const contractSelection = isContractSelection(supplyKind.kind);
@@ -628,6 +628,7 @@ export const buildShortlist = defineTool<
         ? {}
         : { compared: ordered.compared, orderMethod: ordered.method }),
       supplyKind,
+      ...(place.required === undefined ? {} : { placeWhere: place.required.target.where }),
       ...(rejectedList.length === 0
         ? {}
         : {
