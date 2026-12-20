@@ -15,7 +15,12 @@ import {
   DISCOVERY_INTENT_MAX_AGE_MS,
   normalizeIntentText,
   takeCardReply,
+  takeEditChoice,
+  type EditChoice,
 } from '../supplier-discovery-intent';
+import type { SupplierCardFields } from '../agents/suppliers/card-fields';
+import type { SupplierCard } from '../kit/domain/supplier-card';
+import { changesText, editChanges, sharedLabels, type EditChange } from '../card-edit-diff';
 import { TO_MODEL, type DirectPlan } from './direct-tool-call';
 import { bullets } from '../chat-layout';
 
@@ -49,7 +54,13 @@ export interface OpenCard {
   requestedAt: string;
   /** Правка существующей карточки: её id (у правки в показе нет названия). */
   targetId?: string;
+  /** Что меняет правка и на какой версии карточки показана (только в памяти, не в журнал). */
+  fields?: SupplierCardFields;
+  baseUpdatedAt?: string;
 }
+
+/** Карточка базы по id для перечня правок (D28); null - не найдена или нет доступа. */
+export type CardOf = (supplierId: string) => Promise<SupplierCard | null>;
 
 /** Название карточки базы по id (для перечня правок); null - не найдена. */
 export type CardNameOf = (supplierId: string) => Promise<string | null>;
@@ -74,6 +85,8 @@ function openCardOf(value: unknown, threadId: string): OpenCard | null {
     name: request.fields?.name ?? (targetId === undefined ? 'без названия' : EDIT_FALLBACK_NAME),
     requestedAt: request.requestedAt,
     ...(targetId === undefined ? {} : { targetId }),
+    ...(targetId === undefined || request.fields === undefined ? {} : { fields: request.fields }),
+    ...(request.baseUpdatedAt === undefined ? {} : { baseUpdatedAt: request.baseUpdatedAt }),
   };
 }
 
@@ -155,6 +168,211 @@ export function sameTargetEdits(cards: readonly OpenCard[]): OpenCard[] {
     if (card.targetId !== undefined) count.set(card.targetId, (count.get(card.targetId) ?? 0) + 1);
   }
   return cards.filter((card) => card.targetId !== undefined && (count.get(card.targetId) ?? 0) > 1);
+}
+
+/** Ждущий выбор среди правок одной карточки (ключ - тред): токены в порядке номеров в вопросе. */
+export const EDIT_CHOICE_NAMESPACE = 'project:card-edit-choice';
+const editChoiceSchema = z.object({ tokens: z.array(z.string()), at: z.string() });
+
+/** Правка с её изменениями и карточкой базы. */
+interface DescribedEdit {
+  card: OpenCard;
+  name: string;
+  changes: EditChange[];
+  existing: SupplierCard | null;
+}
+
+async function describeEdit(card: OpenCard, cardOf: CardOf): Promise<DescribedEdit> {
+  const existing =
+    card.targetId === undefined ? null : await cardOf(card.targetId).catch(() => null);
+  const changes =
+    existing === null || card.fields === undefined ? [] : editChanges(existing, card.fields);
+  return { card, name: existing?.name ?? card.name, changes, existing };
+}
+
+/** Правки меняют одно и то же поле, а состав изменений неизвестен - тоже общее. */
+function overlap(items: readonly DescribedEdit[]): string[] {
+  if (items.some((item) => item.changes.length === 0)) return ['прочие поля'];
+  const shared = new Set<string>();
+  for (const [index, left] of items.entries()) {
+    for (const right of items.slice(index + 1)) {
+      for (const label of sharedLabels(left.changes, right.changes)) shared.add(label);
+    }
+  }
+  return [...shared];
+}
+
+/**
+ * Вопрос «какую правку записать» (D28): по каждой - имя карточки, поле, было -> стало. Ничего не
+ * записано и не отменено; невыбранная ждёт, пока сотрудник не скажет «отмени ...».
+ */
+export function editChoiceText(
+  items: ReadonlyArray<{ name: string; changes: readonly EditChange[] }>,
+  both: boolean,
+): string {
+  const lines = items.map(
+    (item, index) => `${index + 1}. «${item.name}»: ${changesText(item.changes)}`,
+  );
+  const answers = both ? '«1», «вторую» или «обе»' : '«1» или «вторую»';
+  const tail = both
+    ? ''
+    : ' Обе записать нельзя: они меняют одно и то же поле.';
+  return (
+    `По одной карточке ждут ${items.length} разные правки:\n${lines.join('\n')}\n\n` +
+    `Ничего не записано и не отменено. Какую записать? Ответьте ${answers}.${tail} ` +
+    'Невыбранная правка останется ждать, пока вы не скажете «отмени вторую».'
+  );
+}
+
+/** Версия карточки изменилась после показа правки: записывать поверх нельзя. */
+function staleEdit(item: DescribedEdit): boolean {
+  const base = item.card.baseUpdatedAt;
+  const now = item.existing?.updatedAt;
+  return base !== undefined && now !== undefined && Date.parse(base) !== Date.parse(now);
+}
+
+/** Обновить версию показа ждущей правки после записи другой правки той же карточки. */
+async function restamp(
+  store: WorkflowStateStore,
+  token: string,
+  updatedAt: string,
+): Promise<void> {
+  const parsed = cardRequestSchema.safeParse(
+    await store.get(SUPPLIER_CARD_REQUEST_NAMESPACE, token),
+  );
+  if (!parsed.success || parsed.data.closedAt !== undefined) return;
+  await store.put(
+    SUPPLIER_CARD_REQUEST_NAMESPACE,
+    token,
+    { ...parsed.data, baseUpdatedAt: updatedAt } as JsonObject,
+  );
+}
+
+const ordinalName = (number: number): string => `правка ${number}`;
+
+/**
+ * Ответ сотрудника на вопрос выбора (D28): «1», «вторую», «обе», «отмени вторую». Одно и то же
+ * поле в «обе» - переспрос; карточка изменилась после показа - ничего не пишем и говорим.
+ */
+async function editChoicePlan(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+  tokens: readonly string[],
+  choice: EditChoice,
+  open: readonly OpenCard[],
+  cardOf: CardOf,
+): Promise<DirectPlan | undefined> {
+  const live = tokens.flatMap((token) => open.find((card) => card.token === token) ?? []);
+  if (live.length < 2) {
+    await store.delete(EDIT_CHOICE_NAMESPACE, threadId);
+    return undefined;
+  }
+  const items = await Promise.all(live.map((card) => describeEdit(card, cardOf)));
+  const failText = DIRECT_CONFIRM_FAIL_TEXT;
+  const say = (reply: string): DirectPlan => ({
+    tool: DIRECT_CONFIRM_TOOL,
+    reply,
+    answer: () => TO_MODEL,
+    failText,
+  });
+  const bad = choice.numbers.find((n) => n > items.length);
+  if (bad !== undefined) {
+    return say(
+      `Правки с номером ${bad} нет. Ничего не записано и не отменено: выберите из списка.`,
+    );
+  }
+  const picked = choice.all
+    ? items
+    : choice.numbers.flatMap((n) => items[n - 1] ?? []);
+  const rest = items.filter((item) => !picked.includes(item));
+  const keepWaiting = async (): Promise<void> => {
+    if (rest.length < 2) {
+      await store.delete(EDIT_CHOICE_NAMESPACE, threadId);
+      // Одна оставшаяся правка - обычная ждущая: следующее «да» записывает её, «отмени все» - нет.
+      if (rest[0] !== undefined) {
+        await store.put(CARD_REASK_NAMESPACE, threadId, {
+          tokens: [rest[0].card.token],
+          at: now.toISOString(),
+        });
+      }
+    } else {
+      await store.put(EDIT_CHOICE_NAMESPACE, threadId, {
+        tokens: rest.map((item) => item.card.token),
+        at: now.toISOString(),
+      });
+    }
+  };
+  const restText = (): string => {
+    if (rest.length === 0) return '';
+    const names = rest.map((item) => ordinalName(items.indexOf(item) + 1)).join(', ');
+    const how =
+      rest.length === 1
+        ? 'ответьте «да», чтобы записать, или «отмени все»'
+        : 'выберите или «отмени ...»';
+    return `\nОстаётся ждать: ${names}; ${how}.`;
+  };
+  if (choice.cancel) {
+    await keepWaiting();
+    return {
+      tool: DIRECT_CONFIRM_TOOL,
+      calls: picked.map((item) => ({ requestId: item.card.token, decision: 'cancel' })),
+      answer: (results) => {
+        const text = confirmAnswer(results, picked.map((item) => item.name), 'cancel');
+        return text === TO_MODEL ? text : `${text}${restText()}`;
+      },
+      failText,
+    };
+  }
+  if (picked.some(staleEdit)) {
+    return say(
+      'Карточку изменили после показа этих правок, поэтому ничего не записано. Повторите правку ' +
+        'на актуальной карточке.',
+    );
+  }
+  if (picked.length > 1) {
+    const shared = overlap(picked);
+    if (shared.length > 0) {
+      return say(
+        `Обе правки меняют одно и то же (${shared.join(', ')}), записать обе нельзя. Ничего не ` +
+          'записано и не отменено: выберите одну.',
+      );
+    }
+  }
+  await keepWaiting();
+  const seen: unknown[] = [];
+  const names = picked.map((item) => item.name);
+  const [first, ...later] = picked;
+  if (first === undefined) return undefined;
+  const refreshRest = async (): Promise<void> => {
+    const updatedAt = (await cardOf(first.card.targetId ?? '').catch(() => null))?.updatedAt;
+    if (updatedAt === undefined) return;
+    for (const item of [...later, ...rest]) await restamp(store, item.card.token, updatedAt);
+  };
+  return {
+    tool: DIRECT_CONFIRM_TOOL,
+    arguments: { requestId: first.card.token, decision: 'save' },
+    next: async (results) => {
+      seen.splice(0, seen.length, ...results);
+      const status = z.object({ status: z.string() }).safeParse(results.at(-1));
+      if (!status.success || !DONE_STATUSES.has(status.data.status)) return undefined;
+      // Карточку изменила наша же запись: следующие правки показаны на старой версии.
+      await refreshRest();
+      const next = later[results.length - 1];
+      return next === undefined
+        ? undefined
+        : {
+            tool: DIRECT_CONFIRM_TOOL,
+            arguments: { requestId: next.card.token, decision: 'save' },
+          };
+    },
+    answer: (result) => {
+      const all = seen.length > 0 ? [...seen] : [result];
+      const text = confirmAnswer(all, names.slice(0, all.length), 'save');
+      return text === TO_MODEL ? text : `${text}${restText()}`;
+    },
+    failText,
+  };
 }
 
 /** Переспрос: несколько правок одной карточки, ничего не записано и не отменено. */
@@ -324,7 +542,20 @@ export async function directConfirmPlan(
   threadId: string,
   now: Date,
   nameOf?: CardNameOf,
+  cardOf?: CardOf,
 ): Promise<DirectPlan | undefined> {
+  // D28: ответ на вопрос «какую из правок одной карточки записать» разбирается первым.
+  const waiting = editChoiceSchema.safeParse(await store.get(EDIT_CHOICE_NAMESPACE, threadId));
+  if (waiting.success && cardOf !== undefined) {
+    const choice = await takeEditChoice(store, threadId, now);
+    if (choice !== undefined) {
+      const open = await openCardTokens(store, threadId, now, nameOf);
+      const plan = await editChoicePlan(
+        store, threadId, now, waiting.data.tokens, choice, open, cardOf,
+      );
+      if (plan !== undefined) return plan;
+    }
+  }
   const reply = await takeCardReply(store, threadId, now);
   if (reply === undefined) return undefined;
   if (!(await lastShowIsCard(store, threadId))) return undefined;
@@ -360,10 +591,19 @@ export async function directConfirmPlan(
     answer: (results: unknown) => confirmAnswer(results, names, decision),
     failText: DIRECT_CONFIRM_FAIL_TEXT,
   };
+  const doubled = sameTargetEdits(fresh);
+  if (doubled.length > 0 && cardOf !== undefined) {
+    // D28: по каждой правке - карточка, поле, было -> стало; ответ «1» / «вторую» / «обе».
+    const described = await Promise.all(doubled.map((card) => describeEdit(card, cardOf)));
+    await store.put(EDIT_CHOICE_NAMESPACE, threadId, {
+      tokens: doubled.map((card) => card.token),
+      at: now.toISOString(),
+    });
+    return { ...base, reply: editChoiceText(described, overlap(described).length === 0) };
+  }
   if (fresh.length > 1 && !all) {
     return { ...base, reply: whichCardText(fresh, reply.decision === 'yes') };
   }
-  const doubled = sameTargetEdits(fresh);
   if (doubled.length > 0) return { ...base, reply: sameTargetText(doubled) };
   const calls: JsonObject[] = fresh.map((item) => ({ requestId: item.token, decision }));
   return { ...base, calls, confirm: confirmReplyText(decision, fresh.length) };

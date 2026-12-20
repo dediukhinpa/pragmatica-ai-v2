@@ -213,6 +213,14 @@ const intentSchema = z.object({
   reply: z.enum(['yes', 'no']).optional(),
   /** В ответе «все / всех / обе»: решение для всех ждущих карточек. */
   replyAll: z.boolean().optional(),
+  /** Выбор среди нескольких правок одной карточки: «1», «вторую», «обе», «отмени вторую». */
+  editChoice: z
+    .object({
+      numbers: z.array(z.number().int().positive()),
+      all: z.boolean(),
+      cancel: z.boolean(),
+    })
+    .optional(),
   /** Когда реплика записана (часы приложения). */
   at: z.string().min(1),
   /** 1952: когда записана прошлая реплика сотрудника треда (граница «свежих» показов). */
@@ -236,6 +244,7 @@ export async function noteDiscoveryIntent(
   const cards = cardsField(text);
   const previous = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
   const reply = parseCardReply(text);
+  const editChoice = parseEditChoice(text);
   const record: IntentRecord = {
     // «Заведи 2 в базу» - команда по списку, а не новый поиск для базы (patch-157, .22).
     base: cards.cards === undefined && hasBaseMarker(text),
@@ -244,6 +253,7 @@ export async function noteDiscoveryIntent(
     repeat: hasRepeatMarker(text),
     ...cards,
     ...(reply === undefined ? {} : { reply: reply.decision, replyAll: reply.all }),
+    ...(editChoice === undefined ? {} : { editChoice }),
     at: now.toISOString(),
     ...(previous.success ? { prevAt: previous.data.at } : {}),
   };
@@ -297,6 +307,68 @@ export async function takeCardReply(
     all: replyAll === true,
     ...(rest.prevAt === undefined ? {} : { prevAt: rest.prevAt }),
   };
+}
+
+/** Выбор среди правок одной карточки: номера, «обе» (`all`), отмена (`cancel`). */
+export interface EditChoice {
+  numbers: number[];
+  all: boolean;
+  cancel: boolean;
+}
+
+/** Слова-пустышки выбора правки. */
+const CHOICE_FILLER = new Set([
+  'правку', 'правки', 'правка', 'правок', 'пожалуйста', 'давай', 'давайте', 'и', 'эту', 'тоже',
+  'запиши', 'сохрани', 'записать', 'сохранить', 'номер', 'под', 'только',
+]);
+const CHOICE_ALL = new Set(['обе', 'оба', 'обеих', 'обоих', 'все', 'всех']);
+const CHOICE_CANCEL = /^(?:отмен\p{L}*|удал\p{L}*|убер\p{L}*)$/u;
+
+/**
+ * Выбор правки по ответу на переспрос «какая из правок» (D28): «1», «вторую», «обе»,
+ * «отмени вторую», «отмени обе». Любое незнакомое слово, вопрос или «не» - undefined (ход у
+ * модели): молча выбирать нельзя.
+ */
+export function parseEditChoice(text: string): EditChoice | undefined {
+  if (text.includes('?')) return undefined;
+  const prepared = text
+    .normalize('NFKC')
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .replace(DIGIT_ORDINAL_END, '$1')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+  const words = prepared.split(' ').filter((word) => word !== '');
+  if (words.length === 0) return undefined;
+  const numbers: number[] = [];
+  let all = false;
+  let cancel = false;
+  for (const word of words) {
+    const ordinal = ORDINAL_STEMS.find(([stem]) => stem.test(word))?.[1];
+    if (/^\d{1,2}$/u.test(word)) numbers.push(Number(word));
+    else if (ordinal !== undefined) numbers.push(ordinal);
+    else if (CHOICE_ALL.has(word)) all = true;
+    else if (CHOICE_CANCEL.test(word)) cancel = true;
+    else if (!CHOICE_FILLER.has(word)) return undefined;
+  }
+  if (numbers.length === 0 && !all) return undefined;
+  if (all && numbers.length > 0) return undefined;
+  return { numbers: [...new Set(numbers)], all, cancel };
+}
+
+/** Выбор правки реплики текущего хода и сразу его погашение; нет - undefined. */
+export async function takeEditChoice(
+  store: WorkflowStateStore,
+  threadId: string,
+  now: Date,
+): Promise<EditChoice | undefined> {
+  const parsed = intentSchema.safeParse(await store.get(DISCOVERY_INTENT_NAMESPACE, threadId));
+  if (!parsed.success) return undefined;
+  const { editChoice, ...rest } = parsed.data;
+  if (editChoice === undefined || rest.turn !== undefined) return undefined;
+  if (now.getTime() - Date.parse(rest.at) > DISCOVERY_INTENT_MAX_AGE_MS) return undefined;
+  await writeState(store, DISCOVERY_INTENT_NAMESPACE, threadId, rest, { done: true });
+  return editChoice;
 }
 
 /** Команда «заведи …» реплики текущего хода без погашения; нет - undefined. */
