@@ -1,0 +1,70 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -65,6 +65,7 @@
+ import { CRITERIA_FIT_RANK, rowCriteriaVerdict, type RequestCriteria } from '../../request-criteria';
+ import { wordInLastReply } from '../../reply-grounding';
+ import { rejectedCards } from '../../card-fit-check';
++import { confirmCardsOnSite } from '../../card-site-proof';
+ import { isSuspiciousFileCard } from './suspicious-file-card';
+ 
+ /** Код причины недоступности, если ошибка не доменная. */
+@@ -1653,6 +1654,8 @@
+         // Одна проверка моделью на всю сборку: какие найденные строки - тот же товар. Затем код
+         // убирает чужой материал и «похожие» без общего слова-товара (patch-163).
+         // Спорные карточки всех позиций - одним вызовом, рядом с проверкой строк.
++        const awaitingSite: Set<string>[] = perQuery.map(() => new Set<string>());
++        const siteProofs = new Map<string, 'exact' | 'similar'>();
+         const [checked, rejected] = await Promise.all([
+           filterRelevantPrices(
+             deps,
+@@ -1675,11 +1678,40 @@
+               cards: [...cards].flatMap(([cardId, { card, disputed, byDefinition }]) =>
+                 disputed === undefined
+                   ? []
+-                  : [{ cardId, name: card.name, texts: disputed, byDefinition }],
++                  : [{ cardId, name: card.name, texts: disputed, byDefinition, website: card.website }],
+               ),
+             })),
++            awaitingSite,
+           ),
+         ]);
++        // D22: карточка по редкому определению с сайтом не вычёркивается сразу, а проверяется по
++        // страницам своего сайта ДО показа (после отбора страницы проверять поздно: она уже
++        // собрана). Подтверждена - идёт кандидатом с пометкой siteProof; не открылся сайт, товара
++        // на нём нет или не хватило лимита и времени хода - вычёркивается, как и раньше.
++        const siteTargets = new Map<string, { website: string; positions: string[] }>();
++        awaitingSite.forEach((ids, index) =>
++          ids.forEach((cardId) => {
++            const website = perQuery[index]?.cards.get(cardId)?.card.website;
++            const query = perQuery[index]?.query;
++            if (website === undefined || query === undefined) return;
++            const target = siteTargets.get(cardId) ?? { website, positions: [] };
++            target.positions.push(query);
++            siteTargets.set(cardId, target);
++          }),
++        );
++        if (siteTargets.size > 0) {
++          const confirmed = await confirmCardsOnSite(
++            deps,
++            context,
++            [...siteTargets].map(([cardId, target]) => ({ cardId, ...target })),
++          );
++          for (const [cardId, proof] of confirmed) siteProofs.set(cardId, proof.proof);
++          awaitingSite.forEach((ids, index) =>
++            ids.forEach((cardId) => {
++              if (!confirmed.has(cardId)) rejected[index]?.add(cardId);
++            }),
++          );
++        }
+         stages.cardsFound = new Set(perQuery.flatMap((found) => [...found.cards.keys()])).size;
+         stages.priceSuppliers = new Set(
+           perQuery.flatMap((found) =>
+@@ -2031,6 +2063,8 @@
+             : {}),
+           ...(draft.definitionConfirmed === true ? { definitionConfirmed: true as const } : {}),
+           ...(draft.categoryConfirmed === true ? { categoryConfirmed: true as const } : {}),
++          // D22: товар подтверждён страницами сайта самой карточки (ссылка - её сайт в причине).
++          ...(siteProofs.has(draft.card.id) ? { siteProof: siteProofs.get(draft.card.id) } : {}),
+           // Задача 207: карточка из файла с именем-обрывком и без ИНН, сайта и контактов в подбор
+           // не берётся (как «не работаем»); в базе она остаётся для ручного разбора.
+           ...(isSuspiciousFileCard(draft.card) ? { status: 'inactive' as const } : {}),
