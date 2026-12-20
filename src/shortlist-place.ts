@@ -10,6 +10,8 @@ import {
   FIT_BANDS,
   fitBandOf,
   PRECISION_BANDS,
+  SHORTLIST_TIERS,
+  shortlistTierOf,
 } from './kit/domain/shortlist-compare';
 import {
   supplierKindGroupOf,
@@ -581,15 +583,28 @@ function localEntry(entry: NotedEntry): boolean {
 }
 
 /**
- * Что сказать первой строкой о городе: `none` - подтверждённых в городе нет, `similar` - есть,
- * но товар только похожий (полоса не выше точной категории), `exact` - точный товар в городе есть.
+ * Известно ли, что товар строки только похожий: есть цены без точного совпадения, цены лишь по
+ * прилагательному или находка по товарной группе. Записи без данных о товаре (нет цен, категория
+ * не подтверждена, группы нет) - неизвестно: бот не вправе называть их «похожими».
+ */
+function knownSimilar(entry: NotedEntry): boolean {
+  if (entry.sources === undefined) return false;
+  const tier = shortlistTierOf({ ...entry, sources: entry.sources });
+  if (tier === SHORTLIST_TIERS.approximate || tier === SHORTLIST_TIERS.weakSubject) return true;
+  return tier === SHORTLIST_TIERS.none && entry.cardGroup !== undefined;
+}
+
+/**
+ * Что сказать первой строкой о городе: `none` - подтверждённых в городе нет, `similar` - есть, и
+ * про все из них известно, что товар похожий, `exact` - иначе (точный товар есть или данных о
+ * товаре нет: прежнее поведение, строки нет).
  */
 export function placeVerdictLine(
   entries: readonly NotedEntry[],
 ): 'none' | 'similar' | 'exact' {
   const local = entries.filter(localEntry);
   if (local.length === 0) return 'none';
-  return local.some((entry) => goodsBandOf(entry) <= FIT_BANDS.exactCategory) ? 'exact' : 'similar';
+  return local.every(knownSimilar) ? 'similar' : 'exact';
 }
 
 /** Отказ сотрудника от готового складского (критерий `madeToOrderOnly`) хотя бы у одной позиции. */

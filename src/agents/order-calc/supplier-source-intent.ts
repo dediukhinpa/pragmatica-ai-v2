@@ -1,3 +1,5 @@
+import type { ReadingOf } from '../../reading-directive';
+
 /**
  * Источник подбора, названный сотрудником словами («из Битрикса», «только по базе», «в
  * интернете», «в тг-канале»). Решает код по тексту, а не модель: в жалобе order/60 «из
@@ -37,7 +39,7 @@ export function sourceNamedIn(text: string): NamedSource | undefined {
  */
 export function sourceFromClarifications(
   clarifications: readonly string[],
-  readingOf?: (message: string) => { web?: string; base?: string } | undefined,
+  readingOf?: ReadingOf | undefined,
 ): NamedSource | undefined {
   for (const text of [...clarifications].reverse()) {
     const source = sourceNamedIn(text);
