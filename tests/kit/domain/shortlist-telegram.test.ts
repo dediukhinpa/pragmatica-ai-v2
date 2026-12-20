@@ -295,6 +295,8 @@ describe('место канала в шорт-листе (решение вла�
       name: `База ${i}`,
       supplierId: `s${i}`,
       score: 0.1,
+      // Категория карточки называет предмет: полоса точности (D17) та же, что у строк с ценой.
+      categoryConfirmed: true as const,
       ...extra,
     }));
   const channels = (count: number): SupplierCandidate[] =>
@@ -372,7 +374,12 @@ describe('место канала в шорт-листе (решение вла�
   });
 
   test('подсказка базы без карточки - тоже база: в пуле и в списке она раньше канала', () => {
-    const hint: SupplierCandidate = { name: 'Подсказка', reference: 'doc-1', score: 0.1 };
+    const hint: SupplierCandidate = {
+      name: 'Подсказка',
+      reference: 'doc-1',
+      score: 0.1,
+      categoryConfirmed: true,
+    };
     const merged = mergeCandidates(
       [source('telegram', channels(5)), source('knowledge', [hint])],
       { ...OPTIONS, limit: 3, poolSize: 3 },
