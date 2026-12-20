@@ -152,7 +152,8 @@ describe('город через хук доходит до веб-запросо
       }) as Extract<ChatEvent, { kind: 'message' }>,
       services,
     );
-    const ctx = createToolContext({ threadId: 'order/8', agentId: 'test-agent', operationId: 'o1' });
+    const ids = { threadId: 'order/8', agentId: 'test-agent', operationId: 'o1' };
+    const ctx = createToolContext(ids);
     const saved = await saveIntakeRequest.execute(
       { source: 'text', items: [{ name: 'подвесы и обвесы' }] } as never,
       deps,

@@ -53,7 +53,7 @@ describe('projectOnIncoming: текст сотрудника для агента
     expect(await readEmployeeText(state, DOCS_THREAD)).toBe(text.toLowerCase());
   });
 
-  test('агент заказов пишет текст (.82), прочие агенты, пустой userId, пустой текст - нет', async () => {
+  test('агент заказов пишет текст, прочие агенты, пустой userId, пустой текст - нет', async () => {
     const other = services(ORDER_CALC_AGENT_ID);
     await projectOnIncoming(incoming('текст', DOCS), other.given);
     expect(await readEmployeeText(other.state, DOCS_THREAD)).toBe('текст');

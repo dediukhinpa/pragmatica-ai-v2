@@ -190,7 +190,8 @@ describe('голый бюджет в уточнении («до 800», «не д
     expect(await budgetAfter(WITH_BUDGET, 'нет, не дороже 900')).toBe(900);
   });
   test('«до 5 дней», «до 100 шт», «до 30%» бюджет не меняют', async () => {
-    for (const reply of ['нужно до 5 дней', 'тираж до 100 шт', 'скидка до 30%', 'размер до 20 см']) {
+    const replies = ['нужно до 5 дней', 'тираж до 100 шт', 'скидка до 30%', 'размер до 20 см'];
+    for (const reply of replies) {
       deps = await buildOrderDeps({ request: null });
       expect(await budgetAfter(WITH_BUDGET, reply)).toBe(550);
     }

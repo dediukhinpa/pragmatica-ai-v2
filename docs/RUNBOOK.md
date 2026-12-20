@@ -2488,6 +2488,8 @@ measure() {
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro" \
+    -v "$SRC/src/kit/domain/category-groups.ts:/app/project/src/kit/domain/category-groups.ts:ro" \
+    -v "$SRC/src/agents/documents/employee-messages.ts:/app/project/src/agents/documents/employee-messages.ts:ro" \
     -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
@@ -2612,6 +2614,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/domain/models.ts:/app/project/src/kit/domain/models.ts:ro" \
   -v "$SRC/src/kit/domain/request-supply-kind.ts:/app/project/src/kit/domain/request-supply-kind.ts:ro" \
   -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
+  -v "$SRC/src/kit/domain/category-groups.ts:/app/project/src/kit/domain/category-groups.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
   eval/pseudonymizer-damage/measure.ts --out /out --run "$RUN" --limit 30 --max-texts 500
@@ -3020,6 +3023,8 @@ measure() {
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro" \
+    -v "$SRC/src/kit/domain/category-groups.ts:/app/project/src/kit/domain/category-groups.ts:ro" \
+    -v "$SRC/src/agents/documents/employee-messages.ts:/app/project/src/agents/documents/employee-messages.ts:ro" \
     -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
@@ -3499,6 +3504,8 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro"
   -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro"
+  -v "$SRC/src/kit/domain/category-groups.ts:/app/project/src/kit/domain/category-groups.ts:ro" \
+  -v "$SRC/src/agents/documents/employee-messages.ts:/app/project/src/agents/documents/employee-messages.ts:ro" \
   -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro"
   -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro"
