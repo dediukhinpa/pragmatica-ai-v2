@@ -8,6 +8,7 @@
 import { z } from 'zod';
 import type { ReadingDirective } from './reading-directive';
 import { parsePlaceRequest } from './ru-places';
+import { hasCityOnlyTrace } from './search-mode';
 import { overlapCount, subjectOfProduct, type TaskBoard } from './task-switch';
 
 /** Связь реплики с заявкой. */
@@ -67,6 +68,10 @@ export interface ReadingContext {
   /** По заявке уже показан список поставщиков (есть сохранённый шорт-лист). */
   listShown?: boolean;
 }
+
+/** Слова «город нужен» в уточнении существующей заявки: «мне нужно в…», «надо в…». */
+const CITY_NEEDED =
+  /(?<!\p{L})(?:нужн\p{L}*|нужен|надо|необходим\p{L}*|обязательн\p{L}*)(?!\p{L})/u;
 
 const KEEP_ALL: Readonly<Record<ReadingMode, ReadingSetting>> = {
   web: 'keep',
@@ -416,6 +421,18 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
   if (modes.cityOnly === 'on' && city === null) {
     reject('cityOnly');
     modes.cityOnly = 'keep';
+  }
+  // «Только этот город» включается следом отказа или исключительности в реплике (те же слова
+  // отказа и противопоставления, что у правил поиска) либо уточнением существующей заявки со
+  // словом «нужен»; новая просьба с названным городом - только порядок, а не отказ от других.
+  if (modes.cityOnly === 'on') {
+    const hasRequest = board.current !== null || (context.requestItems ?? []).length > 0;
+    const refined = finalLink === 'clarify' && hasRequest && CITY_NEEDED.test(flat(text));
+    const trace = hasCityOnlyTrace(text) || excluded.length > 0 || refined;
+    if (!trace) {
+      reject('cityOnly');
+      modes.cityOnly = 'keep';
+    }
   }
   // Режим меняется только при следах в реплике (как цитата): об интернете, базе или
   // изготовлении в ней нет ни слова - поле отбрасывается; отрицание при словах изготовления
