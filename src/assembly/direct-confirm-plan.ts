@@ -567,6 +567,23 @@ export async function directConfirmPlan(
   // явному «отмени все» (сомнение - не отменять).
   const all = reply.all || (found.listed && reply.decision === 'yes');
   const decision = reply.decision === 'yes' ? 'save' : 'cancel';
+  // D28: несколько правок одной карточки (в том числе из разных ходов): молча писать последнюю
+  // нельзя. По каждой - карточка, поле, было -> стало; ответ «1» / «вторую» / «обе».
+  const siblings = cardOf === undefined ? [] : sameTargetEdits(open);
+  const asked = all || siblings.some((card) => fresh.includes(card));
+  if (cardOf !== undefined && siblings.length > 0 && asked) {
+    const described = await Promise.all(siblings.map((card) => describeEdit(card, cardOf)));
+    await store.put(EDIT_CHOICE_NAMESPACE, threadId, {
+      tokens: siblings.map((card) => card.token),
+      at: now.toISOString(),
+    });
+    return {
+      tool: DIRECT_CONFIRM_TOOL,
+      failText: DIRECT_CONFIRM_FAIL_TEXT,
+      reply: editChoiceText(described, overlap(described).length === 0),
+      answer: () => TO_MODEL,
+    };
+  }
   // «По всем», а кроме свежих ждут и другие (давние, переделанные): часть молча не пишем -
   // перечисляем все ждущие и спрашиваем. Нет свежих - то же, только по ответу «по всем».
   const others = open.some((card) => !fresh.includes(card));
@@ -591,19 +608,10 @@ export async function directConfirmPlan(
     answer: (results: unknown) => confirmAnswer(results, names, decision),
     failText: DIRECT_CONFIRM_FAIL_TEXT,
   };
-  const doubled = sameTargetEdits(fresh);
-  if (doubled.length > 0 && cardOf !== undefined) {
-    // D28: по каждой правке - карточка, поле, было -> стало; ответ «1» / «вторую» / «обе».
-    const described = await Promise.all(doubled.map((card) => describeEdit(card, cardOf)));
-    await store.put(EDIT_CHOICE_NAMESPACE, threadId, {
-      tokens: doubled.map((card) => card.token),
-      at: now.toISOString(),
-    });
-    return { ...base, reply: editChoiceText(described, overlap(described).length === 0) };
-  }
   if (fresh.length > 1 && !all) {
     return { ...base, reply: whichCardText(fresh, reply.decision === 'yes') };
   }
+  const doubled = sameTargetEdits(fresh);
   if (doubled.length > 0) return { ...base, reply: sameTargetText(doubled) };
   const calls: JsonObject[] = fresh.map((item) => ({ requestId: item.token, decision }));
   return { ...base, calls, confirm: confirmReplyText(decision, fresh.length) };

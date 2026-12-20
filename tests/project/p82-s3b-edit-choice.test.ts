@@ -235,6 +235,20 @@ describe('две правки одной карточки', () => {
     expect(output).toContain('Карточку изменили после показа');
   });
 
+  test('правки из разных ходов: «да» не берёт последнюю молча, а спрашивает', async () => {
+    await showEdit('e1', PHONE);
+    tick += 1;
+    await noteDiscoveryIntent(store, THREAD, 'ещё правка', at());
+    await showEdit('e2', { contacts: [{ fullName: 'Иванов И.', phone: '+7 900 333-33-33' }] });
+    const scripted = scriptedRuntime(declaration, {}, [YES, YES]);
+    const asked = await turn(scripted, 'да');
+    expect(confirms).toEqual([]);
+    expect(asked).toContain(`1. «Ромашка»: телефон (Иванов И.): ${OLD_PHONE} -> ${NEW_PHONE}`);
+    expect(asked).toContain(`2. «Ромашка»: телефон (Иванов И.): ${OLD_PHONE} -> +7 900 333-33-33`);
+    await turn(scripted, 'вторую');
+    expect(confirms).toEqual([{ requestId: 'e2', decision: 'save' }]);
+  });
+
   test('скрытые от сотрудника поля в перечне не показываются', async () => {
     const hidden: SupplierCardFields = {
       brands: ['Новый бренд'],
