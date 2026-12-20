@@ -1,0 +1,45 @@
+--- src/application/agents/order-calc/request-criteria-update.ts
++++ src/application/agents/order-calc/request-criteria-update.ts
+@@ -28,6 +28,25 @@
+   return { ...(base ?? {}), ...update };
+ }
+ 
++/** Реплика называет товар позиции (общее слово-товар в любую сторону). */
++function namesItem(text: string, itemName: string): boolean {
++  return sharesProductWord(itemName, text) || sharesProductWord(text, itemName);
++}
++
++/** Голый бюджет уточнения для этой позиции; `undefined` - к ней не относится. */
++function bareBudgetFor(
++  items: PurchaseRequest['items'],
++  item: PurchaseRequest['items'][number],
++  text: string,
++  criteria: RequestCriteria | undefined,
++): number | undefined {
++  const value = bareBudgetIn(text);
++  if (value === undefined || criteria?.maxPrice === undefined) return undefined;
++  if (items.length === 1) return value;
++  const named = items.filter((other) => namesItem(text, other.name));
++  return named.length > 0 ? (named.includes(item) ? value : undefined) : value;
++}
++
+ /** Заявка с критериями, обновлёнными уточнениями; без уточнений - та же заявка. */
+ export async function withClarifiedCriteria(
+   deps: Pick<OrderCalcDeps, 'state'>,
+@@ -43,12 +62,10 @@
+         names.length === 1
+           ? extractRequestCriteria(text)
+           : criteriaForItem(item.name, names, [text]);
+-      // «нет, до 800» без валюты: бюджет уже есть у заявки, реплика - его уточнение. Только при
+-      // одной позиции: при нескольких непонятно, к какой относится число.
+-      const bare =
+-        names.length === 1 && criteria?.maxPrice !== undefined && found?.maxPrice === undefined
+-          ? bareBudgetIn(text)
+-          : undefined;
++      // «нет, до 800» без валюты: бюджет уже есть у заявки, реплика - его уточнение. При
++      // нескольких позициях: если реплика называет позицию - её; иначе позиция с бюджетом
++      // (единственная или все, у кого он есть: «нет, до 800» к позиции без бюджета не относится).
++      const bare = bareBudgetFor(request.items, item, text, criteria);
+       const update = bare === undefined ? found : { ...(found ?? {}), maxPrice: bare };
+       if (update !== undefined) criteria = overridden(criteria, update);
+     }

@@ -946,6 +946,10 @@ export function mergeCandidates(
   const all = [...groups.values()];
   const active = all.filter((group) => group.status !== 'inactive');
   const entryOf = new Map(active.map((group) => [group.supplierId, toEntry(group)]));
+  const accuracyKeyOfGroup = (group: Group): number => {
+    const entry = entryOf.get(group.supplierId);
+    return entry === undefined ? accuracyKeyOf(group) : accuracyKeyOf(entry);
+  };
   const tierOf = (group: Group): number => {
     const entry = entryOf.get(group.supplierId);
     return entry === undefined ? 0 : shortlistTierOf(entry);
@@ -961,7 +965,7 @@ export function mergeCandidates(
       // обрезке канал не вытеснил базу, а интернет - канал. Внутри источника первыми идут
       // названные локации, чтобы их поставщики не отсеялись.
       // D5 (19.12): первый ключ - точность по критериям запроса, источник - второй.
-      accuracyKeyOf(a) - accuracyKeyOf(b) ||
+      accuracyKeyOfGroup(a) - accuracyKeyOfGroup(b) ||
       groupSourceRank(a) - groupSourceRank(b) ||
       Number(b.fromBase) - Number(a.fromBase) ||
       locationIndexOf(a, locations) - locationIndexOf(b, locations) ||

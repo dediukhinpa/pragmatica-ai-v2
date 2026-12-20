@@ -318,12 +318,72 @@ const ACCURACY_GAP_STEP = 0.05;
 /** Число полос расхождения; дальше все находки в одной (самой дальней) полосе. */
 const ACCURACY_GAP_BANDS = 20;
 
+/** Вес полосы точности в ключе: тонкий ключ (ранг и расхождение) всегда меньше шага. */
+export const PRECISION_BAND_STEP = 1000;
+/** Полосы точности (D17): подтверждённое точное, подтверждённое похожее, непроверенное. */
+export const PRECISION_BANDS = { exact: 0, similar: 1, unchecked: 2 } as const;
+
+/** Поля строки, по которым считается полоса точности (у голых фактов места их нет). */
+type PrecisionFields = {
+  accuracy?: number | undefined;
+  accuracyByGoods?: number | undefined;
+  sources?: ShortlistEntry['sources'] | undefined;
+  prices?: ShortlistEntry['prices'] | undefined;
+  webPrice?: ShortlistEntry['webPrice'] | undefined;
+  webPrices?: ShortlistEntry['webPrices'] | undefined;
+  categoryConfirmed?: true | undefined;
+  cardGroup?: string | undefined;
+  goodsUnchecked?: boolean | undefined;
+};
+
 /**
- * Первый ключ порядка шорт-листа (D5, 19.12): точность по критериям запроса. Меньше - точнее.
- * Конфликт объёма делится на полосы по расхождению: ближайший объём выше дальнего. Находки без
- * оценки (критериев в запросе нет) равны между собой: порядок прежний.
+ * Полоса точности (D17, ключ 1): 0 - предмет подтверждён и подтверждены все названные критерии
+ * товара (критериев нет - достаточно точной цены или точной категории); 1 - предмет подтверждён,
+ * но критерий расходится либо предмет лишь «похожий» (прилагательное, та же основа); 2 -
+ * не проверенное: карточка по группе или случайному слову, товары не проверены, критерий
+ * неизвестен. Город и вид полосу не меняют (город - ключ 2, вид - ключ 3).
  */
-export function accuracyKeyOf(entry: {
+export function precisionBandOf(entry: PrecisionFields): number {
+  if (entry.sources === undefined) return PRECISION_BANDS.exact;
+  if (entry.goodsUnchecked === true) return PRECISION_BANDS.unchecked;
+  const tier = shortlistTierOf({ ...entry, sources: entry.sources });
+  const rank = entry.accuracyByGoods ?? entry.accuracy;
+  const subjectExact =
+    tier === SHORTLIST_TIERS.baseExact ||
+    tier === SHORTLIST_TIERS.webExact ||
+    tier === SHORTLIST_TIERS.categoryOnly;
+  const subjectSimilar =
+    tier === SHORTLIST_TIERS.approximate || tier === SHORTLIST_TIERS.weakSubject;
+  // Сайт, который делает именно это (интернет-строка без цен, категория подтверждена).
+  const webCategory = isWebOnlyEntry(entry) && entry.categoryConfirmed === true;
+  if (!subjectExact && !subjectSimilar && !webCategory) return PRECISION_BANDS.unchecked;
+  if (rank !== undefined && rank >= ACCURACY_CONFLICT_RANK) return PRECISION_BANDS.similar;
+  if (rank === ACCURACY_UNKNOWN_RANK) return PRECISION_BANDS.unchecked;
+  return subjectSimilar ? PRECISION_BANDS.similar : PRECISION_BANDS.exact;
+}
+
+/**
+ * Первый ключ порядка шорт-листа (D5, 19.12; D17, 20.12): полоса точности, внутри неё - точность
+ * по критериям запроса. Меньше - точнее. Конфликт объёма делится на полосы по расхождению:
+ * ближайший объём выше дальнего. Находки без оценки (критериев в запросе нет) равны между собой.
+ */
+export function accuracyKeyOf(
+  entry: PrecisionFields & {
+    accuracyGap?: number | undefined;
+    definitionConfirmed?: boolean | undefined;
+  },
+): number {
+  return precisionBandOf(entry) * PRECISION_BAND_STEP + fineAccuracyKeyOf(entry);
+}
+
+/** Минимальная полоса точности ключа: вид не тот не даёт полосы выше `band` (D17). */
+export function capPrecisionKey(key: number, band: number): number {
+  // Поднятый в более низкую полосу встаёт в её конец: тонкий ключ родной полосы к нему не относится.
+  return key < band * PRECISION_BAND_STEP ? (band + 1) * PRECISION_BAND_STEP - 1 : key;
+}
+
+/** Тонкий ключ точности внутри полосы: ранг по критериям и расхождение объёма. */
+function fineAccuracyKeyOf(entry: {
   accuracy?: number | undefined;
   accuracyGap?: number | undefined;
   accuracyByGoods?: number | undefined;
