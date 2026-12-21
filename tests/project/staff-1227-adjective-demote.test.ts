@@ -121,7 +121,8 @@ describe('полный путь: подвесной фонарь при «под
       rows.push([`good${at}`, 'Подвес стеклянный', 50 + at]);
     }
     for (const [id, name, price] of rows) {
-      await deps.suppliers.saveCard(card(id, ['сувениры']));
+      // D35: общее «сувениры» область не подтверждает; поставщик называет группу через брелоки.
+      await deps.suppliers.saveCard(card(id, ['брелоки']));
       await deps.prices.saveImport(
         id,
         [{ supplierId: id, productName: name, price, currency: 'RUB', date: DATE }] as never,

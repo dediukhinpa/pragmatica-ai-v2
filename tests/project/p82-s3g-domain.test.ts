@@ -107,6 +107,35 @@ describe('прайс: confirmRowKinds', () => {
     expect(out[0]?.grade).toBe('exact');
   });
 
+  test('D35: в категориях общие слова сувенира область не подтверждают', async () => {
+    const categories = {
+      north: ['сувениры из шерсти', 'новогодние сувениры', 'ёлочные игрушки', 'сувениры'],
+      yar: ['керамика', 'статуэтки', 'ёлочные игрушки', 'новогодние украшения', 'сувениры'],
+      incrua: ['корпоративные подарки', 'сувениры', 'минералы', 'ювелирная смола'],
+      top: ['Обвесы и фурнитура', 'фурнитура для обвесов'],
+      wow: ['брелоки и обвесы'],
+      cord: ['подвесы для телефона'],
+    };
+    const out = await run(
+      [
+        row('north', 'Подвес "Морошка" (d=6-7 см)'),
+        row('yar', 'Ангел (подвес)'),
+        row('yar', 'Мопс (подвес)'),
+        row('yar', 'Гусь подвес'),
+        row('incrua', 'MELI&MOLI подвес S 3 см'),
+        row('top', 'Брелок-обвес Мысль белый'),
+        row('cord', 'Подвес 1'),
+        row('wow', 'Подвес 2'),
+      ],
+      categories,
+    );
+    const exact = out.filter((entry) => entry.unverified !== true && entry.grade === 'exact');
+    const ids = exact.map((entry) => entry.row.supplierId).sort();
+    // «Тот же товар» остаются: Топкаталог (брелок в строке), CORD и SuvenirkaWOW (категории
+    // называют подвесы и брелоки); Морошка, Ангел, Мопс, Гусь и MELI&MOLI - нет.
+    expect(ids).toEqual(['cord', 'top', 'wow']);
+  });
+
   test('верная строка с признаком области проходит без карточек', async () => {
     const out = await run([row('x', 'Брелок-обвес Мысль белый')], {});
     expect(out[0]?.grade).toBe('exact');
