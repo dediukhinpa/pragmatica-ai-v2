@@ -3947,7 +3947,10 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
 
 ## Письма info@ в обзоре почты (разбор 18.12)
 
-Выключено по умолчанию: `SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true` (нужны
+Выключено по умолчанию (`SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED` передаётся app через
+`compose.project.yml` с .78). Патч 215 (.78) пишет в `.env` боя строку
+`SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true` по решению владельца; откат патча убирает её.
+Включение вручную: `SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true` (нужны
 `SUPPLIER_MAIL_PROPOSALS_ENABLED`, `INFO_MAILBOX_ENRICH_ADDRESS` и `CRM_SUPPLIERS_REPORT_THREAD_ID`:
 получатель - тот же личный тред руководителя закупок, что у отчёта CRM). Тот же проход раз в 3
 суток читает ящик info@ за последние 7 суток на момент прохода (`src/info-mail-reader.ts`: второй
@@ -3983,6 +3986,11 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
   диалог» (`allowedButtons`), поэтому флаг включается только на образе с патчем: без патча старт
   `app` падает с понятным текстом (`assertDiskFileButtonsSupported`), а не шлёт сообщение без
   кнопок. Выкатка «монтированиями» образ не пересобирает - патча в ней нет.
+- Пакет 216 (.79): включает `DISK_FILE_BUTTONS_ENABLED=true` и `PORTFOLIO_DISK_SYNC_ENABLED=true`
+  в `.env`; миграции `app/031` и `app/032` применяются ДО нового образа (копия базы перед ними).
+  Откат образа базу не откатывает: прежний образ работает на базе с миграциями; откат базы -
+  отдельно, `patch.sh --rollback-db` с `OWNER_CONFIRMED_DB_ROLLBACK=yes` (только на прежнем
+  образе). Подробности - `deploy/patch-216/OWNER-RUNBOOK.md`.
 - Новые файлы проекта в боевых монтированиях: `src/disk-file-send.ts`, `src/disk-file-tool.ts`,
   `src/adapters/disk-file-link-store.ts`, `src/adapters/employee-status-bitrix.ts`.
 

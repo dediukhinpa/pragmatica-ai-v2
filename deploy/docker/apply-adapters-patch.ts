@@ -1,6 +1,6 @@
 /**
  * Применяет к пакету `@business-ai/adapters` из базового образа ту же правку, что лежит в
- * `patches/@business-ai%2Fadapters@1.3.4.patch` (`bun patch`): в образе проекта `bun install` не
+ * `patches/` (правка `bun patch` пакета adapters 1.3.4): в образе проекта `bun install` не
  * выполняется (пакеты платформы приходят в базе), поэтому штатный `patchedDependencies` там не
  * действует. Правка: `allowedButtons` дополнительно пропускает кнопку файла `dfile:<16 hex>`.
  *
