@@ -13,7 +13,7 @@ import {
 } from '../../kit/domain/web-candidate';
 import { registrableDomain } from '@business-ai/core';
 import { type PurchaseRequest } from '../../kit/domain/models';
-import { traitsOfItem } from '../../candidate-verdict-apply';
+import { SNIPPET_PRICE_NOTE, traitsOfItem } from '../../candidate-verdict-apply';
 import type { WebPlanItem } from '../../kit/ports/web-candidate-model';
 import { ModelAnswerError, modelAnswerLogFields } from '../../kit/domain/model-answer';
 import type { WebSearchHit } from '@business-ai/core';
@@ -239,7 +239,8 @@ const SNIPPET_PRICE_TAIL = /^(?:[\s.,;:!)]*|[\s]*(?:за|\/)[\s\S]*|[\s]+[A-ZА-
 /** Предел длины фразы сниппета, которая идёт в предложение (текст для оценки модели). */
 const SNIPPET_OFFER_MAX_CHARS = 200;
 /** Пометка цены, взятой из сниппета выдачи, а не со страницы. */
-export const SNIPPET_PRICE_NOTE = 'цена из описания в выдаче';
+// Константа живёт в `candidate-verdict-apply` (там по ней различают подтверждение товара).
+export { SNIPPET_PRICE_NOTE };
 
 /**
  * Цена товара из сниппета выдачи (.84, Q4d): когда страница цен не дала. Берётся, только если
