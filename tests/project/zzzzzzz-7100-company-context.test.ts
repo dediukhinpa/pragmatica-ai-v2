@@ -68,6 +68,21 @@ describe('описание компании в подсказках', () => {
     expect(ALL_COMPLAINT_WORDS.exec(system.replace(COMPANY_CONTEXT, ''))?.[0]).toBeUndefined();
   });
 
+  test('оценка: правило «описание не делает разные изделия похожими» сразу после описания', async () => {
+    const system = await verdictSystemPrompt();
+    const rule = 'Описание компании задаёт только, в каком смысле понимать слова заявки';
+    expect(system).toContain(`${COMPANY_CONTEXT}\n${rule}`);
+    expect(system).toContain('другое изделие той же сферы - foreign.');
+    // В агенте и разборе реплики правила нет: оно только для оценки.
+    for (const other of [ORDER_CALC_PROMPT, ORDER_CALC_MAIL_PROMPT, INCOMING_READING_SYSTEM_PROMPT]) {
+      expect(other).not.toContain(rule);
+    }
+    // Слов жалоб в самом правиле нет.
+    const start = system.indexOf(rule);
+    const ruleText = system.slice(start, system.indexOf('\n', start));
+    expect(ALL_COMPLAINT_WORDS.exec(ruleText)?.[0]).toBeUndefined();
+  });
+
   test('разбор реплики сотрудника (товар заявки): текст есть', () => {
     expect(INCOMING_READING_SYSTEM_PROMPT).toContain(COMPANY_CONTEXT);
     const rest = INCOMING_READING_SYSTEM_PROMPT.replace(COMPANY_CONTEXT, '');
