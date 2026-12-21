@@ -270,6 +270,11 @@ export interface OrderCalcDeps extends HandoffCapable,
    */
   candidateVerdict?: CandidateVerdictChecker | undefined;
   /**
+   * Повтор полного подбора сильной моделью (.84, F1): тот же адаптер со своей настройкой
+   * `candidate-verdict:recheck-model`. Нет записи настройки или порта - повтора нет.
+   */
+  candidateVerdictRecheck?: CandidateVerdictChecker | undefined;
+  /**
    * Проверка спорных карточек подбора моделью (`SUPPLIER_CARD_FIT_MODEL_ENABLED`): у записи
    * карточки есть назначение или материал, а в позиции их нет. Не задано - такие карточки
    * остаются, как прежде.

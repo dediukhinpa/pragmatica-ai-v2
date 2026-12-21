@@ -251,12 +251,22 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
       strip: services.webPagePiiStrip,
       setting: verdictModelSetting,
     });
+    // .84 (F1): повтор сильной моделью - тот же маршрут страниц, своя настройка модели.
+    orderCalc.candidateVerdictRecheck = new ModelCandidateVerdictChecker(
+      pageModels,
+      orderCalcModel,
+      { strip: services.webPagePiiStrip, setting: verdictModelSetting, recheck: true },
+    );
     orderCalc.priceRelevanceRoute = 'direct';
     return;
   }
   orderCalc.priceRelevance = new ModelPriceRelevanceChecker(models, orderCalcModel);
   orderCalc.candidateVerdict = new ModelCandidateVerdictChecker(models, orderCalcModel, {
     setting: verdictModelSetting,
+  });
+  orderCalc.candidateVerdictRecheck = new ModelCandidateVerdictChecker(models, orderCalcModel, {
+    setting: verdictModelSetting,
+    recheck: true,
   });
   orderCalc.priceRelevanceRoute = 'main';
 }

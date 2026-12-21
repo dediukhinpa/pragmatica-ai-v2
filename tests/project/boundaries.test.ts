@@ -15,6 +15,8 @@ const OWNED_ROOT_FILES = [
   // .83 (E1): оценка кандидата моделью - движок, проверка ответа и наложение на строки.
   'candidate-verdict-apply.ts',
   'candidate-verdict.ts',
+  // .84 (F1): повтор полного подбора сильной моделью.
+  'candidate-verdict-recheck.ts',
   // R18 (.82): итоги разбора файлов прайсов диска К, подпись раздела, заполнение из TSV.
   'file-origin-note.ts',
   'price-file-supplier-fill-cli.ts',

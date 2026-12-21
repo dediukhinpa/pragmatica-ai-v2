@@ -248,9 +248,15 @@ export const VERDICT_MAX_CALLS = 4;
 /** Срок памяти вердиктов, суток. */
 export const VERDICT_MEMORY_DAYS = 30;
 const MS_PER_DAY = 86_400_000;
-/** Пространство имён памяти в `workflow_state`; ключ записи - `candidate-verdict:<posHash>`. */
-export const VERDICT_MEMORY_NAMESPACE = 'candidate-verdict.v1';
+/**
+ * Пространство имён памяти в `workflow_state`; ключ записи -
+ * `candidate-verdict:<хэш модели>:<posHash>`. v2 (.84): модель входит в ключ, вердикты v1 не
+ * читаются, смена модели не тянет старые вердикты.
+ */
+export const VERDICT_MEMORY_NAMESPACE = 'candidate-verdict.v2';
 const VERDICT_KEY_PREFIX = 'candidate-verdict:';
+/** Знаков хэша модели в ключе памяти. */
+const MEMORY_TAG_CHARS = 12;
 /** Грубая оценка токенов по знакам: шлюз отдаёт их выше, этот слой видит только текст. */
 const CHARS_PER_TOKEN = 3;
 /** Предел знаков причины места в порядке (E17). */
@@ -359,6 +365,13 @@ export interface VerdictRunDeps {
    * же `VERDICT_MAX_CALLS`. Нет - счёт начинается с нуля.
    */
   budget?: { used: number } | undefined;
+  /**
+   * Читать только память вердиктов (повтор сильной моделью в «ещё 10»): без вызовов модели;
+   * кандидаты без записи остаются без вердикта.
+   */
+  memoryOnly?: boolean | undefined;
+  /** Запас потолка ответа в токенах (повтор сильной моделью: рассуждение тратит потолок). */
+  extraAnswerTokens?: number | undefined;
 }
 
 /** Итог оценки: вердикт по каждому тексту каждой позиции и тексты сверх предела входа. */
@@ -419,10 +432,32 @@ function storedOf(
   };
 }
 
-async function loadMemory(state: WorkflowStateStore, posHash: string): Promise<MemoryRecord> {
+/** Ключ записи памяти: хэш модели (с силой рассуждения) и хэш позиции. */
+const memoryKeyOf = (tag: string, posHash: string): string =>
+  `${VERDICT_KEY_PREFIX}${tag}:${posHash}`;
+
+/**
+ * Метка модели для ключа памяти: хэш `identity` проверяющего (`модель|сила`). Нет метода или
+ * сбой чтения настройки - метка пустой строки (заглушки и прежние вызовы).
+ */
+export async function memoryTagOf(checker: CandidateVerdictChecker | undefined): Promise<string> {
+  let identity: string | undefined;
+  try {
+    identity = await checker?.identity?.();
+  } catch {
+    identity = undefined;
+  }
+  return sha256(identity ?? '').slice(0, MEMORY_TAG_CHARS);
+}
+
+async function loadMemory(
+  state: WorkflowStateStore,
+  posHash: string,
+  tag: string,
+): Promise<MemoryRecord> {
   try {
     return (
-      (await readState(state, VERDICT_MEMORY_NAMESPACE, `${VERDICT_KEY_PREFIX}${posHash}`,
+      (await readState(state, VERDICT_MEMORY_NAMESPACE, memoryKeyOf(tag, posHash),
         memoryRecordSchema)) ?? {}
     );
   } catch {
@@ -440,15 +475,16 @@ async function mergeMemory(
   known: MemoryRecord,
   entries: ReadonlyMap<string, MemoryRecord[string]>,
   now: Date,
+  tag: string,
 ): Promise<boolean> {
   const record: MemoryRecord = {};
-  const current = await loadMemory(state, posHash);
+  const current = await loadMemory(state, posHash, tag);
   for (const [hash, stored] of Object.entries({ ...known, ...current })) {
     if (isFresh(stored.at, now)) record[hash] = stored;
   }
   for (const [hash, stored] of entries) record[hash] = stored;
   try {
-    await writeState(state, VERDICT_MEMORY_NAMESPACE, `${VERDICT_KEY_PREFIX}${posHash}`, record);
+    await writeState(state, VERDICT_MEMORY_NAMESPACE, memoryKeyOf(tag, posHash), record);
     return true;
   } catch {
     return false;
@@ -465,10 +501,13 @@ export async function recallVerdict(
   position: { subject: string; traits: readonly string[]; request?: string | undefined },
   text: string,
   now: Date,
+  /** Метка модели (`memoryTagOf`); по умолчанию - без метки. */
+  tag: string = '',
 ): Promise<CandidateVerdict | undefined> {
   const memory = await loadMemory(
     state,
     positionHashOf(position.subject, position.traits, position.request),
+    tag,
   );
   const stored = memory[textHashOf(text)];
   if (stored === undefined || !isFresh(stored.at, now)) return undefined;
@@ -483,6 +522,7 @@ export async function rememberVerdict(
   text: string,
   verdict: CandidateVerdict,
   now: Date,
+  tag: string = '',
 ): Promise<boolean> {
   if (verdict.source === 'failure') return false;
   const { source: _source, ...body } = verdict;
@@ -492,6 +532,7 @@ export async function rememberVerdict(
     {},
     new Map([[textHashOf(text), storedOf(body, now)]]),
     now,
+    tag,
   );
 }
 
@@ -579,10 +620,11 @@ export async function evaluateCandidates(
   const posHashes: string[] = [];
   const fresh = positions.map(() => new Map<string, MemoryRecord[string]>());
   const pending: Pending[] = [];
+  const tag = await memoryTagOf(deps.checker);
   for (const [index, position] of positions.entries()) {
     const posHash = positionHashOf(position.subject, position.traits, position.request);
     posHashes.push(posHash);
-    const memory = await loadMemory(deps.state, posHash);
+    const memory = await loadMemory(deps.state, posHash, tag);
     memories.push(memory);
     const seen = new Set<string>();
     for (const [at, text] of position.texts.entries()) {
@@ -611,6 +653,10 @@ export async function evaluateCandidates(
       });
     }
   }
+  // Только память (чтение вердиктов повтора в «ещё 10»): без вызовов, без журнала, без записи.
+  if (deps.memoryOnly === true) {
+    return { verdicts, overflow, order: orderMarks, summary };
+  }
   if (pending.length > 0 && deps.checker === undefined) {
     deps.log?.('candidate_verdict_failed', { code: 'disabled', candidates: pending.length });
   }
@@ -637,7 +683,13 @@ export async function evaluateCandidates(
     try {
       // Предел ожидания и сигнал хода - как у проверки строк прайсов.
       const raw = await withTimeout(
-        (signal) => checker.check(input, { signal }),
+        (signal) =>
+          checker.check(input, {
+            signal,
+            ...(deps.extraAnswerTokens === undefined
+              ? {}
+              : { extraAnswerTokens: deps.extraAnswerTokens }),
+          }),
         deps.signal,
         PRICE_RELEVANCE_TIMEOUT_MS,
       );
@@ -705,6 +757,7 @@ export async function evaluateCandidates(
       memories[index] ?? {},
       entries,
       now,
+      tag,
     );
     if (!stored) deps.log?.('candidate_verdict_memory_failed', {});
   }

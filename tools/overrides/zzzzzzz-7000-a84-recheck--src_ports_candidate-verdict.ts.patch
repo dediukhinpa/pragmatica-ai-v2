@@ -1,0 +1,25 @@
+--- src/ports/candidate-verdict.ts
++++ src/ports/candidate-verdict.ts
+@@ -41,6 +41,11 @@
+ export interface CandidateVerdictOptions {
+   /** Сигнал отмены: срабатывает по таймауту. */
+   signal: AbortSignal;
++  /**
++   * Запас потолка ответа сверх расчётного (токены): у сильной модели рассуждение тратит
++   * `max_tokens` (повтор подбора, .84). Нет - потолок как у основной оценки.
++   */
++  extraAnswerTokens?: number | undefined;
+ }
+ 
+ export interface CandidateVerdictChecker {
+@@ -58,4 +63,10 @@
+   requestChars?(input: CandidateVerdictInput): number;
+   /** Имя модели, на которой идёт оценка (для журнала). Нет метода - в сводке без имени. */
+   modelName?(): string;
++  /**
++   * Метка модели для ключа памяти вердиктов: `<модель>|<сила рассуждения>`. Разные модели не
++   * делят память (.84). `undefined` - оценка выключена (повтор без записи настройки). Нет
++   * метода - память без метки модели.
++   */
++  identity?(): Promise<string | undefined>;
+ }
