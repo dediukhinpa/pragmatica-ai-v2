@@ -1049,22 +1049,43 @@ export function domainEvidenceMissing(
   rowText: string,
   context: string = '',
 ): boolean {
-  const group = categoryGroupOf(position);
-  if (group === undefined || group.narrow !== true) return false;
-  // Слова самого предмета позиции («обвес», «подвес») признаком области не служат: они-то и
-  // многозначны.
-  const own = itemSubjects(position).flatMap((subject) => headsOf(productPhrase(subject)));
-  const members = group.members
-    .flatMap((member) => member.stems)
-    .filter((stem) => !own.some((head) => stem.startsWith(head) || head.startsWith(stem)));
-  const wordsOf = (text: string): string[] =>
-    text.toLowerCase().replaceAll('ё', 'е').match(/[\p{L}\p{N}]+/gu) ?? [];
-  const has = (words: readonly string[], stems: readonly string[]): boolean =>
-    words.some((word) => stems.some((stem) => word.startsWith(stem)));
+  const members = groupMemberStems(position);
+  if (members === undefined) return false;
   // В названии строки - члены группы и слова области; в окружающем тексте (страница, раздел) -
   // только слова области: «ключевые» на любой странице не признак.
   return !(
-    has(wordsOf(rowText), [...members, ...PROMO_DOMAIN_STEMS]) ||
-    has(wordsOf(context), PROMO_DOMAIN_STEMS)
+    hasStem(wordsIn(rowText), [...members, ...PROMO_DOMAIN_STEMS]) ||
+    hasStem(wordsIn(context), PROMO_DOMAIN_STEMS)
   );
+}
+
+/**
+ * Основы членов узкой группы позиции без слов самого предмета («обвес», «подвес» многозначны и
+ * признаком области не служат). `undefined` - позиция вне узкой группы.
+ */
+function groupMemberStems(position: string): string[] | undefined {
+  const group = categoryGroupOf(position);
+  if (group === undefined || group.narrow !== true) return undefined;
+  const own = itemSubjects(position).flatMap((subject) => headsOf(productPhrase(subject)));
+  return group.members
+    .flatMap((member) => member.stems)
+    .filter((stem) => !own.some((head) => stem.startsWith(head) || head.startsWith(stem)));
+}
+
+function wordsIn(text: string): string[] {
+  return text.toLowerCase().replaceAll('ё', 'е').match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+function hasStem(words: readonly string[], stems: readonly string[]): boolean {
+  return words.some((word) => stems.some((stem) => word.startsWith(stem)));
+}
+
+/**
+ * Категории поставщика называют саму группу позиции через её членов (брелок, шарм, связка),
+ * а не общие слова «сувениры» и «подарки»: общие слова область не подтверждают (D35).
+ * Позиция вне узкой группы - `false`.
+ */
+export function categoriesNameGroup(position: string, categories: readonly string[]): boolean {
+  const members = groupMemberStems(position);
+  return members !== undefined && hasStem(wordsIn(categories.join(' ')), members);
 }

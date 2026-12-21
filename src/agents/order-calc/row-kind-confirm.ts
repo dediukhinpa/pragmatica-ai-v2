@@ -6,7 +6,12 @@ import {
   nameConfirmsKind,
 } from '../../kit/domain/product-related';
 import type { KindVerdict } from '../../kit/domain/product-related';
-import { domainEvidenceMissing, itemSubjects, rowSubjectOf } from '../../product-phrase';
+import {
+  categoriesNameGroup,
+  domainEvidenceMissing,
+  itemSubjects,
+  rowSubjectOf,
+} from '../../product-phrase';
 import type { SupplierCard } from '../../kit/domain/supplier-card';
 import type { OrderCalcDeps } from './deps';
 import type { GradedPriceRow } from './price-relevance';
@@ -114,10 +119,12 @@ export async function confirmRowKinds(
       const domainDoubt =
         rowSubjectOf(position, entry.row.productName).kind === 'same' &&
         domainEvidenceMissing(position, `${entry.row.productName} ${entry.row.sku ?? ''}`);
+      // Общие слова «сувениры», «подарки» в категориях область не подтверждают (D35): нужна
+      // сама группа через её членов (брелок, шарм, связка).
       const byCategories =
         domainDoubt &&
         !cardsFailed &&
-        !domainEvidenceMissing(position, categoriesOf(cards.get(entry.row.supplierId)).join(' '));
+        categoriesNameGroup(position, categoriesOf(cards.get(entry.row.supplierId)));
       const verdict = byCategories ? 'confirmed' : verdictOf(index, entry.row.supplierId);
       if (verdict === 'confirmed') kept.push(entry);
       else if (verdict === 'unknown') {
