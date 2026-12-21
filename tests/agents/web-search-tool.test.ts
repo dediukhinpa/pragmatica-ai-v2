@@ -414,7 +414,8 @@ describe('order-calc searchWeb: общий код и лимиты', () => {
     const first = await searchWeb.execute({ requestId: REQUEST_ID }, deps, context);
     expect(first.status).toBe('ok');
     const second = await searchWeb.execute({ requestId: REQUEST_ID }, deps, context);
-    expect(second).toMatchObject({ status: 'unavailable', reason: 'rate_limited', found: 0 });
+    // .84 (Q4c): повтор того же запроса в ходе отдаётся из кэша хода, лимитёр не трогает.
+    expect(second.status).toBe('ok');
     expect(spy.calls).toHaveLength(1);
   });
 
@@ -475,9 +476,9 @@ describe('order-calc searchWeb: общий код и лимиты', () => {
       // Одна и та же страница на каждый запрос склеивается по домену в одного кандидата.
       found: 1,
     });
-    // Бюджет хода израсходован списаниями: следующий вызов в этом ходе - rate_limited.
+    // .84 (Q4c): тот же запрос в ходе берётся из кэша хода, нового платного поиска нет.
     const next = await searchWeb.execute({ requestId: REQUEST_ID }, deps, turnOf('u1', 1));
-    expect(next).toMatchObject({ status: 'unavailable', reason: 'rate_limited', found: 0 });
+    expect(next.status).toBe('ok');
     expect(spy.calls).toHaveLength(WEB_SEARCH_MAX_PER_TURN);
   });
 

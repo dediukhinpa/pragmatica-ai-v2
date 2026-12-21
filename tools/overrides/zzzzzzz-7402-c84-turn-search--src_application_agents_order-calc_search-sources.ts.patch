@@ -1,0 +1,28 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -61,6 +61,7 @@
+   withClarifiedCriteria,
+ } from './request-criteria-update';
+ import { CRITERIA_FIT_RANK, rowCriteriaVerdict, type RequestCriteria } from '../../request-criteria';
++import { runTurnWebSearch } from '../../web-search-turn';
+ import { withWebBudget } from '../../web-budget';
+ import { wordInLastReply } from '../../reply-grounding';
+ import { confirmCardsOnSite } from '../../card-site-proof';
+@@ -137,7 +138,7 @@
+     if (isAborted(context)) return null;
+     let hits: Awaited<ReturnType<typeof runAuditedWebSearch>>['hits'];
+     try {
+-      ({ hits } = await runAuditedWebSearch(deps, context, query, { limit: SOURCE_RESULT_LIMIT }));
++      ({ hits } = await runTurnWebSearch(deps, context, query, { limit: SOURCE_RESULT_LIMIT }));
+     } catch (error) {
+       // Лимит или сбой посреди повтора: что набрано - проверяется, дальше не ищем.
+       deps.log?.('web_retry_search_stopped', { code: webSearchLimitReason(error) ?? 'error' });
+@@ -2153,7 +2154,7 @@
+           let hits: Awaited<ReturnType<typeof runAuditedWebSearch>>['hits'];
+           try {
+             // Лимитер и аудит платного поиска - общие с searchInternet.
+-            ({ hits } = await runAuditedWebSearch(deps, context, query, {
++            ({ hits } = await runTurnWebSearch(deps, context, query, {
+               limit: SOURCE_RESULT_LIMIT,
+             }));
+           } catch (error) {

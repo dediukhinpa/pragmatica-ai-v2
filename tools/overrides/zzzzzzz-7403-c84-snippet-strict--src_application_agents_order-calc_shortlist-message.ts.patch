@@ -1,0 +1,19 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -616,14 +616,14 @@
+   options: { forModel?: boolean } = {},
+ ): { text: string; url: string }[] {
+   const forModel = options.forModel === true;
+-  // .84 (Q4b): срок в условиях - только со страницы найденного товара: на странице с другими
++  // .84 (Q4b): срок в условиях - только со страницы найденного товара (если он найден): на странице с другими
+   // моделями срок относится к другому товару.
+   const productUrls = new Set(webDetailsOfKind(entry.webDetails, 'product').map((d) => d.url));
+   const found = SITE_TERM_LABELS.flatMap(([kind, label]) =>
+     kind === 'leadTime' && entry.leadTime === undefined
+       ? []
+       : webDetailsOfKind(entry.webDetails, kind)
+-          .filter((detail) => kind !== 'leadTime' || productUrls.has(detail.url))
++          .filter((detail) => kind !== 'leadTime' || productUrls.size === 0 || productUrls.has(detail.url))
+           .slice(0, 1)
+           .map((detail) => ({ label, detail })),
+   );

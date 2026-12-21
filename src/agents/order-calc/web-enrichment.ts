@@ -15,6 +15,7 @@ import { type PurchaseRequest } from '../../kit/domain/models';
 import { ModelAnswerError, modelAnswerLogFields } from '../../kit/domain/model-answer';
 import type { WebSearchHit } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
+import { runTurnWebSearch } from '../../web-search-turn';
 import {
   externalQueryProblem,
   requirementsForModel,
@@ -222,52 +223,64 @@ export function bestPageVerdict(
 }
 
 /** Сумма в рублях: «1 845 ₽», «683 руб.», «от 500 р.»; группы разрядов - пробелы. */
-const SNIPPET_PRICE = /(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:₽|руб|р\.|р\b)/giu;
+const SNIPPET_PRICE =
+  /(?<![\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,](\d{1,2}))?[\s\u00a0]*(?:₽|руб(?:л(?:ей|я|ь))?\.?|р\.?)(?![а-яёa-z])/giu;
 /** Граница фраз сниппета: точка с пробелом и заглавной буквой, перевод строки, разделители. */
 const SNIPPET_SEGMENT_SPLIT = /\n|[|•]|(?<=[.!?])\s+(?=[A-ZА-ЯЁ])/u;
+/**
+ * Что может стоять в той же фразе сразу после суммы: конец, знаки, «за ...» или «/ ...» (единица
+ * цены), новая фраза с заглавной буквы. Слово с маленькой буквы («5 рублей нанесение») называет,
+ * за что сумма, и это уже не цена самого товара.
+ */
+const SNIPPET_PRICE_TAIL = /^(?:[\s.,;:!)]*|[\s]*(?:за|\/)[\s\S]*|[\s]+[A-ZА-ЯЁ][\s\S]*)$/u;
 /** Предел длины фразы сниппета, которая идёт в предложение (текст для оценки модели). */
 const SNIPPET_OFFER_MAX_CHARS = 200;
 /** Пометка цены, взятой из сниппета выдачи, а не со страницы. */
 export const SNIPPET_PRICE_NOTE = 'цена из описания в выдаче';
 
 /**
- * Цена товара из сниппета выдачи (.84, Q4d): когда страница цен не дала. Берётся сумма в рублях
- * из той же фразы, где названа позиция заявки (все значимые слова позиции); сумма из фразы без
- * позиции (доставка, другой товар) не берётся. Условие числовое: слов-правил нет; «тот же или
- * похожий» решает оценка кандидатов по тексту фразы (`offer`), бюджет - `withWebBudget`.
+ * Цена товара из сниппета выдачи (.84, Q4d): когда страница цен не дала. Берётся, только если
+ * позиция одна и в сниппете и заголовке ровно одна сумма в рублях (границы слова у «руб», «р»,
+ * «₽» своё), не названная «за что-то» словом с маленькой буквы. Несколько разных сумм - цены нет.
+ * Связь суммы с товаром по корню слова код не ищет (правил слов нет): «тот же, похожий, чужой»
+ * решает оценка кандидатов по тексту фразы (`offer`), бюджет - `withWebBudget`.
  */
 export function snippetPricesOf(
   texts: readonly string[],
   positions: readonly string[],
 ): MarketPriceSample[] {
-  const prices: MarketPriceSample[] = [];
-  for (const position of positions) {
-    const stems = positionStems(position);
-    if (stems.length === 0) continue;
-    const segments = texts.flatMap((text) => text.split(SNIPPET_SEGMENT_SPLIT));
-    for (const segment of segments) {
-      const words = itemKey(segment).match(/[а-яa-z]+/gu) ?? [];
-      if (!stems.every((stem) => words.some((word) => word.startsWith(stem)))) continue;
-      const match = [...segment.matchAll(SNIPPET_PRICE)][0];
-      if (match === undefined) continue;
+  // Позиций несколько - к какой относится цена, код не знает: цены нет.
+  const [position] = positions;
+  if (positions.length !== 1 || position === undefined) return [];
+  const found: Array<{ amount: number; segment: string; before: string }> = [];
+  for (const segment of texts.flatMap((text) => text.split(SNIPPET_SEGMENT_SPLIT))) {
+    for (const match of segment.matchAll(SNIPPET_PRICE)) {
       const whole = (match[1] ?? '').replace(/[\s\u00a0]/gu, '');
       const amount = Number(`${whole}${match[2] === undefined ? '' : `.${match[2]}`}`);
       if (!Number.isFinite(amount) || amount <= 0) continue;
-      const before = segment.slice(0, match.index ?? 0).trimEnd().toLowerCase();
-      prices.push({
-        item: position,
-        offer: segment.replace(WHITESPACE_RUN, ' ').trim().slice(0, SNIPPET_OFFER_MAX_CHARS),
-        amount,
-        currency: 'RUB',
-        note: SNIPPET_PRICE_NOTE,
-        // Товар по сниппету не проверен страницей: «тот же» снимет пометку вердикт строки.
-        approximate: true as const,
-        ...(before.endsWith('от') ? { qualifier: 'from' as const } : {}),
-      });
-      break;
+      const index = match.index ?? 0;
+      const tail = segment.slice(index + match[0].length);
+      // Сумма названа «за что-то» словом с маленькой буквы (нанесение, доставка): не цена товара.
+      if (!SNIPPET_PRICE_TAIL.test(tail)) return [];
+      found.push({ amount, segment, before: segment.slice(0, index).trimEnd().toLowerCase() });
     }
   }
-  return prices;
+  // Несколько разных сумм в одном сниппете: чья из них цена товара, код не решает - цены нет.
+  const first = found[0];
+  if (first === undefined || found.some((item) => item.amount !== first.amount)) return [];
+  return [
+    {
+      item: position,
+      offer: first.segment.replace(WHITESPACE_RUN, ' ').trim().slice(0, SNIPPET_OFFER_MAX_CHARS),
+      amount: first.amount,
+      currency: 'RUB',
+      note: SNIPPET_PRICE_NOTE,
+      // Товар по сниппету не проверен страницей: «тот же» снимет пометку вердикт строки, а
+      // чужой товар (цена соседнего, услуга) убирает та же оценка кандидатов по тексту `offer`.
+      approximate: true as const,
+      ...(first.before.endsWith('от') ? { qualifier: 'from' as const } : {}),
+    },
+  ];
 }
 
 export function webPricesFields(
@@ -668,7 +681,7 @@ export async function enrichWebCandidates(
       // Счётчик списывается до await: параллельные кандидаты не превысят бюджет заявки.
       queriesLeft -= 1;
       try {
-        const outcome = await runAuditedWebSearch(deps, context, search.query, {
+        const outcome = await runTurnWebSearch(deps, context, search.query, {
           limit: ENRICH_HITS_LIMIT,
           siteDomain: search.domain,
         });

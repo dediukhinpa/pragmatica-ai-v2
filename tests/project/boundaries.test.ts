@@ -53,6 +53,7 @@ const OWNED_ROOT_FILES = [
   'web-contact-lines.ts',
   'main-warehouses.ts',
   'web-budget.ts',
+  'web-search-turn.ts',
   'document-places.ts',
   'docx-pages-client.ts',
   'docx-pages-prompt.ts',

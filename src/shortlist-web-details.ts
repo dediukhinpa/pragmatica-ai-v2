@@ -6,9 +6,9 @@ import {
   mapPool,
   registrableDomain,
   runAuditedWebPageRead,
-  runAuditedWebSearch,
   runAuditedWebUrlRead,
 } from '@business-ai/core';
+import { runTurnWebSearch } from './web-search-turn';
 import type { ToolContext, WebPage, WebPageReader } from '@business-ai/core';
 import {
   EXTERNAL_SUPPLIER_PREFIX,
@@ -1210,7 +1210,7 @@ async function searchOnSite(
   try {
     // Платформа принимает только `site:<домен> <слова>`: префикс строит код, а не вызывающий.
     const scoped = query.startsWith(`site:${domain} `) ? query : `site:${domain} ${query}`;
-    const { hits } = await runAuditedWebSearch(deps, context, scoped, {
+    const { hits } = await runTurnWebSearch(deps, context, scoped, {
       limit: SITE_SEARCH_HITS,
       siteDomain: domain,
     });

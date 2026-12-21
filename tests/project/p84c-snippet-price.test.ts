@@ -24,7 +24,10 @@ const PAGE = 'Магазин. Москва, +7 495 1112233';
 const SNIPPETS: Record<string, string> = {
   cheap: 'Блокнот А5 с логотипом - 683 руб. за штуку. Доставка по России.',
   dear: 'Купить блокноты с логотипом от 1 845 ₽. Быстрое производство.',
-  other: 'Ежедневники и ручки. Доставка от 300 руб. Блокнот с логотипом по запросу.',
+  shirts: 'Блокноты с логотипом: 2 рубашки в комплекте, подарок к заказу.',
+  tail: 'Блокноты с логотипом от 120 р Доставка по России',
+  service: 'Блокноты с логотипом, тираж от 100 шт, 5 рублей нанесение',
+  two: 'Подвес ёлочный стекло 90 руб, Подвес автомобильный 500 ₽',
 };
 
 async function found(maxPrice: number | undefined) {
@@ -55,12 +58,16 @@ async function found(maxPrice: number | undefined) {
 }
 
 describe('Q4d: цена из сниппета выдачи', () => {
-  test('цена товара берётся, сторонняя цена (доставка) - нет', async () => {
+  test('цена товара берётся, чужие суммы и неоднозначный сниппет - нет', async () => {
     const result = await found(undefined);
     const byHost = Object.fromEntries(result.map((item) => [item.host, item.prices]));
     expect(byHost['cheap']).toEqual([683]);
     expect(byHost['dear']).toEqual([1845]);
-    expect(byHost['other'] ?? []).toEqual([]);
+    // «руб» внутри слова не цена; «р» перед заглавной фразой - цена; нанесение и две суммы - нет.
+    expect(byHost['shirts'] ?? []).toEqual([]);
+    expect(byHost['tail']).toEqual([120]);
+    expect(byHost['service'] ?? []).toEqual([]);
+    expect(byHost['two'] ?? []).toEqual([]);
   });
 
   test('бюджет 800 снимает 1845, 683 остаётся', async () => {

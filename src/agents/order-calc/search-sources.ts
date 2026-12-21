@@ -102,6 +102,7 @@ import {
   rowCriteriaVerdict,
   type RequestCriteria,
 } from '../../request-criteria';
+import { runTurnWebSearch } from '../../web-search-turn';
 import { withWebBudget } from '../../web-budget';
 import { wordInLastReply } from '../../reply-grounding';
 import { confirmCardsOnSite } from '../../card-site-proof';
@@ -186,7 +187,7 @@ async function retryRejectedWebSearch(
     if (isAborted(context)) return null;
     let hits: Awaited<ReturnType<typeof runAuditedWebSearch>>['hits'];
     try {
-      ({ hits } = await runAuditedWebSearch(deps, context, query, { limit: SOURCE_RESULT_LIMIT }));
+      ({ hits } = await runTurnWebSearch(deps, context, query, { limit: SOURCE_RESULT_LIMIT }));
     } catch (error) {
       // Лимит или сбой посреди повтора: что набрано - проверяется, дальше не ищем.
       deps.log?.('web_retry_search_stopped', { code: webSearchLimitReason(error) ?? 'error' });
@@ -2202,7 +2203,7 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
           let hits: Awaited<ReturnType<typeof runAuditedWebSearch>>['hits'];
           try {
             // Лимитер и аудит платного поиска - общие с searchInternet.
-            ({ hits } = await runAuditedWebSearch(deps, context, query, {
+            ({ hits } = await runTurnWebSearch(deps, context, query, {
               limit: SOURCE_RESULT_LIMIT,
             }));
           } catch (error) {
