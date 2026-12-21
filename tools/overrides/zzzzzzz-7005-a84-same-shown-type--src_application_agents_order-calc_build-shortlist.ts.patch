@@ -1,0 +1,11 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -174,6 +174,8 @@
+   webAllRejected?: true | undefined;
+   /** Проверка найденных сайтов не сработала: сказать «повторите запрос». */
+   webCheckFailed?: true | undefined;
++  /** F12: число «тех же» среди показанных (без названных сотрудником). */
++  sameShown: number;
+ }
+ 
+ /** Правка карточки по найденному в интернете (форма входа `prepareSupplierCardEdit`). */
