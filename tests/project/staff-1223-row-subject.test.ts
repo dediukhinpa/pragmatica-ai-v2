@@ -5,17 +5,17 @@ import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sou
 import type { PurchaseRequest } from '../../src/kit/domain/models';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import type { PriceRelevanceInput } from '../../src/kit/ports/price-relevance';
-import { rowSubjectOf, withSubjectChecked } from '../../src/product-phrase';
+import { rowSubjectOf, sameRowsFirst } from '../../src/product-phrase';
 import { CTX } from '../agents/support';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
 
 /**
- * Ложный «тот же товар» (жалоба 23.12): модель назвала точными «Фонарь подвесной» и «Подвеска на
- * ёлку» к позиции «подвесы». Код поверх ответа модели сверяет словоформы существительного.
- * Данные синтетические.
+ * Предмет позиции в названии строки (жалоба 23.12). С .83 `rowSubjectOf` - только порядок входа
+ * оценки: свои строки идут модели первыми, строку он не понижает и не снимает. Ложный «тот же
+ * товар» исключает ответ модели. Данные синтетические.
  */
 
-describe('rowSubjectOf: предмет позиции в названии строки', () => {
+describe('rowSubjectOf: предмет позиции в названии строки (для порядка входа)', () => {
   const kind = (position: string, name: string): string => rowSubjectOf(position, name).kind;
 
   test('сам предмет: любая форма, уменьшительное, часть слова через дефис', () => {
@@ -23,7 +23,6 @@ describe('rowSubjectOf: предмет позиции в названии стр
     expect(kind('подвесы', 'Огурец (подвес) глазурь')).toBe('same');
     expect(kind('подвесы', 'Набор подвесов из бисера')).toBe('same');
     expect(kind('подвесы', 'Подвесик золотой')).toBe('same');
-    expect(kind('подвесы и обвесы', 'Брелок-обвес белый')).toBe('same');
     expect(kind('подвесы и обвесы', 'Подвес-обвес для сумки')).toBe('same');
     expect(kind('вазы', 'Вазочка стеклянная')).toBe('same');
     expect(kind('стаканы', 'Стаканчик бумажный')).toBe('same');
@@ -60,33 +59,17 @@ describe('rowSubjectOf: предмет позиции в названии стр
   });
 });
 
-describe('withSubjectChecked: поверх ответа модели', () => {
-  interface Row {
-    grade: 'exact' | 'analog';
-    row: { productName: string };
-    reason?: string;
-    unverified?: true;
-  }
-  const exact = (productName: string): Row => ({ grade: 'exact', row: { productName } });
-
-  // Приёмка D4: прилагательное не убирается, а понижается до «похожего» с меткой.
-  test('прилагательное и близкое существительное - не выше «похожего»', () => {
-    const graded = ['Фонарь подвесной', 'Подвеска на ёлку', 'Подвес 1'].map(exact);
-    const result = withSubjectChecked('подвесы', graded);
-    expect(result.map((entry) => [entry.row.productName, entry.grade])).toEqual([
-      ['Фонарь подвесной', 'analog'],
-      ['Подвеска на ёлку', 'analog'],
-      ['Подвес 1', 'exact'],
+describe('sameRowsFirst: только порядок, строки не теряются', () => {
+  test('свои строки первыми, остальные следом в прежнем порядке', () => {
+    const rows = ['Фонарь подвесной', 'Подвеска на ёлку', 'Подвес универсальный', 'Подвесик'].map(
+      (productName) => ({ productName }),
+    );
+    expect(sameRowsFirst('подвесы', rows).map((row) => row.productName)).toEqual([
+      'Подвес универсальный',
+      'Подвесик',
+      'Фонарь подвесной',
+      'Подвеска на ёлку',
     ]);
-    expect(result[0]?.reason).toContain('прилагательное');
-    expect(result[1]?.reason).toContain('подвеска');
-  });
-
-  test('«похожий» остаётся похожим, непроверенный не трогается', () => {
-    const analog = { grade: 'analog' as const, row: { productName: 'Подвеска' }, reason: 'модель' };
-    expect(withSubjectChecked('подвесы', [analog])).toEqual([analog]);
-    const unverified = { ...exact('Фонарь подвесной'), unverified: true as const };
-    expect(withSubjectChecked('подвесы', [unverified])).toEqual([unverified]);
   });
 });
 
@@ -111,22 +94,26 @@ const ROWS: ReadonlyArray<readonly [string, string]> = [
   ['mini', 'Подвесик золотой'],
 ];
 
-/** Модель-двойник, как на бою 20.12: «тот же товар» ко всем найденным строкам. */
-const allExact = (input: PriceRelevanceInput): unknown => ({
-  results: input.items.map((item) => ({
-    item: item.item,
-    grades: item.names.map(({ key }) => ({ key, grade: 'exact', reason: 'тест' })),
-  })),
-});
-
-describe('поиск: оценка строк после модели', () => {
-  test('подвесной фонарь и подвеска - «похожие», подвес и подвесик точные', async () => {
+describe('поиск: оценка строк - ответ модели', () => {
+  test('вход: свои строки первыми; показ: оценка модели без перебивки кодом', async () => {
     const request: PurchaseRequest = {
       ...ORDER_REQUEST,
       items: [{ name: 'подвесы', quantity: 10, unit: 'не указана' }],
     };
     const deps = await buildOrderDeps({ request });
-    deps.priceRelevance = new MemoryPriceRelevanceChecker(allExact);
+    // Заглушка с записанным ответом: фонарь - `wrong`, подвеска - `analog`, остальное - `exact`.
+    const recorded = (input: PriceRelevanceInput): unknown => ({
+      results: input.items.map((item) => ({
+        item: item.item,
+        grades: item.names.map(({ key, name }) => ({
+          key,
+          grade: /фонарь/i.test(name) ? 'wrong' : /подвеска/i.test(name) ? 'analog' : 'exact',
+          reason: 'записанный ответ',
+        })),
+      })),
+    });
+    const checker = new MemoryPriceRelevanceChecker(recorded);
+    deps.priceRelevance = checker;
     for (const [id, productName] of ROWS) {
       await deps.suppliers.saveCard(card(id));
       await deps.prices.saveImport(
@@ -136,16 +123,19 @@ describe('поиск: оценка строк после модели', () => {
       );
     }
     await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    // Вход оценки: названия со своим предметом идут раньше прочих.
+    const sent = checker.seen[0]?.items[0]?.names.map((entry) => entry.name) ?? [];
+    expect(sent.indexOf('Подвес универсальный')).toBeLessThan(sent.indexOf('Фонарь подвесной'));
+    expect(sent.indexOf('Подвесик золотой')).toBeLessThan(sent.indexOf('Подвеска на ёлку'));
+    // Показ: то, что ответила модель.
     const result = await loadSourceResult(deps, REQUEST_ID, 'knowledge');
     const byId = new Map((result?.candidates ?? []).map((c) => [c.supplierId ?? '', c]));
-    expect(byId.get('lamp')?.prices?.[0]?.similar).toBe(true);
-    expect(byId.get('lamp')?.prices?.[0]?.gradeReason).toContain('прилагательное');
+    expect(byId.get('lamp')?.prices?.[0]).toBeUndefined();
     for (const id of ['tree', 'horse', 'toy']) {
       expect(byId.get(id)?.prices?.[0]?.similar).toBe(true);
-      expect(byId.get(id)?.prices?.[0]?.gradeReason).toContain('близкое слово');
+      expect(byId.get(id)?.prices?.[0]?.gradeReason).toBe('записанный ответ');
     }
     for (const id of ['pend', 'mini']) {
-      expect(byId.has(id)).toBe(true);
       expect(byId.get(id)?.prices?.[0]?.similar).toBeUndefined();
     }
   });

@@ -11,12 +11,7 @@ import type { ShortlistProposal } from '../../src/kit/domain/shortlist';
 import { setActiveRequest } from '../../src/agents/order-calc/active-request';
 import { loadRejectedSuppliers } from '../../src/agents/order-calc/request-clarifications';
 import { noteRejectionByCode, parseRejectedNumbers } from '../../src/reject-intent';
-import {
-  filterRelevantPrices,
-  MATERIAL_UNKNOWN_NOTE,
-  supplierMaterialDrops,
-  supplierMaterialVerdict,
-} from '../../src/agents/order-calc/price-relevance';
+import { filterRelevantPrices } from '../../src/agents/order-calc/price-relevance';
 import {
   CARDS_FILE_PROMISE,
   CARDS_FILL_WAIT_MS,
@@ -154,7 +149,9 @@ describe('непроверенные поставщики отдельным б�
   });
 });
 
-describe('материал поставщика при строках без материала (п. 1 доработки)', () => {
+// .83: материал поставщика кодом не сверяется (`supplierMaterialVerdict` удалён): вход -> заглушка
+// модели с записанным ответом -> показ. Поставщик остаётся с той оценкой, что дала модель.
+describe('материал поставщика кодом не сверяется (бывший п. 1 доработки)', () => {
   const card = (id: string, name: string, notes: string[] = []) => ({
     id,
     name,
@@ -221,106 +218,24 @@ describe('материал поставщика при строках без м�
     return (found?.candidates ?? []).map((candidate) => candidate.supplierId ?? '');
   }
 
-  test('эмаль или сталь в названии/описании поставщика: не в «керамических»', async () => {
+  test('оценка exact: материал в названии или описании поставщика строку не снимает', async () => {
     const ids = await seed('exact');
-    expect(ids).not.toContain('steel');
-    expect(ids).not.toContain('noted');
-    expect(ids).toContain('ceramic');
-    expect(ids).toContain('glass');
+    for (const id of ['steel', 'noted', 'plain', 'ceramic', 'glass']) {
+      expect(ids).toContain(id);
+    }
   });
 
-  test('материал неизвестен, оценка analog: не прячется, пометка «уточните»', () => {
-    const unknown = card('plain', 'Универсал');
-    const wanted = 'кружки керамические';
-    const verdict = (name: string, grade: 'exact' | 'analog') =>
-      supplierMaterialVerdict(wanted, unknown, name, grade);
-    expect(verdict('Кружка без крышки 0.25', 'analog')).toBe('unknown');
-    expect(supplierMaterialDrops(wanted, unknown, 'Кружка без крышки 0.25', 'analog')).toBe(false);
-    expect(verdict('Кружка без крышки 0.25', 'exact')).toBe('keep');
-    // Материал назван в самой строке - решает общая сверка материалов строки.
-    expect(verdict('Кружка фарфоровая', 'analog')).toBe('keep');
-    // Запрос материал не называет - сверять нечего.
-    expect(supplierMaterialVerdict('кружки', unknown, 'Кружка 0.25', 'analog')).toBe('keep');
-    // Поставщик называет другой материал в названии: строки без материала не показываются.
-    const steel = card('steel', 'СТАЛЬЭМАЛЬ');
-    expect(supplierMaterialDrops(wanted, steel, 'Кружка без крышки 0.25', 'exact')).toBe(true);
-    expect(supplierMaterialDrops(wanted, steel, '1', 'exact')).toBe(true);
-  });
-
-  test('analog при неизвестном материале: в списке ниже, с пометкой; эмаль скрыта', async () => {
+  test('оценка analog: пометки «материал не указан» и снижения по материалу нет', async () => {
     const ids = await seed('analog');
-    expect(ids).not.toContain('steel');
-    expect(ids).not.toContain('noted');
     expect(ids).toContain('plain');
-    const deps = lastDeps;
-    const found = await loadSourceResult(deps, REQUEST_ID, 'knowledge');
+    expect(ids).toContain('steel');
+    const found = await loadSourceResult(lastDeps, REQUEST_ID, 'knowledge');
     const plain = found?.candidates.find((candidate) => candidate.supplierId === 'plain');
     const noted = (plain?.prices ?? []).map((price) => price.gradeReason ?? '').join(' ');
-    expect(noted).toContain(MATERIAL_UNKNOWN_NOTE);
+    expect(noted).not.toContain('материал не указан');
+    // Оценка поставщика при одинаковых строках не зависит от слов материала в его карточке.
     const ceramic = found?.candidates.find((candidate) => candidate.supplierId === 'ceramic');
-    // Ниже в списке: оценка поставщика с неизвестным материалом меньше, хотя его цена дешевле.
-    expect(plain?.score ?? 1).toBeLessThan(ceramic?.score ?? 0);
-    const clean = (ceramic?.prices ?? []).map((price) => price.gradeReason ?? '').join(' ');
-    expect(clean).not.toContain(MATERIAL_UNKNOWN_NOTE);
-  });
-
-  test('материал неизвестен, оценка exact (противоречия нет): остаётся', async () => {
-    expect(await seed('exact')).toContain('plain');
-  });
-});
-
-describe('слова материала целиком (ревью .66)', () => {
-  const mk = (name: string, notes: string[] = []) => ({
-    name,
-    supplies: { categories: ['кружки'], brands: ['Титан'] },
-    notes: notes.map((text) => ({ text })),
-  });
-  const wanted = 'кружки керамические';
-
-  test('«Металлург», «деревообработка», «стекловата», бренд «Титан» - не материал', () => {
-    for (const name of ['Металлург', 'Деревообработка', 'Стекловата-Опт', 'Титан']) {
-      expect(supplierMaterialVerdict(wanted, mk(name), 'Кружка', 'exact')).toBe('keep');
-    }
-  });
-
-  test('«Стеклозавод» + строка «Кружка керамическая» остаётся, металл в заметке не мешает', () => {
-    const card = mk('Стеклозавод', ['работаем с металлом']);
-    expect(supplierMaterialVerdict(wanted, card, 'Кружка керамическая', 'exact')).toBe('keep');
-    // Строка сама называет другой материал - не показывается.
-    expect(supplierMaterialVerdict(wanted, card, 'Кружка стеклянная', 'exact')).toBe('drop');
-  });
-
-  test('СТАЛЬЭМАЛЬ и строки «Кружка без крышки 0.25» / «Кружка 1»: не в керамике', () => {
-    const card = mk('СТАЛЬЭМАЛЬ');
-    for (const row of ['Кружка без крышки 0.25', 'Кружка 1']) {
-      expect(supplierMaterialVerdict(wanted, card, row, 'exact')).toBe('drop');
-    }
-    // Пути карточек без прайса: тот же вердикт.
-    expect(supplierMaterialDrops(wanted, card, '', 'exact')).toBe(true);
-    expect(supplierMaterialDrops(wanted, mk('Стеклозавод'), '', 'exact')).toBe(false);
-  });
-
-  test('эмаль и металл - одно семейство: запрос, строка и поставщик сверяются по нему', () => {
-    const enamelWanted = 'эмалированная кружка';
-    for (const name of ['металлоизделия', 'металлические изделия']) {
-      expect(supplierMaterialVerdict(enamelWanted, mk(name), 'Кружка', 'exact')).toBe('keep');
-    }
-    expect(supplierMaterialVerdict(enamelWanted, mk('Опт'), 'Кружка стальная', 'exact')).toBe(
-      'keep',
-    );
-    // Керамика и эмаль по-прежнему несовместимы.
-    expect(supplierMaterialVerdict(wanted, mk('Эмаль-Трейд'), 'Кружка', 'exact')).toBe('drop');
-    expect(supplierMaterialVerdict(enamelWanted, mk('Керамика Юг'), 'Кружка', 'exact')).toBe(
-      'drop',
-    );
-    expect(supplierMaterialVerdict(wanted, mk('Опт'), 'Кружка эмалированная', 'exact')).toBe(
-      'drop',
-    );
-  });
-
-  test('несколько материалов у поставщика без нужного - не «единственный»: остаётся', () => {
-    const card = mk('Универсал', ['сталь и стекло, дерево']);
-    expect(supplierMaterialVerdict(wanted, card, 'Кружка', 'exact')).toBe('keep');
+    expect(plain?.score).toBe(ceramic?.score);
   });
 });
 
