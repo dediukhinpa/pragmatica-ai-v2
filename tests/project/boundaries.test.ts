@@ -51,6 +51,7 @@ const OWNED_ROOT_FILES = [
   'value-sources.ts',
   'web-contact-blocks.ts',
   'web-contact-lines.ts',
+  'web-hit-select.ts',
   'main-warehouses.ts',
   'web-budget.ts',
   'web-search-turn.ts',
