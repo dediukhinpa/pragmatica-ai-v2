@@ -183,3 +183,48 @@ describe('F22: адаптер сводки', () => {
     expect(result?.[0]).toMatchObject({ domain: 'a.test', type: 'прочее', traits: [], quote: '' });
   });
 });
+
+describe('F22b: страница и цитата сводки идут в кандидата и в оценку', () => {
+  const OLD_PAGE = 'https://maker.test/p/708-053';
+  const NEW_PAGE = 'https://maker.test/p/708-700s';
+  const QUOTE = 'цвет чёрный, объём 0.7';
+
+  async function runTwoHits(answer: (domain: string) => WebAggregateCandidate[]) {
+    const world = await buildDiscoveryWorld({
+      hitsBySearch: [
+        [
+          { title: 'Термокружка 0.53л серии 708', url: OLD_PAGE, snippet: 'Объём 0.53 л' },
+          { title: 'Термокружка 708-700S', url: NEW_PAGE, snippet: `Параметры: ${QUOTE}.` },
+        ],
+      ],
+    });
+    await world.deps.requests.save({
+      ...REQUEST,
+      items: [{ name: 'термокружка', unit: 'шт', criteria: { volumesMl: [700] } }],
+    });
+    world.deps.webQueryPlanner = new MemoryWebQueryPlanner(() => ['термокружка']);
+    world.deps.webClassifier = new MemoryWebHitClassifier(() => ({ results: [] }));
+    world.deps.webAggregator = new StubAggregator(() => answer('maker.test'));
+    await searchWeb.execute({ requestId: REQUEST_ID }, world.deps, employeeContext());
+    const saved = await loadSourceResult(world.deps, REQUEST_ID, 'web');
+    return saved?.candidates ?? [];
+  }
+
+  const named = (domain: string, quote: string): WebAggregateCandidate[] => [
+    { ...same(domain), url: NEW_PAGE, quote },
+  ];
+
+  test('сводка назвала вторую страницу: ссылка и текст оценки от неё, а не от первой', async () => {
+    const [candidate] = await runTwoHits((domain) => named(domain, QUOTE));
+    expect(candidate?.reference).toBe(NEW_PAGE);
+    expect(candidate?.offerText).toContain('708-700S');
+    expect(candidate?.offerText).toContain(QUOTE);
+    expect(candidate?.offerText).not.toContain('0.53');
+  });
+
+  test('цитаты нет в выдаче: подсказки нет, остаётся лучший хит выдачи', async () => {
+    const [candidate] = await runTwoHits((domain) => named(domain, 'такого нет в выдаче'));
+    expect(candidate?.reference).toBe(OLD_PAGE);
+    expect(candidate?.offerText).toBeUndefined();
+  });
+});
