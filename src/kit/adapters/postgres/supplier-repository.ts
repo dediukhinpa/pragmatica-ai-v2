@@ -37,12 +37,37 @@ import { type Supplier } from '../../domain/models';
 import { type SupplierFullParts } from '../../domain/supplier-card-full';
 import type {
   SaveCardOptions,
+  SemanticSupplierOptions,
+  SemanticSupplierSearch,
   SupplierAddressMatch,
   SupplierCardQuery,
   SupplierRepository,
 } from '../../ports/repositories.owned';
-import type { PgClient, PgParam } from '@business-ai/adapters';
-import { isoTimestamp, numeric, parseRows } from '@business-ai/adapters';
+import type { Embedder } from '@business-ai/core';
+import type { PgClient, PgParam, QueryEmbedder } from '@business-ai/adapters';
+import {
+  assertDimensions,
+  assertQueryText,
+  isoTimestamp,
+  numeric,
+  parseRows,
+  toQueryEmbedder,
+  toVectorLiteral,
+} from '@business-ai/adapters';
+import {
+  REGION_ONLY_MAX,
+  SEMANTIC_LIST_MAX,
+  SEMANTIC_MIN_COSINE,
+} from '../../domain/semantic-suppliers';
+import { SEMANTIC_SUPPLIERS_SQL, regionPattern, semanticHitsOf } from './supplier-semantic';
+
+/** Параметры смыслового поиска карточек (см. `searchSuppliersSemantic`). */
+export interface SupplierRepositoryOptions {
+  /** Сервис эмбеддингов (или функция запроса); без него смысловой поиск идёт без вектора. */
+  embedder?: Embedder | QueryEmbedder | undefined;
+  /** Порог косинуса вектора запроса к заметке; по умолчанию {@link SEMANTIC_MIN_COSINE}. */
+  minCosine?: number | undefined;
+}
 import {
   FULL_SELECT_COLUMNS,
   FULL_UPDATE_SQL,
@@ -308,7 +333,49 @@ function categoryGroupSql(group: CategoryGroup, bind: (value: PgParam) => number
 
 /** Поставщики в PostgreSQL. */
 export class PostgresSupplierRepository implements SupplierRepository {
-  constructor(private readonly db: PgClient) {}
+  private readonly embedQuery: QueryEmbedder | undefined;
+  private readonly minCosine: number;
+
+  constructor(
+    private readonly db: PgClient,
+    options: SupplierRepositoryOptions = {},
+  ) {
+    this.embedQuery = toQueryEmbedder(options.embedder);
+    this.minCosine = options.minCosine ?? SEMANTIC_MIN_COSINE;
+  }
+
+  async searchSuppliersSemantic(
+    query: string,
+    limit: number,
+    options: SemanticSupplierOptions = {},
+  ): Promise<SemanticSupplierSearch> {
+    assertQueryText(query);
+    // Вектор запроса: сбой сервиса не роняет поиск, ветка слов и категорий работает без него.
+    let vector: readonly number[] | null = null;
+    let embedFailed = false;
+    if (this.embedQuery !== undefined) {
+      try {
+        vector = await this.embedQuery(query);
+        assertDimensions(vector);
+      } catch {
+        vector = null;
+        embedFailed = true;
+      }
+    }
+    const max = Math.min(Math.max(0, Math.trunc(limit)), SEMANTIC_LIST_MAX);
+    const patterns = (options.regionTerms ?? [])
+      .filter((term) => term.trim() !== '')
+      .map((term) => regionPattern(term));
+    const rows = await this.db.query(SEMANTIC_SUPPLIERS_SQL, [
+      query,
+      vector === null ? null : toVectorLiteral(vector),
+      max,
+      this.minCosine,
+      JSON.stringify(patterns),
+      options.regionOnlyMax ?? REGION_ONLY_MAX,
+    ]);
+    return { hits: semanticHitsOf(rows), embedFailed };
+  }
 
   async upsert(input: Supplier): Promise<void> {
     // Невалидные реквизиты отклоняются до записи (DomainError invalid_input).

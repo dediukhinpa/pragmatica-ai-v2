@@ -67,6 +67,19 @@ export interface SupplierRepository {
    */
   searchCards(query: SupplierCardQuery): Promise<SupplierCard[]>;
   /**
+   * Смысловой поиск карточек (.84, Q3): поставщики, найденные по заметкам карточки (вектор и
+   * полнотекстовый поиск по базе знаний) и по категориям карточки, слиянием RRF на уровне
+   * поставщика. Нужен карточкам без прайса: слов запроса в их названии может не быть. Не больше
+   * `limit` поставщиков, порядок - от лучшего. Нет сервиса эмбеддингов или он упал - ответ по
+   * полнотекстовой части, `embedFailed: true`; исключение только при сбое самого хранилища.
+   * Метод необязателен: без него пул карточек остаётся прежним.
+   */
+  searchSuppliersSemantic?(
+    query: string,
+    limit: number,
+    options?: SemanticSupplierOptions,
+  ): Promise<SemanticSupplierSearch>;
+  /**
    * Возможные дубли кандидата: тот же ИНН, тот же email (любой контакт или прежний) либо то
    * же нормализованное название. Запись с `candidate.id` дублем не считается. Порядок:
    * сначала совпавшие по ИНН, затем по email, затем по названию; внутри - по названию.
@@ -100,6 +113,33 @@ export interface SupplierProductSearchOptions {
    * «мед» не находит «медаль». Нужен ослабленному поиску по значимым словам заявки.
    */
   wordStart?: boolean | undefined;
+}
+/** Условия смыслового поиска (см. `SupplierRepository.searchSuppliersSemantic`). */
+export interface SemanticSupplierOptions {
+  /**
+   * Названия города и субъекта из заявки: карточки, у которых `regions` или город производства
+   * содержат одно из них, возвращаются с `region: true` даже без смыслового совпадения (при
+   * условии, что таких не больше `regionOnlyMax`). Проверка города кодом идёт у вызывающего.
+   */
+  regionTerms?: readonly string[] | undefined;
+  /** Сколько карточек региона без смыслового совпадения можно добавить; больше - не добавлять. */
+  regionOnlyMax?: number | undefined;
+}
+/** Поставщик, найденный смысловым поиском. */
+export interface SemanticSupplierHit {
+  supplierId: string;
+  /** Сумма RRF по спискам; у карточки, найденной только по региону, - 0. */
+  score: number;
+  /** Какие списки дали поставщика: вектор заметок, слова заметок, категории карточки. */
+  via: ReadonlyArray<'vector' | 'fts' | 'category'>;
+  /** Карточка названа в `regionTerms` по полю `regions` или городу производства. */
+  region: boolean;
+}
+/** Ответ смыслового поиска. */
+export interface SemanticSupplierSearch {
+  hits: SemanticSupplierHit[];
+  /** Вектор запроса не получен: ответ без векторного списка. */
+  embedFailed: boolean;
 }
 /** Условия поиска карточек (см. `SupplierRepository.searchCards`). */
 export interface SupplierCardQuery {
