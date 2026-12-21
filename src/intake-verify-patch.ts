@@ -54,7 +54,10 @@ export function mergePatch(base: IntakePatch | undefined, next: IntakePatch): In
 }
 
 /** Требования без снятых фрагментов (фрагменты - по `;`, `,` и переводу строки). */
-function requirementsWithout(text: string | undefined, drop: readonly string[]): string | undefined {
+function requirementsWithout(
+  text: string | undefined,
+  drop: readonly string[],
+): string | undefined {
   if (text === undefined) return undefined;
   const dropped = drop.map((part) => part.trim().toLowerCase()).filter((part) => part !== '');
   const kept = text

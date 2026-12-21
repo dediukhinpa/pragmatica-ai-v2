@@ -679,15 +679,21 @@ export const buildShortlist = defineTool<
     // ближайшие похожие с шапкой «Тех же нет...»: ответ не бывает пустым и не вопросом.
     const hasSame = staged.judgedPool.some((entry) => entry.verdict?.verdict === 'same');
     // F17: «похожие» из базы и канала идут в «ещё 10»; в десятке остаются same и «похожие»
-    // из интернета. Если после этого десятка пуста - показываются все похожие (не пустой ответ).
+    // из интернета. Нет ни same, ни показанных похожих - в десятку идут похожие базы и канала
+    // (перед unknown), чтобы под шапкой «Тех же нет» было ближайшее, а не одни unknown.
     const before = staged.judgedPool.length;
     const narrowed = stage(judged, true);
-    if (narrowed.judgedPool.length > 0) {
+    const narrowedHasSimilar = narrowed.judgedKept.some(
+      (entry) => entry.verdict?.verdict === 'similar',
+    );
+    if (hasSame || narrowedHasSimilar) {
       staged = narrowed;
       deps.log?.('shortlist_similar_moved', { moved: before - staged.judgedPool.length });
     }
+    // Шапка «Тех же нет...» - всегда, когда среди показанных same нет.
     const noSameShown =
-      !hasSame && staged.judgedKept.some((entry) => entry.verdict?.verdict === 'similar');
+      staged.judgedKept.length > 0 &&
+      !staged.judgedKept.some((entry) => entry.verdict?.verdict === 'same');
     const { named, judgedPool, judgedKept } = staged;
     // Чужие в «ещё N» не считаются; не вошедшие в предел входа оценки - считаются, не показаны.
     const merged = {

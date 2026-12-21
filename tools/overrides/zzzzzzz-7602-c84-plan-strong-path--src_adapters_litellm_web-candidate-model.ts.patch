@@ -1,0 +1,11 @@
+--- src/adapters/litellm/web-candidate-model.ts
++++ src/adapters/litellm/web-candidate-model.ts
+@@ -8,7 +8,7 @@
+   modelAnswerLogFields,
+ } from '../../domain/model-answer';
+ import { completeWithSchema } from './model-schema-call';
+-import { RECHECK_REASONING_TOKENS } from '../../candidate-verdict-recheck';
++import { RECHECK_REASONING_TOKENS } from '../../../candidate-verdict-recheck';
+ import { SUPPLIER_DIGEST_LABELS, SUPPLIER_DIGEST_SECTIONS } from '../../domain/supplier-digest';
+ import type { WebPageSanitized, WebPagePiiStripMode, WebPiiCounts } from '@business-ai/core';
+ import type { ModelGateway, ModelRequest, WebSiteLink } from '@business-ai/core';
