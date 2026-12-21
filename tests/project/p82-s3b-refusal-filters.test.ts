@@ -150,18 +150,21 @@ describe('R16: отказ от других регионов (S1, шаг 2)', ()
     expect((await build(requestId)).ids).toEqual(['ekb']);
     await say('покажи другие города');
     const request = await withClarifiedCriteria(deps, (await deps.requests.get(requestId))!);
-    expect(request.items[0]?.criteria?.cityOnly).toBeUndefined();
+    // F15: решение владельца 21.12 - город при любом упоминании:
+    // снятие пишет false, а не стирает признак.
+    expect(request.items[0]?.criteria?.cityOnly).toBe(false);
     const after = await build(requestId);
     expect(after.ids).toEqual(['ekb', 'perm']);
     expect(after.built.hiddenOther).toBeUndefined();
   });
 
-  test('без отказа город только сортирует: других в списке не убирают', async () => {
+  test('без «только» город тоже режет основной список (F15)', async () => {
     const requestId = await open('найди мне кто в екатеринбурге делает подвесы', 'подвесы');
     await seed('подвесы', [{ id: 'ekb', city: 'Екатеринбург' }, { id: 'perm', city: 'Пермь' }]);
     const { built, ids } = await build(requestId);
-    expect(ids).toEqual(['ekb', 'perm']);
-    expect(built.hiddenOther).toBeUndefined();
+    // F15: решение владельца 21.12 - город при любом упоминании: другой город уходит в «ещё N».
+    expect(ids).toEqual(['ekb']);
+    expect(built.hiddenOther).toBe(1);
   });
 
   test('«ещё 10» не возвращает скрытых', async () => {

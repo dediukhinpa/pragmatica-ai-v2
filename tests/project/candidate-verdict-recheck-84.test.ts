@@ -626,3 +626,75 @@ describe('F17: похожие в десятке только из интерне
     expect(out.ids).toEqual(['Сайт Веб']);
   });
 });
+
+describe('F15: город в заявке - в основном списке только подтверждённые в городе', () => {
+  const CITY = 'Екатеринбург';
+
+  async function runCity(cities: Array<string | undefined>, city?: string, only?: boolean) {
+    const request: PurchaseRequest = {
+      ...ORDER_REQUEST,
+      items: [{
+        name: 'лампа настольная',
+        unit: 'не указана',
+        ...(city === undefined
+          ? {}
+          : { criteria: { city, ...(only === undefined ? {} : { cityOnly: only }) } }),
+      }],
+    };
+    const deps = await buildOrderDeps({ request });
+    deps.candidateVerdict = new StubCandidateVerdictChecker(() => 'same');
+    for (const [index, place] of cities.entries()) {
+      const id = idOf(index + 1);
+      const name = `Лампа настольная ${id}`;
+      await deps.suppliers.saveCard({
+        ...card(id, name),
+        ...(place === undefined ? {} : { productionCity: place }),
+      });
+      await deps.prices.saveImport(
+        id,
+        [{
+          supplierId: id,
+          productName: name,
+          price: 100 + index,
+          currency: 'RUB',
+          date: DATE,
+        }] as never,
+        `seed-${id}`,
+      );
+    }
+    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const built = await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const proposal = await loadProposal(deps, REQUEST_ID);
+    return {
+      ids: (proposal?.entries ?? []).map((entry) => entry.supplierId),
+      hiddenOther: built.hiddenOther,
+      hiddenUnknown: built.hiddenUnknown,
+      header: proposal === null ? '' : shortlistHeaderLines(proposal).join('\n'),
+    };
+  }
+
+  test('часть в городе, часть в другом и без города: в основном только город', async () => {
+    const out = await runCity([CITY, CITY, 'Пермь', undefined], CITY);
+    expect(out.ids).toEqual(['s01', 's02']);
+    expect(out.hiddenOther).toBe(1);
+    expect(out.hiddenUnknown).toBe(1);
+    expect(out.header).toContain('покажи другие города');
+  });
+
+  test('в городе никого: ни одного в основном, предложение других городов', async () => {
+    const out = await runCity(['Пермь', undefined], CITY);
+    expect(out.ids).toEqual([]);
+    expect(out.hiddenOther).toBe(1);
+  });
+
+  test('снятие (cityOnly false): город остаётся порядком, другие снова в списке', async () => {
+    const out = await runCity([CITY, 'Пермь', undefined], CITY, false);
+    expect(out.ids.length).toBe(3);
+    expect(out.ids[0]).toBe('s01');
+  });
+
+  test('города в заявке нет: как в F12, все в списке', async () => {
+    const out = await runCity([CITY, 'Пермь', undefined]);
+    expect(out.ids.length).toBe(3);
+  });
+});
