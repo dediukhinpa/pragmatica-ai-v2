@@ -1,0 +1,21 @@
+--- src/application/agents/order-calc/row-kind-confirm.ts
++++ src/application/agents/order-calc/row-kind-confirm.ts
+@@ -108,7 +108,17 @@
+         kept.push(entry);
+         continue;
+       }
+-      const verdict = verdictOf(index, entry.row.supplierId);
++      const position = positions[index] ?? '';
++      // R9: названия области нет, но категории поставщика её называют (сувениры, брелоки):
++      // область подтверждена профилем поставщика.
++      const domainDoubt =
++        rowSubjectOf(position, entry.row.productName).kind === 'same' &&
++        domainEvidenceMissing(position, `${entry.row.productName} ${entry.row.sku ?? ''}`);
++      const byCategories =
++        domainDoubt &&
++        !cardsFailed &&
++        !domainEvidenceMissing(position, categoriesOf(cards.get(entry.row.supplierId)).join(' '));
++      const verdict = byCategories ? 'confirmed' : verdictOf(index, entry.row.supplierId);
+       if (verdict === 'confirmed') kept.push(entry);
+       else if (verdict === 'unknown') {
+         unknown += 1;

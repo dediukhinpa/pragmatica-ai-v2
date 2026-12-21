@@ -324,6 +324,25 @@ export function excludedLine(names: readonly string[]): string {
  * в нём (подтверждённым код ставит метку локации, остальным - пометку места). Названные
  * сотрудником поставщики идут первыми и без проверки места - они не в счёт.
  */
+/** Просили изготовителей в городе, а подтверждённые в нём - только склады и магазины (R12). */
+export function noMakerInPlaceLines(proposal: ShortlistProposal): string[] {
+  const where = proposal.placeWhere;
+  const decision = proposal.supplyKind;
+  if (where === undefined || decision === undefined || !isContractSelection(decision.kind)) {
+    return [];
+  }
+  if (decision.basis !== 'rule' && decision.basis !== 'form') return [];
+  const local = proposal.entries.filter(
+    (entry) => entry.locationGroup !== undefined && entry.namedByManager !== true,
+  );
+  // Вид неизвестен хоть у одной - утверждать нечего: «не нашли» было бы догадкой.
+  if (local.length === 0 || local.some((entry) => (entry.kinds ?? []).length === 0)) return [];
+  const makes = (entry: Entry): boolean =>
+    (entry.kinds ?? []).some((kind) => kind !== 'stock');
+  if (local.some(makes)) return [];
+  return [`Изготовителей в ${where} не нашли: из подтверждённых в городе только склады.`];
+}
+
 function noPlaceMatchLines(proposal: ShortlistProposal): string[] {
   const where = proposal.placeWhere;
   if (where === undefined || proposal.entries.length === 0) return [];
@@ -339,9 +358,13 @@ function noPlaceMatchLines(proposal: ShortlistProposal): string[] {
  */
 export function orderRuleLines(proposal: ShortlistProposal): string[] {
   if (proposal.entries.length < 2) return [];
+  // R16: город назван - сначала подходящие по товару из города, затем остальные; точность
+  // (D17, D30) работает внутри групп, а расхождение по названному критерию остаётся последним.
   const keys = [
+    ...(proposal.placeWhere === undefined
+      ? []
+      : ['подходящие по товару из названного города, затем остальные']),
     'точность совпадения с товаром и критериями заявки',
-    ...(proposal.placeWhere === undefined ? [] : ['город']),
     ...(proposal.supplyKind === undefined
       ? []
       : ['вид поставщика (без указанного вида - позже)']),
@@ -419,6 +442,7 @@ export function shortlistHeaderLines(
     ...(proposal.supplyKind === undefined ? [] : [supplyKindHeadLine(proposal.supplyKind)]),
     // .82: место требовали, а подтверждённых в нём нет - говорит код, не модель.
     ...noPlaceMatchLines(proposal),
+    ...noMakerInPlaceLines(proposal),
     ...orderRuleLines(proposal),
     // Скрытое по отказам сотрудника и итог поиска в интернете - тоже слова кода (R16, R29).
     ...hiddenLines(proposal),
