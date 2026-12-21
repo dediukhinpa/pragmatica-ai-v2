@@ -2175,6 +2175,7 @@ measure() {
   docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
+    -v "$SRC/src/web-budget.ts:/app/project/src/web-budget.ts:ro" \
     -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
     -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
@@ -2739,6 +2740,7 @@ measure() {
   docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/contract-offer-kind:/app/project/eval/contract-offer-kind:ro" \
+    -v "$SRC/src/web-budget.ts:/app/project/src/web-budget.ts:ro" \
     -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
     -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
@@ -3252,6 +3254,7 @@ MOUNTS=(
   -v "$SRC/src/adapters/employee-status-bitrix.ts:/app/project/src/adapters/employee-status-bitrix.ts:ro"
   -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro"
   -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
+  -v "$SRC/src/web-budget.ts:/app/project/src/web-budget.ts:ro" \
   -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
   -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
