@@ -93,7 +93,9 @@ export async function readIncoming(
 export function directiveOfRead(read: ReadResult): ReadingDirective | undefined {
   if (read.reading === undefined) return read.fallback ? { fallback: true } : undefined;
   if (read.reading.link === 'action') return undefined;
-  if (read.reading.link === 'list_question' || read.reading.link === 'other') {
+  if (read.reading.link === 'list_question' ||
+    read.reading.link === 'other' ||
+    read.reading.link === 'unclear') {
     return { inert: true };
   }
   return directiveOfReading(read.reading);
