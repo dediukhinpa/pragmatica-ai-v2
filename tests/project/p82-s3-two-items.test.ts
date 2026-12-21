@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { itemSubjects, rowSubjectOf, withSubjectChecked } from '../../src/product-phrase';
+import { itemSubjects, rowSubjectOf } from '../../src/product-phrase';
 
-/** R10 (.82): «X и Y» - два товара; прилагательное не даёт «тот же товар», но и не удаляет. */
+/**
+ * R10 (.82): «X и Y» - два товара. С .83 `rowSubjectOf` только порядок входа оценки (свои строки
+ * первыми, `sameRowsFirst`): строку он не снимает и «тем же товаром» не объявляет.
+ */
 const kindOf = (position: string, name: string): string => rowSubjectOf(position, name).kind;
 
 describe('R10: «X и Y» - два товара, перефразировки', () => {
@@ -34,14 +37,5 @@ describe('R10: «X и Y» - два товара, перефразировки', 
     expect(kindOf('магниты', 'Магнитная рамка для фото')).toBe('adjective');
     expect(kindOf('ленты', 'Ленточный конвейер')).toBe('adjective');
     expect(kindOf('подвесы и обвесы', 'Подвеска мебельная')).toBe('close');
-  });
-
-  test('строка с прилагательным остаётся «похожей» с подписью, не удаляется', () => {
-    const row = { productName: 'Магнитная рамка' };
-    const rows: { grade: 'exact' | 'analog'; row: { productName: string }; reason?: string }[] = [
-      { grade: 'exact', row },
-    ];
-    const [kept] = withSubjectChecked('магниты', rows);
-    expect(kept?.grade).toBe('analog');
   });
 });

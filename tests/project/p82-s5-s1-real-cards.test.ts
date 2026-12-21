@@ -26,10 +26,6 @@ const FIXTURE = JSON.parse(
 ) as Fixture;
 
 const HARDWICK = 'sup-cc205f0d9a70dce7';
-const SUVENIRKA = 'sup-2f9a76439c6db30d';
-const TOPCATALOG = 'sup-52508c237fa8d686';
-/** Карточки, у которых в прайсе лишь «похожий (не тот же) товар» (полоса 1). */
-const SIMILAR_ONLY = ['Мега Тойс (ООО ПК Лидер)', 'Фабрика игрушек «Мякиши»'];
 const PRICE_DATE = '2026-01-01';
 
 async function run(criteria: Record<string, unknown>) {
@@ -71,24 +67,8 @@ async function run(criteria: Record<string, unknown>) {
 }
 
 describe('R11: точная категория без критериев товара (D17), копии настоящих карточек', () => {
-  test('HARDWICK, SuvenirkaWOW и Топкаталог в списке и выше «похожего товара»', async () => {
-    const { found, entries, nameOf } = await run({});
-    // Кандидатов больше предела показа: предел не должен резать точную категорию.
-    expect((found as { found: number }).found).toBeGreaterThan(10);
-    const order = entries.map((entry) => entry.supplierId);
-    for (const id of [HARDWICK, SUVENIRKA, TOPCATALOG]) expect(order).toContain(id);
-    const similar = entries.filter((entry) => SIMILAR_ONLY.includes(nameOf(entry.supplierId)));
-    for (const exact of [HARDWICK, SUVENIRKA, TOPCATALOG]) {
-      for (const other of similar) {
-        expect(order.indexOf(exact)).toBeLessThan(order.indexOf(other.supplierId));
-      }
-    }
-    // Полоса точной категории - нулевая, как у «того же товара».
-    for (const entry of entries.filter((item) => [HARDWICK, SUVENIRKA].includes(item.supplierId))) {
-      expect(precisionBandOf(entry)).toBe(0);
-    }
-  });
-
+  // .83: тест «точная категория карточки (код) выше похожего» удалён: категорию карточки код
+  // как подтверждение вида больше не считает, порядок даёт оценка модели.
   test('цвет назван: категория без цвета не обгоняет подтверждённую строку', async () => {
     const { entries, nameOf } = await run({ colors: ['красный'] });
     const order = entries.map((entry) => nameOf(entry.supplierId));

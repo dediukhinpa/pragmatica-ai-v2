@@ -913,44 +913,11 @@ export function rowSubjectOf(
   return { kind: 'unrelated' };
 }
 
-/** Оценённая строка прайса: то, что нужно для сверки предмета (структурно, без слоя агентов). */
-interface SubjectGraded {
-  grade: 'exact' | 'analog';
-  row: { productName: string };
-  reason?: string | undefined;
-  unverified?: true | undefined;
-}
-
-/**
- * Код поверх ответа модели о строках позиции (`rowSubjectOf`): строка, где предмет назван только
- * прилагательным («подвесной фонарь»), понижается до «похожего» с меткой (идёт после всех прочих);
- * строка с близким существительным не выше
- * «похожего», причина - честная подпись вместо ответа модели. Остальные не меняются. Непроверенные
- * (`unverified`) строки не трогаются: они и так не цены.
- */
-export function withSubjectChecked<T extends SubjectGraded>(
-  position: string,
-  graded: readonly T[],
-): T[] {
-  return graded.flatMap((entry) => {
-    if (entry.unverified === true) return [entry];
-    const subject = rowSubjectOf(position, entry.row.productName);
-    // Прилагательное вместо предмета - не «тот же товар», но и не мусор («магнитная рамка» при
-    // «магниты»): строка остаётся «похожей» с подписью и идёт после всех прочих.
-    if (subject.kind === 'adjective') {
-      const reason = `${ADJECTIVE_SUBJECT_MARK} «${subject.word}», предмет заявки не назван`;
-      return [{ ...entry, grade: 'analog' as const, reason }];
-    }
-    if (subject.kind !== 'close' || entry.grade === 'analog') return [entry];
-    const reason = `близкое слово «${subject.word}», а не предмет заявки`;
-    return [{ ...entry, grade: 'analog' as const, reason }];
-  });
-}
-
 /**
  * Строки позиции в порядке отправки модели: сначала те, где предмет позиции назван предметом
  * строки (`same`), затем остальные; порядок внутри групп прежний. Предел названий и вызовов
- * тратится на свои строки, а не на «с лентой» и названия коллекций (дефект 13, .82).
+ * тратится на свои строки, а не на «с лентой» и названия коллекций (дефект 13, .82). Только
+ * порядок входа: строку это не снимает и не поднимает, «тот же / похожий / чужой» решает модель.
  */
 export function sameRowsFirst<T extends { productName: string }>(
   position: string,
@@ -1019,73 +986,4 @@ export function positionHasSubject(position: string): boolean {
   const phrase = productPhrase(position);
   if (phrase.generic) return false;
   return headsOf(phrase).some((stem) => Array.from(stem).length >= MIN_STEM);
-}
-
-/**
- * Основы слов, по которым строка называет сувенирную или рекламную область (признаки сувенира и
- * нанесения), кроме членов самой товарной группы позиции.
- */
-const PROMO_DOMAIN_STEMS: readonly string[] = [
-  'сувенир',
-  'логотип',
-  'нанесен',
-  'подароч',
-  'корпоратив',
-  'рекламн',
-  'гравиров',
-  'мерч',
-];
-
-/**
- * R9: у позиции из узкой товарной группы («подвесы и обвесы» - обвесы, подвесы и брелоки) слово
- * предмета многозначно: «Аэродинамический обвес», «Подвес прямой для гипсокартона». Предмет
- * считается названным в смысле позиции, только если в строке или рядом с ней (раздел, категории
- * карточки, страница сайта) есть признак этой области: член группы либо слово сувенира и
- * нанесения. `true` - признаков нет, и строка не «тот же товар». Позиция вне узкой группы -
- * `false`: область не известна, решает модель. Одно правило для строк прайса и интернета.
- */
-export function domainEvidenceMissing(
-  position: string,
-  rowText: string,
-  context: string = '',
-): boolean {
-  const members = groupMemberStems(position);
-  if (members === undefined) return false;
-  // В названии строки - члены группы и слова области; в окружающем тексте (страница, раздел) -
-  // только слова области: «ключевые» на любой странице не признак.
-  return !(
-    startsWithAny(wordsIn(rowText), [...members, ...PROMO_DOMAIN_STEMS]) ||
-    startsWithAny(wordsIn(context), PROMO_DOMAIN_STEMS)
-  );
-}
-
-/**
- * Основы членов узкой группы позиции без слов самого предмета («обвес», «подвес» многозначны и
- * признаком области не служат). `undefined` - позиция вне узкой группы.
- */
-function groupMemberStems(position: string): string[] | undefined {
-  const group = categoryGroupOf(position);
-  if (group === undefined || group.narrow !== true) return undefined;
-  const own = itemSubjects(position).flatMap((subject) => headsOf(productPhrase(subject)));
-  return group.members
-    .flatMap((member) => member.stems)
-    .filter((stem) => !own.some((head) => stem.startsWith(head) || head.startsWith(stem)));
-}
-
-function wordsIn(text: string): string[] {
-  return text.toLowerCase().replaceAll('ё', 'е').match(/[\p{L}\p{N}]+/gu) ?? [];
-}
-
-function startsWithAny(words: readonly string[], stems: readonly string[]): boolean {
-  return words.some((word) => stems.some((stem) => word.startsWith(stem)));
-}
-
-/**
- * Категории поставщика называют саму группу позиции через её членов (брелок, шарм, связка),
- * а не общие слова «сувениры» и «подарки»: общие слова область не подтверждают (D35).
- * Позиция вне узкой группы - `false`.
- */
-export function categoriesNameGroup(position: string, categories: readonly string[]): boolean {
-  const members = groupMemberStems(position);
-  return members !== undefined && startsWithAny(wordsIn(categories.join(' ')), members);
 }
