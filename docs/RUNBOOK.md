@@ -2190,7 +2190,17 @@ measure() {
     -v "$SRC/src/agents/prices/script-price-items.ts:/app/project/src/agents/prices/script-price-items.ts:ro" \
     -v "$SRC/src/agents/prices/stage-price-rows.ts:/app/project/src/agents/prices/stage-price-rows.ts:ro" \
     -v "$SRC/src/agents/prices/table-rows.ts:/app/project/src/agents/prices/table-rows.ts:ro" \
+    -v "$SRC/src/assembly/refine-rebuild.ts:/app/project/src/assembly/refine-rebuild.ts:ro" \
+    -v "$SRC/src/card-edit-diff.ts:/app/project/src/card-edit-diff.ts:ro" \
+    -v "$SRC/src/card-site-proof.ts:/app/project/src/card-site-proof.ts:ro" \
+    -v "$SRC/src/file-origin-note.ts:/app/project/src/file-origin-note.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/web-candidate-model.ts:/app/project/src/kit/adapters/litellm/web-candidate-model.ts:ro" \
     -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro" \
+    -v "$SRC/src/kit/domain/price-stock.ts:/app/project/src/kit/domain/price-stock.ts:ro" \
+    -v "$SRC/src/kit/domain/product-search.ts:/app/project/src/kit/domain/product-search.ts:ro" \
+    -v "$SRC/src/knowledge-section.ts:/app/project/src/knowledge-section.ts:ro" \
+    -v "$SRC/src/price-file-supplier.ts:/app/project/src/price-file-supplier.ts:ro" \
+    -v "$SRC/src/price-unit-evidence.ts:/app/project/src/price-unit-evidence.ts:ro" \
     -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
     -v "$SRC/src/search-mode.ts:/app/project/src/search-mode.ts:ro" \
     -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
@@ -2202,6 +2212,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+    -v "$SRC/src/site-product-proof.ts:/app/project/src/site-product-proof.ts:ro" \
     -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
@@ -2407,6 +2418,7 @@ measure() {
     -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro" \
     -v "$SRC/src/turn-captions.ts:/app/project/src/turn-captions.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
+    -v "$SRC/src/web-offer-fit.ts:/app/project/src/web-offer-fit.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
     -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
@@ -2608,6 +2620,9 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/web-candidate-model.ts:/app/project/src/kit/adapters/litellm/web-candidate-model.ts:ro" \
+  -v "$SRC/src/kit/domain/price-stock.ts:/app/project/src/kit/domain/price-stock.ts:ro" \
+  -v "$SRC/src/kit/domain/product-search.ts:/app/project/src/kit/domain/product-search.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
@@ -2623,6 +2638,12 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
   -v "$SRC/src/kit/domain/category-groups.ts:/app/project/src/kit/domain/category-groups.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
+  -v "$SRC/src/price-unit-evidence.ts:/app/project/src/price-unit-evidence.ts:ro" \
+  -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro" \
+  -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
+  -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro" \
+  -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro" \
+  -v "$SRC/src/search-mode.ts:/app/project/src/search-mode.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
   eval/pseudonymizer-damage/measure.ts --out /out --run "$RUN" --limit 30 --max-texts 500
 ```
@@ -2732,7 +2753,17 @@ measure() {
     -v "$SRC/src/agents/prices/script-price-items.ts:/app/project/src/agents/prices/script-price-items.ts:ro" \
     -v "$SRC/src/agents/prices/stage-price-rows.ts:/app/project/src/agents/prices/stage-price-rows.ts:ro" \
     -v "$SRC/src/agents/prices/table-rows.ts:/app/project/src/agents/prices/table-rows.ts:ro" \
+    -v "$SRC/src/assembly/refine-rebuild.ts:/app/project/src/assembly/refine-rebuild.ts:ro" \
+    -v "$SRC/src/card-edit-diff.ts:/app/project/src/card-edit-diff.ts:ro" \
+    -v "$SRC/src/card-site-proof.ts:/app/project/src/card-site-proof.ts:ro" \
+    -v "$SRC/src/file-origin-note.ts:/app/project/src/file-origin-note.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/web-candidate-model.ts:/app/project/src/kit/adapters/litellm/web-candidate-model.ts:ro" \
     -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro" \
+    -v "$SRC/src/kit/domain/price-stock.ts:/app/project/src/kit/domain/price-stock.ts:ro" \
+    -v "$SRC/src/kit/domain/product-search.ts:/app/project/src/kit/domain/product-search.ts:ro" \
+    -v "$SRC/src/knowledge-section.ts:/app/project/src/knowledge-section.ts:ro" \
+    -v "$SRC/src/price-file-supplier.ts:/app/project/src/price-file-supplier.ts:ro" \
+    -v "$SRC/src/price-unit-evidence.ts:/app/project/src/price-unit-evidence.ts:ro" \
     -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
     -v "$SRC/src/search-mode.ts:/app/project/src/search-mode.ts:ro" \
     -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
@@ -2744,6 +2775,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+    -v "$SRC/src/site-product-proof.ts:/app/project/src/site-product-proof.ts:ro" \
     -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
@@ -2949,6 +2981,7 @@ measure() {
     -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro" \
     -v "$SRC/src/turn-captions.ts:/app/project/src/turn-captions.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
+    -v "$SRC/src/web-offer-fit.ts:/app/project/src/web-offer-fit.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
     -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
@@ -3220,7 +3253,17 @@ MOUNTS=(
   -v "$SRC/src/agents/prices/script-price-items.ts:/app/project/src/agents/prices/script-price-items.ts:ro"
   -v "$SRC/src/agents/prices/stage-price-rows.ts:/app/project/src/agents/prices/stage-price-rows.ts:ro"
   -v "$SRC/src/agents/prices/table-rows.ts:/app/project/src/agents/prices/table-rows.ts:ro"
+  -v "$SRC/src/assembly/refine-rebuild.ts:/app/project/src/assembly/refine-rebuild.ts:ro"
+  -v "$SRC/src/card-edit-diff.ts:/app/project/src/card-edit-diff.ts:ro"
+  -v "$SRC/src/card-site-proof.ts:/app/project/src/card-site-proof.ts:ro"
+  -v "$SRC/src/file-origin-note.ts:/app/project/src/file-origin-note.ts:ro"
+  -v "$SRC/src/kit/adapters/litellm/web-candidate-model.ts:/app/project/src/kit/adapters/litellm/web-candidate-model.ts:ro"
   -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro"
+  -v "$SRC/src/kit/domain/price-stock.ts:/app/project/src/kit/domain/price-stock.ts:ro"
+  -v "$SRC/src/kit/domain/product-search.ts:/app/project/src/kit/domain/product-search.ts:ro"
+  -v "$SRC/src/knowledge-section.ts:/app/project/src/knowledge-section.ts:ro"
+  -v "$SRC/src/price-file-supplier.ts:/app/project/src/price-file-supplier.ts:ro"
+  -v "$SRC/src/price-unit-evidence.ts:/app/project/src/price-unit-evidence.ts:ro"
   -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
   -v "$SRC/src/search-mode.ts:/app/project/src/search-mode.ts:ro" \
   -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
@@ -3232,6 +3275,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
   -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+  -v "$SRC/src/site-product-proof.ts:/app/project/src/site-product-proof.ts:ro"
   -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
   -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro"
   -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro"
@@ -3437,6 +3481,7 @@ MOUNTS=(
   -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro"
   -v "$SRC/src/turn-captions.ts:/app/project/src/turn-captions.ts:ro"
   -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro"
+  -v "$SRC/src/web-offer-fit.ts:/app/project/src/web-offer-fit.ts:ro"
   -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro"
   -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro"
   -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro"
