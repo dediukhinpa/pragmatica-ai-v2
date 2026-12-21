@@ -9,6 +9,7 @@ import {
 import { isMarketplaceSite } from '../../kit/domain/marketplace-sites';
 import { type PurchaseRequest } from '../../kit/domain/models';
 import { titleSubjectOf } from '../../product-phrase';
+import { selectWebHits } from '../../web-hit-select';
 import { CANDIDATE_OFFER_TEXT_MAX_CHARS, type SupplierCandidate } from '../../kit/domain/shortlist';
 import type {
   WebAggregateDomain,
@@ -416,13 +417,17 @@ export async function refineWebHits(
   const industryDomains = industryDomainsOf(deps);
   // Зарубежные зоны режем, только если заявка не про импорт: иначе «из Китая» дал бы пустоту.
   const allowForeign = requestMentionsImport(await requestTexts(deps, request));
-  const usable = found.filter(({ hit }) => {
-    // Площадку определяем по полному хосту: `market.yandex.ru` - маркетплейс, `yandex.ru` - нет.
+  const allowed = found.filter(({ hit }) => {
+    // Площадку определяем по полному хосту: `market.yandex.ru` и весь `yandex.ru` - площадки (.84, E).
     const host = hostOfUrl(hit.url);
     if (host === '' || isMarketplaceSite(host)) return false;
     if (industryDomains.includes(registrableDomain(host))) return false;
     return allowForeign || !isForeignHost(host);
   });
+  // .84 (E): выдача по плановым запросам до 100 хитов - с домена не больше двух (товарный и
+  // каталог), на входе сводки не больше 150 хитов; признаки заявки - те же, что видит планировщик.
+  const traits = request.items.flatMap((item) => planItemOf(item).traits ?? []);
+  const usable = selectWebHits(allowed, traits);
   const groups = groupByDomain(usable);
   const { verdicts, failed: checkFailed } = await classifyDomains(deps, context, request, groups);
   const primary: WebFound[] = [];
@@ -498,7 +503,8 @@ export async function refineWebHits(
   if (makerAsk) primary.sort((a, b) => b.candidate.score - a.candidate.score);
   deps.log?.('web_hits_refined', {
     hits: found.length,
-    marketplaceOrForeign: found.length - usable.length,
+    marketplaceOrForeign: found.length - allowed.length,
+    selected: usable.length,
     domains: groups.length,
     droppedByModel: dropped,
     unconfirmed,
