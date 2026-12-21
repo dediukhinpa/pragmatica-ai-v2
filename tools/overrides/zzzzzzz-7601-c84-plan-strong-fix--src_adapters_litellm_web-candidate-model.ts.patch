@@ -1,0 +1,42 @@
+--- src/adapters/litellm/web-candidate-model.ts
++++ src/adapters/litellm/web-candidate-model.ts
+@@ -8,6 +8,7 @@
+   modelAnswerLogFields,
+ } from '../../domain/model-answer';
+ import { completeWithSchema } from './model-schema-call';
++import { RECHECK_REASONING_TOKENS } from '../../candidate-verdict-recheck';
+ import { SUPPLIER_DIGEST_LABELS, SUPPLIER_DIGEST_SECTIONS } from '../../domain/supplier-digest';
+ import type { WebPageSanitized, WebPagePiiStripMode, WebPiiCounts } from '@business-ai/core';
+ import type { ModelGateway, ModelRequest, WebSiteLink } from '@business-ai/core';
+@@ -244,8 +245,17 @@
+ export const PLAN_QUERIES_STRONG_PER_ITEM = 6;
+ /** Общий потолок запросов сильной модели на заявку: поиск платный, на реплику их не больше 15. */
+ export const PLAN_QUERIES_STRONG_TOTAL_MAX = 12;
+-/** Потолок вывода сильной модели: в него входит скрытое рассуждение. */
+-const PLAN_STRONG_ANSWER_MAX_TOKENS = 2000;
++/** Токенов на один запрос в ответе (до 100 знаков) и на обвязку JSON. */
++const PLAN_STRONG_TOKENS_PER_QUERY = 60;
++const PLAN_STRONG_ANSWER_BASE_TOKENS = 100;
++/**
++ * Потолок вывода сильной модели: сам ответ плюс запас на рассуждение, как у повтора подбора
++ * (`RECHECK_REASONING_TOKENS`): рассуждение входит в `max_tokens` и иначе обрезало бы ответ.
++ */
++const PLAN_STRONG_ANSWER_MAX_TOKENS =
++  PLAN_STRONG_ANSWER_BASE_TOKENS +
++  PLAN_QUERIES_STRONG_TOTAL_MAX * PLAN_STRONG_TOKENS_PER_QUERY +
++  RECHECK_REASONING_TOKENS;
+ /** Сколько ждать сильную модель до отката на основную. */
+ export const PLAN_STRONG_TIMEOUT_MS = 45_000;
+ 
+@@ -258,8 +268,9 @@
+   'Правила:',
+   '- каждый запрос - короткая фраза о самом товаре, который покупаем, а не о контактах и',
+   '  реквизитах компаний;',
+-  '- включай признаки из заявки и requirements: объём или размер в ДВУХ записях («0,7 л» и',
+-  '  «700 мл»), цвет, материал, способ нанесения, тираж; не все признаки в каждый запрос, а',
++  '- включай признаки из заявки и requirements: объём или размер в ДВУХ записях единиц (например,',
++  '  литры и миллилитры), цвет, материал, способ нанесения, тираж; не все признаки в каждый',
++  '  запрос, а',
+   '  разные сочетания в разных запросах;',
+   '- меняй формулировки, как их пишут в торговой выдаче: опт и оптом, каталог, с логотипом и',
+   '  нанесение, под заказ, корпоративные подарки, производство; используй синонимы названия',

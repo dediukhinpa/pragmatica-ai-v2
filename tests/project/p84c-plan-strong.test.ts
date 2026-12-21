@@ -4,6 +4,7 @@ import type { ModelRequest } from '@business-ai/core';
 
 import { searchWeb } from '../../src/agents/order-calc/search-sources';
 import { MemoryWebQueryPlanner } from '../../src/kit/adapters/memory/web-candidate-model';
+import { RECHECK_REASONING_TOKENS } from '../../src/candidate-verdict-recheck';
 import { planWebQueries } from '../../src/agents/order-calc/web-enrichment';
 import {
   ModelCandidateVerdictChecker,
@@ -99,11 +100,18 @@ describe('F20: составитель запросов на сильной мо�
     expect(PROJECT_EVENT_SEVERITY['web_query_planner_fallback']).toBe('warning');
   });
 
-  test('подсказка сильной модели без названий товаров и поставщиков', async () => {
+  test('потолок вывода: ответ плюс запас на рассуждение, как у повтора', async () => {
+    const { requests } = await run({ setting: true });
+    expect(requests[0]?.maxTokens).toBeGreaterThanOrEqual(RECHECK_REASONING_TOKENS);
+  });
+
+  test('подсказка сильной модели без названий товаров и поставщиков и чисел из жалоб', async () => {
     const { requests } = await run({ setting: true });
     const system = requests[0]?.messages[0]?.content ?? '';
-    expect(system).toContain('700 мл');
+    expect(system).toContain('миллилитры');
     expect(system).not.toMatch(/термокруж|кружк|gifts|арктика/iu);
+    // Чисел из жалоб в подсказке нет.
+    expect(system).not.toMatch(/0,7|700|708/u);
   });
 
   test('шесть плановых запросов уходят в поиск, всего не больше 15 на реплику', async () => {
