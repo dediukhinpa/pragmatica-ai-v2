@@ -146,10 +146,38 @@ export function withTitleProofs(
       if (siteKeyOf(hit.url) !== site) continue;
       const proof = titleProofOf(items, hit);
       if (proof === undefined) continue;
-      return { ...candidate, siteProof: 'exact', siteProofNote: proofNoteOf(proof) };
+      const proven = {
+        ...candidate,
+        siteProof: 'exact' as const,
+        siteProofNote: proofNoteOf(proof),
+      };
+      return withoutContradictedPrices(proven, items);
     }
     return candidate;
   });
+}
+
+/**
+ * D30: на сайте подтверждён товар позиции (заголовок страницы называет предмет, цвет и объём), а
+ * цена со страницы - товар с известным расхождением по названному критерию (жёлтая вместо
+ * чёрной): такая цена не показывается рядом с подтверждённой строкой, иначе строка читается
+ * как «похожий». Цены без расхождения (критерий не назван) остаются.
+ */
+function withoutContradictedPrices(
+  candidate: SupplierCandidate,
+  items: readonly RequestItem[],
+): SupplierCandidate {
+  const prices = candidate.webPrices;
+  if (prices === undefined) return candidate;
+  const kept = prices.filter((price) => {
+    const item = items.find((entry) => entry.name === price.item);
+    if (item === undefined || price.offer === undefined) return true;
+    const paid = { amount: price.amount, currency: price.currency };
+    return offerFitOf(item.criteria, price.offer, paid).fit !== 'conflict';
+  });
+  if (kept.length === prices.length) return candidate;
+  const { webPrices: _dropped, ...rest } = candidate;
+  return kept.length === 0 ? rest : { ...rest, webPrices: kept };
 }
 
 /** Основа определения короче этого не сверяется: слишком много случайных совпадений. */
