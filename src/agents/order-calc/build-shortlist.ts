@@ -93,7 +93,7 @@ import {
 import { withShortlistReasons } from '../../kit/domain/shortlist-reason';
 import { isContractSelection } from './shortlist-message';
 import {
-  cityOnlyOf,
+  cityReleasedOf,
   madeToOrderOnlyOf,
   placeArranged,
   placeCheckOf,
@@ -1058,7 +1058,8 @@ export async function refusalScreenOf(
   results: readonly SourceResult[],
   exempt: ReadonlySet<string>,
 ): Promise<RefusalScreen> {
-  const cityRequired = cityOnlyOf(request) ? required : undefined;
+  // F15: решение владельца 21.12 - город при любом упоминании; снято только явным «false».
+  const cityRequired = cityReleasedOf(request) ? undefined : required;
   const madeToOrderOnly = madeToOrderOnlyOf(request);
   if (cityRequired === undefined && !madeToOrderOnly) {
     return { screen: undefined, cityOnly: false, madeToOrderOnly: false, strip: keepResults };

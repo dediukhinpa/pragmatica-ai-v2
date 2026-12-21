@@ -152,8 +152,11 @@ describe('S1, шаг 2: после отказа от других регионо
         ctx,
       );
       await seed();
-      // Контроль: до отказа город только сортирует, и «другой город» в списке есть.
-      expect(await shownText(saved.requestId)).toContain(OTHER_CITY);
+      // Контроль. F15: решение владельца 21.12 - город при любом упоминании:
+      // и до отказа другого города в основном списке нет.
+      const before = await shownText(saved.requestId);
+      expect(before).not.toContain(OTHER_CITY);
+      expect(before).toContain('В других городах есть ещё');
 
       await say(variant, REFUSAL, answer({ modes: { cityOnly: 'on' }, city: 'екатеринбурге' }));
       const text = await shownText(saved.requestId);
