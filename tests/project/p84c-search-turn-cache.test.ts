@@ -88,3 +88,28 @@ describe('Q4c: второстепенные запросы отсекаются 
     expect(world.searches).toHaveLength(optionalRoom + 1);
   });
 });
+
+describe('Q4c: копии зависимостей делят счёт хода', () => {
+  test('поиск через копию deps тратит тот же предел хода', async () => {
+    const world = await buildDiscoveryWorld({ hitsBySearch: [] });
+    world.deps.webSearchLimiter = new WebSearchLimiter({
+      clock: world.deps.clock,
+      maxPerTurn: 100,
+      userMaxPerWindow: 1000,
+    });
+    const context = employeeContext('op-cache-5');
+    const copy = { ...world.deps };
+    for (let i = 0; i < WEB_SEARCHES_PER_TURN_MAX; i += 1) {
+      await runTurnWebSearch(i % 2 === 0 ? world.deps : copy, context, `запрос ${i}`, {
+        limit: 5,
+      });
+    }
+    let failure: unknown;
+    try {
+      await runTurnWebSearch(copy, context, 'лишний', { limit: 5 });
+    } catch (error) {
+      failure = error;
+    }
+    expect(isWebSearchLimited(failure)).toBe(true);
+  });
+});
