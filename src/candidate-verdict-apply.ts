@@ -111,6 +111,9 @@ function positionsOfSample(
   return exact >= 0 ? [exact] : all;
 }
 
+/** Пометка цены, взятой из сниппета выдачи, а не со страницы (структурный признак строки). */
+export const SNIPPET_PRICE_NOTE = 'цена из описания в выдаче';
+
 /** Сколько знаков поста канала идёт в текст кандидата для оценки. */
 const CARD_OFFER_MAX_CHARS = 400;
 
@@ -367,7 +370,8 @@ export function applyVerdictRun(
     const sampleVerdict = (sample: MarketPriceSample): CandidateVerdict | undefined => {
       const offer = sample.offer?.trim() || cardTextOf(entry);
       if (offer === '') return undefined;
-      const onRow = (sample.offer?.trim() ?? '') !== '';
+      // Цена из сниппета выдачи товар не подтверждает: страница не прочитана (F23).
+      const onRow = (sample.offer?.trim() ?? '') !== '' && sample.note !== SNIPPET_PRICE_NOTE;
       return bestOf(
         positionsOfSample(names, sample.item).flatMap((index) => {
           const verdict = verdictOf(index, offer, entry);
