@@ -143,15 +143,47 @@ export function checkVerdictItem(
     sameContradicted.add(result);
     return result;
   }
+  // F26 (S2, 21.12): «тот же» - только с подтверждёнными цветом и объёмом заявки. Одно место для
+  // всех источников (интернет, канал, прайс базы, карточка), основной оценки и повтора.
+  if (item.verdict === 'same') {
+    const unconfirmed = checked.filter(
+      (trait) => isRequiredTrait(trait.trait) && trait.state !== 'confirmed',
+    );
+    if (unconfirmed.length > 0) {
+      const anyConfirmed = checked.some(
+        (trait) => isRequiredTrait(trait.trait) && trait.state === 'confirmed',
+      );
+      // Ничего из цвета и объёма не подтверждено - не определено; часть подтверждена - похожий.
+      if (!anyConfirmed) return { verdict: 'unknown', source };
+      result.verdict = 'similar';
+      result.differs = trimTo(
+        `${DIFFERS_UNCONFIRMED_PREFIX}${unconfirmed.map((trait) => trait.trait).join(', ')}`,
+        VERDICT_DIFFERS_MAX_CHARS,
+      );
+      return result;
+    }
+  }
   if (item.verdict === 'similar') result.differs = differs === '' ? DIFFERS_NOT_NAMED : differs;
   else if (differs !== '') result.differs = differs;
   return result;
 }
 
+/** Начало причины у вердикта «тот же», понижённого: цвет или объём заявки не подтверждены. */
+const DIFFERS_UNCONFIRMED_PREFIX = 'не подтверждено: ';
 /** Начало причины у вердикта «тот же», понижённого из-за признака contradicts. */
 const DIFFERS_CONTRADICTS_PREFIX = 'отличается: ';
 /** Вердикты, понижённые из-за contradicts в этом процессе (для счёта в журнале). */
 const sameContradicted = new WeakSet<CandidateVerdict>();
+
+/**
+ * Хвосты признаков цвета и объёма: признаки позиции строятся из полей заявки с этими хвостами
+ * (`traitsOfItem`), по ним правило F26 отличает заданные цвет и объём от прочих требований.
+ */
+export const COLOR_TRAIT_SUFFIX = ' цвет';
+export const VOLUME_TRAIT_SUFFIX = ' мл';
+/** Признак - цвет или объём, названные в заявке. */
+export const isRequiredTrait = (trait: string): boolean =>
+  trait.endsWith(COLOR_TRAIT_SUFFIX) || trait.endsWith(VOLUME_TRAIT_SUFFIX);
 
 /** Предел длины полей вердикта в списке (знаки): как в схеме сохранённого списка. */
 const VERDICT_FIELD_MAX_CHARS = 400;
