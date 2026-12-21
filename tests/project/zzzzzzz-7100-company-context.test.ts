@@ -50,10 +50,17 @@ describe('описание компании в подсказках', () => {
     expect(flat).toContain('если сотрудник прямо не написал обратное.');
     // Дословность: sha256 текста из PLAN-84.md (решение владельца 21.12) с пробелами вместо
     // переводов строк; сам текст отличается от записанного прежде только переносами строк.
-    expect(createHash('sha256').update(flat, 'utf8').digest('hex')).toBe(
+    const pair = 'Термокружка и термобутылка - один товар.';
+    expect(flat.endsWith(` ${pair}`)).toBe(true);
+    const sha = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+    // Текст владельца без добавленной пары не менялся.
+    expect(sha(flat.slice(0, -(pair.length + 1)))).toBe(
       'eab4f953451636dd88b6f2d031698e663262db60ed98fea445a941b10bd4f400',
     );
-    expect(OTHER_COMPLAINT_WORDS.exec(COMPANY_CONTEXT)?.[0]).toBeUndefined();
+    // F18: добавлена пара по слову владельца 21.12; других пар нет.
+    expect(sha(flat)).toBe('d76ca7d0d49aea5002198f8dd9531a3866d37fc3d58c2e66ae88a07b8c2a58d7');
+    expect(OTHER_COMPLAINT_WORDS.exec(flat.replace(pair, ''))?.[0]).toBeUndefined();
+    expect(flat.match(/ один товар/gu)).toHaveLength(1);
   });
 
   test('агент «Поиск поставщика»: оба варианта подсказки', () => {
