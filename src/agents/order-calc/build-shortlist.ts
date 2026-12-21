@@ -28,6 +28,7 @@ import {
   regroupByLocation,
 } from '../../kit/domain/shortlist-compare';
 import {
+  CATEGORY_ONLY_DIFFERS,
   VERDICT_WIDE_POOL,
   applyCandidateVerdicts,
   applyVerdictRun,
@@ -147,6 +148,8 @@ function supplierSourceOf(only: OnlySource): SupplierSource {
 /** F17: в первой десятке не «похожий» либо «похожий» только из интернета. */
 function shownAmongSame(entry: ShortlistEntry): boolean {
   if (entry.verdict?.verdict !== 'similar') return true;
+  // .84d (d): владелец - карточка базы с подтверждённой категорией выше интернет-похожих.
+  if (entry.verdict.differs === CATEGORY_ONLY_DIFFERS) return true;
   return entry.sources.length > 0 && entry.sources.every((source) => source === 'web');
 }
 
@@ -683,8 +686,11 @@ export const buildShortlist = defineTool<
     // (перед unknown), чтобы под шапкой «Тех же нет» было ближайшее, а не одни unknown.
     const before = staged.judgedPool.length;
     const narrowed = stage(judged, true);
+    // Категорийные карточки базы (.84d) в десятке остаются, но «похожими из интернета» не
+    // считаются: иначе настоящие похожие базы уходили бы в «ещё 10» без основания.
     const narrowedHasSimilar = narrowed.judgedKept.some(
-      (entry) => entry.verdict?.verdict === 'similar',
+      (entry) =>
+        entry.verdict?.verdict === 'similar' && entry.verdict.differs !== CATEGORY_ONLY_DIFFERS,
     );
     if (hasSame || narrowedHasSimilar) {
       staged = narrowed;

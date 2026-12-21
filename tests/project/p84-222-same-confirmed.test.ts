@@ -162,14 +162,34 @@ describe('F26: правило в одном месте (checkVerdictItem)', () =
     expect(verdict.verdict).toBe('same');
   });
 
-  test('прочие требования заявки (не цвет и не объём) не мешают', () => {
+  test('F27: требование заявки без подтверждения - похожий, с подтверждением - тот же', () => {
+    const base = [
+      { trait: COLOR_TRAIT, state: 'confirmed' as const },
+      { trait: VOLUME_TRAIT, state: 'confirmed' as const },
+    ];
+    const wanted = [...traits, 'с объёмными шапками'];
+    const absent = checkVerdictItem(
+      item([...base, { trait: 'с объёмными шапками', state: 'absent' }]),
+      text,
+      wanted,
+    );
+    expect(absent.verdict).toBe('similar');
+    const confirmed = checkVerdictItem(
+      item([...base, { trait: 'с объёмными шапками', state: 'confirmed' }]),
+      text,
+      wanted,
+    );
+    expect(confirmed.verdict).toBe('same');
+  });
+
+  test('F27: «под заказ» - условие поставки, подтверждения не требует', () => {
     const verdict = checkVerdictItem(
       item([
         { trait: COLOR_TRAIT, state: 'confirmed' },
         { trait: VOLUME_TRAIT, state: 'confirmed' },
       ]),
       text,
-      [...traits, 'с логотипом'],
+      [...traits, 'под заказ'],
     );
     expect(verdict.verdict).toBe('same');
   });

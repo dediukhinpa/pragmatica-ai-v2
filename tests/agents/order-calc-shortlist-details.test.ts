@@ -110,7 +110,7 @@ describe('сообщение менеджеру: средней цены нет 
     if (read === null) throw new Error('прежняя запись не прочиталась');
     const shown = [buildChoiceMessage(read), buildShortlistSheets(read)];
     expect(JSON.stringify(shown)).not.toMatch(/средн/iu);
-    expect(buildChoiceMessage(read).text).toContain('Почему в списке: Есть тот же товар');
+    expect(buildChoiceMessage(read).text).toContain('Почему в списке: Есть цена, товар не сверен');
   });
 });
 

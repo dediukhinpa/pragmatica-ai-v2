@@ -14,6 +14,7 @@ import {
  * Скрипт образа (`deploy/docker/apply-adapters-patch.ts`) делает ту же правку, что `bun patch` в
  * `patches/`: в образе `bun install` не выполняется. Тест сверяет, что оба пути дают один файл.
  */
+const ADAPTERS_SRC = 'node_modules/@business-ai/adapters/src/bitrix24';
 const OUTBOUND = 'node_modules/@business-ai/adapters/src/bitrix24/outbound.ts';
 
 describe('правка пакета в образе совпадает с bun patch', () => {
@@ -57,6 +58,11 @@ describe('правка пакета в образе совпадает с bun pa
       await mkdir(join(copy, 'src/bitrix24'), { recursive: true });
       await writeFile(join(copy, 'package.json'), JSON.stringify({ version }));
       await writeFile(join(copy, FILE), outbound);
+      // .84f: скрипт правит и mapping.ts/poller.ts; берём их исходный текст из пакета.
+      for (const name of ['mapping.ts', 'poller.ts']) {
+        const source = await readFile(join(ADAPTERS_SRC, name));
+        await writeFile(join(copy, 'src/bitrix24', name), source);
+      }
     }
     afterEach(async () => {
       await rm(copy, { recursive: true, force: true });

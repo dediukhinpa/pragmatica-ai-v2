@@ -1,0 +1,11 @@
+--- tests/application/agents/shortlist-acceptance-142.test.ts
++++ tests/application/agents/shortlist-acceptance-142.test.ts
+@@ -322,7 +322,7 @@
+         '(расчёт по ставке 22 %); остаток по прайсу от 01.12.2026: 1500; описание: Керамика, под деколь ' +
+         'и тампопечать',
+     );
+-    expect(sklad).toContain('Почему в списке: Есть тот же товар, что в заявке: ');
++    expect(sklad).toContain('Почему в списке: Есть цена, товар не сверен: ');
+   });
+ 
+   test('контрактная продукция: цены, описание с материалами, условия', async () => {

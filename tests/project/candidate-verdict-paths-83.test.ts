@@ -52,9 +52,9 @@ describe('R14: главные склады получают вердикт до 
     const ids = entries.map((entry) => entry.supplierId);
     expect(ids).toContain('main-own');
     expect(ids).not.toContain('main-alien');
-    // F23: карточка склада без строки прайса товар не подтверждает - вердикт unknown, не same.
+    // F23/F27: карточка склада без строки прайса товар не подтверждает - «похожий», не same.
     expect(entries.find((entry) => entry.supplierId === 'main-own')?.verdict?.verdict)
-      .toBe('unknown');
+      .toBe('similar');
     expect(checker.texts.some((text) => text.includes('Склад Свой'))).toBe(true);
   });
 });

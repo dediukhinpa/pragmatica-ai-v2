@@ -6,6 +6,7 @@ import {
   VERDICT_REQUEST_MAX_CHARS,
   VERDICT_RANK_FOREIGN,
   COLOR_TRAIT_SUFFIX,
+  MADE_TO_ORDER_TRAIT,
   VOLUME_TRAIT_SUFFIX,
   evaluateCandidates,
   normalizeVerdictText,
@@ -33,10 +34,10 @@ import type { ShortlistEntry } from './kit/domain/shortlist';
 export const VERDICT_WIDE_POOL = 200;
 /** Сколько строк одного поставщика идёт в оценку по позиции (E14). */
 export const VERDICT_ROWS_PER_SUPPLIER = 8;
+/** Причина «похожего» для карточки базы без строки товара (F27). */
+export const CATEGORY_ONLY_DIFFERS = 'подтверждена категория, строки товара нет';
 /** Сколько признаков позиции передаётся модели. */
 const TRAITS_MAX = 12;
-/** Признак «под заказ» (названный сотрудником отказ от готового). */
-const MADE_TO_ORDER_TRAIT = 'под заказ';
 /** Разделители требований в отдельные признаки. */
 const REQUIREMENT_SEPARATORS = /[,;\n]+/u;
 
@@ -363,14 +364,28 @@ export function applyVerdictRun(
   entries.forEach((entry, entryIndex) => {
     const texts = perEntry[entryIndex] ?? [];
     const keepAll = exempt.has(entry.supplierId);
-    // F23: «тот же» подтверждён только строкой прайса, страницей или постом канала; по одной
-    // карточке базы (без цены и товара) он не стоит - вердикт становится unknown.
+    // F23/F27: «тот же» подтверждён только строкой прайса, страницей или постом канала; по одной
+    // карточке базы (без цены и товара) подтверждена лишь категория - вердикт «похожий» с
+    // причиной (а не «не определено»), чтобы карточка не уходила под интернет-«похожих».
     const hasPost = (entry.offerText ?? '').trim() !== '';
     let unconfirmedHere = false;
-    const confirmedOnly = (verdict: CandidateVerdict, onRow: boolean): CandidateVerdict => {
-      if (verdict.verdict !== 'same' || onRow || hasPost) return verdict;
+    // Карточка базы без строки товара дошла до оценки по категории (поиск по базе и проверка
+    // соответствия, строк цен нет вовсе): ответ модели «не определено» (не сбой) - это категория.
+    const fromBase =
+      entry.sources.includes('knowledge') &&
+      SAMPLE_KINDS.every((kind) => (entry[kind] ?? []).length === 0);
+    const confirmedOnly = (
+      verdict: CandidateVerdict,
+      onRow: boolean,
+      cardOnly = false,
+    ): CandidateVerdict => {
+      if (onRow || hasPost) return verdict;
+      const categoryOnly =
+        verdict.verdict === 'same' ||
+        (cardOnly && fromBase && verdict.verdict === 'unknown' && verdict.source !== 'failure');
+      if (!categoryOnly) return verdict;
       unconfirmedHere = true;
-      return { verdict: 'unknown', source: verdict.source };
+      return { ...verdict, verdict: 'similar', differs: CATEGORY_ONLY_DIFFERS };
     };
     // Вердикт строки по лучшей позиции; нет вердикта - не вошла в предел входа.
     const sampleVerdict = (sample: MarketPriceSample): CandidateVerdict | undefined => {
@@ -408,7 +423,7 @@ export function applyVerdictRun(
         ? []
         : own.flatMap((text) => {
             const verdict = verdictOf(index, text, entry);
-            return verdict === undefined ? [] : [confirmedOnly(verdict, false)];
+            return verdict === undefined ? [] : [confirmedOnly(verdict, false, true)];
           }),
     );
     const own = bestOf(rowVerdicts.length > 0 ? rowVerdicts : cardVerdicts);
@@ -430,7 +445,7 @@ export function applyVerdictRun(
       else updated[kind] = samples;
     }
     updated.verdict = own ?? { verdict: 'unknown', source: 'failure' };
-    if (unconfirmedHere && own?.verdict === 'unknown') sameUnconfirmed += 1;
+    if (unconfirmedHere && own?.differs === CATEGORY_ONLY_DIFFERS) sameUnconfirmed += 1;
     // E17: место строки в порядке ответа модели - у лучшей по рангу из её оценённых строк.
     const wantedRank = verdictRankOf(updated);
     const marks = texts.flatMap((own, index) =>

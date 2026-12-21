@@ -54,7 +54,7 @@ describe('проверка ответа оценки кандидата (E1)', (
 
   test('признак не из входа отбрасывается, не названный - absent', () => {
     const got = checkVerdictAnswer(candidates, ['объём 0,7 л'], answerOf([
-      { key: 'c1', verdict: 'same', quote: 'альфа 700',
+      { key: 'c1', verdict: 'similar', quote: 'альфа 700',
         traits: [{ trait: 'выдуманный', state: 'confirmed' }] },
     ]));
     expect(got.get('c1')?.traits).toEqual([{ trait: 'объём 0,7 л', state: 'absent' }]);

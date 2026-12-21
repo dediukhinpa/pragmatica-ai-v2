@@ -137,7 +137,7 @@ export function checkVerdictItem(
   // другой альтернативе при этом не считается отличием (F26).
   const satisfied = satisfiedGroups(checked);
   const alternativeFound = (trait: string): boolean =>
-    isRequiredTrait(trait) && satisfied.has(groupOf(trait));
+    isProductTrait(trait) && satisfied.has(groupOf(trait));
   const contradicted = checked.filter(
     (trait) => trait.state === 'contradicts' && !alternativeFound(trait.trait),
   );
@@ -150,21 +150,16 @@ export function checkVerdictItem(
     sameContradicted.add(result);
     return result;
   }
-  // F26 (S2, 21.12): «тот же» - только с подтверждёнными цветом и объёмом заявки. Одно место для
-  // всех источников (интернет, канал, прайс базы, карточка), основной оценки и повтора.
+  // F26/F27 (S2, 21.12): «тот же» - только с подтверждёнными признаками заявки (цвет, объём,
+  // требования). Одно место для всех источников (интернет, канал, прайс базы, карточка),
+  // основной оценки и повтора.
   if (item.verdict === 'same') {
     const unconfirmed = checked.filter(
-      (trait) =>
-        isRequiredTrait(trait.trait) &&
-        trait.state !== 'confirmed' &&
-        !satisfied.has(groupOf(trait.trait)),
+      (trait) => isProductTrait(trait.trait) && !satisfied.has(groupOf(trait.trait)),
     );
     if (unconfirmed.length > 0) {
-      const anyConfirmed = checked.some(
-        (trait) => isRequiredTrait(trait.trait) && trait.state === 'confirmed',
-      );
-      // Ничего из цвета и объёма не подтверждено - не определено; часть подтверждена - похожий.
-      if (!anyConfirmed) return { verdict: 'unknown', source };
+      // Ни один признак заявки не подтверждён - не определено; часть подтверждена - похожий.
+      if (satisfied.size === 0) return { verdict: 'unknown', source };
       result.verdict = 'similar';
       result.differs = trimTo(
         `${DIFFERS_UNCONFIRMED_PREFIX}${unconfirmed.map((trait) => trait.trait).join(', ')}`,
@@ -187,22 +182,29 @@ const sameContradicted = new WeakSet<CandidateVerdict>();
 
 /**
  * Хвосты признаков цвета и объёма: признаки позиции строятся из полей заявки с этими хвостами
- * (`traitsOfItem`), по ним правило F26 отличает заданные цвет и объём от прочих требований.
+ * (`traitsOfItem`); несколько цветов (объёмов) - альтернативы одной группы.
  */
 export const COLOR_TRAIT_SUFFIX = ' цвет';
 export const VOLUME_TRAIT_SUFFIX = ' мл';
-/** Признак - цвет или объём, названные в заявке. */
-export const isRequiredTrait = (trait: string): boolean =>
-  trait.endsWith(COLOR_TRAIT_SUFFIX) || trait.endsWith(VOLUME_TRAIT_SUFFIX);
+/** Признак «под заказ»: условие поставки, а не свойство товара (F27: «тот же» его не требует). */
+export const MADE_TO_ORDER_TRAIT = 'под заказ';
+/**
+ * Признак - свойство товара из заявки: цвет, объём, требование. «Под заказ» - условие поставки.
+ * Прочие условия (нанесение, тираж, срок) модель отмечает по правилу подсказки оценки.
+ */
+export const isProductTrait = (trait: string): boolean => trait !== MADE_TO_ORDER_TRAIT;
 
-/** Группа признака: цвета - одна группа, объёмы - другая (внутри группы альтернативы). */
-const groupOf = (trait: string): string =>
-  trait.endsWith(COLOR_TRAIT_SUFFIX) ? COLOR_TRAIT_SUFFIX : VOLUME_TRAIT_SUFFIX;
-/** Группы цвета и объёма, где подтверждён хотя бы один признак. */
+/** Группа признака: цвета - одна группа, объёмы - другая, остальные признаки - каждый свой. */
+const groupOf = (trait: string): string => {
+  if (trait.endsWith(COLOR_TRAIT_SUFFIX)) return COLOR_TRAIT_SUFFIX;
+  if (trait.endsWith(VOLUME_TRAIT_SUFFIX)) return VOLUME_TRAIT_SUFFIX;
+  return `own:${trait}`;
+};
+/** Группы, где подтверждён хотя бы один признак. */
 const satisfiedGroups = (checked: ReadonlyArray<{ trait: string; state: TraitState }>) =>
   new Set(
     checked
-      .filter((trait) => isRequiredTrait(trait.trait) && trait.state === 'confirmed')
+      .filter((trait) => isProductTrait(trait.trait) && trait.state === 'confirmed')
       .map((trait) => groupOf(trait.trait)),
   );
 

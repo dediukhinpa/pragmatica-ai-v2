@@ -406,6 +406,7 @@ function rankKeyOf(entry: PrecisionFields): number {
 export function stampModelPlaces<T extends PrecisionFields & {
   modelOrder?: number | undefined;
   modelBatch?: number | undefined;
+  sources?: readonly string[] | undefined;
 }>(
   entries: readonly T[],
   /** Номер локации строки: поставщики названных городов - первой группой (меньше - раньше). */
@@ -449,6 +450,23 @@ export function stampModelPlaces<T extends PrecisionFields & {
       if (diff !== 0) return diff;
     }
     return a.at - b.at;
+  });
+  // F27: внутри полосы «похожих» поставщик базы идёт впереди найденного вне базы. Места,
+  // занятые «похожими», остаются теми же, меняется только, кто на них стоит; «тех же» и
+  // прочие полосы не затрагиваются.
+  const similarSlots = sorted.flatMap(({ entry }, index) =>
+    precisionBandOf(entry) === PRECISION_BANDS.similar ? [index] : [],
+  );
+  const similarItems = similarSlots.flatMap((index) => {
+    const item = sorted[index];
+    return item === undefined ? [] : [item];
+  });
+  const fromBase = ({ entry }: { entry: T }): boolean =>
+    entry.sources === undefined || entry.sources.includes('knowledge');
+  const similarFirst = [...similarItems.filter(fromBase), ...similarItems.filter((x) => !fromBase(x))];
+  similarSlots.forEach((slot, index) => {
+    const item = similarFirst[index];
+    if (item !== undefined) sorted[slot] = item;
   });
   const place = new Map(sorted.map(({ at }, index) => [at, index]));
   return clean.map((entry, at) =>
@@ -708,6 +726,16 @@ export function groupByKind(
 }
 
 /**
+ * Товар строки не проверен (patch-142): такие строки идут в конце списка. F27: если модель
+ * оценила строку и назвала «похожей» (карточка базы с подходящей категорией и без строки товара
+ * тоже получает такой вердикт), она стоит в общем порядке: база впереди интернета в полосе
+ * «похожих». «Тех же» и прочие вердикты порядок не меняют.
+ */
+function isUncheckedGoods(entry: ShortlistEntry): boolean {
+  return entry.goodsUnchecked === true && entry.verdict?.verdict !== 'similar';
+}
+
+/**
  * План: сначала точность по критериям запроса, внутри одной точности - отбор из базы с учётом
  * видов и локаций, затем кандидаты канала и интернета (D5, 19.12). Корзина точности занимает
  * места раньше следующей: менее точная находка из базы не вытесняет более точную из интернета.
@@ -720,7 +748,7 @@ export function planShortlist(
   poolSize: number = SHORTLIST_COMPARE_POOL,
   supplyKind?: RequestSupplyKind | undefined,
 ): ShortlistPlan {
-  const checked = byRule.filter((entry) => entry.goodsUnchecked !== true);
+  const checked = byRule.filter((entry) => !isUncheckedGoods(entry));
   // `unknown` (ключ полосы 4000) идёт в последней корзине и занимает только места, которых не
   // хватило рангам 0-3 (E1); `foreign` в план не входит (`orderShortlistByRule`).
   const keys = accuracyKeysOf(checked);
@@ -747,7 +775,7 @@ export function planShortlist(
     },
     channelRule: [],
     webRule: [],
-    uncheckedRule: byRule.filter((entry) => entry.goodsUnchecked === true),
+    uncheckedRule: byRule.filter((entry) => isUncheckedGoods(entry)),
     demoted,
     byAccuracy: parts,
     ...(supplyKind === undefined ? {} : { supplyKind }),
@@ -765,7 +793,7 @@ function planOneAccuracy(
 ): ShortlistPlan {
   // Поставщики с непроверенными товарами (patch-142) в отбор базы не входят: они идут после
   // всех проверенных и не вытесняют канал и интернет (живой ход 08.12: `webShown 0`).
-  const base = byRule.filter((entry) => isBaseEntry(entry) && entry.goodsUnchecked !== true);
+  const base = byRule.filter((entry) => isBaseEntry(entry) && !isUncheckedGoods(entry));
   // Медиана считается по всему пулу, а не по группе локации: в группе из пары записей её нет.
   const demoted = knownDemoted ?? suspiciousFromPriceIds(byRule);
   // Вид важнее города: поставщик нужного вида из другого города выше поставщика другого вида
@@ -782,7 +810,7 @@ function planOneAccuracy(
   return {
     baseSelection: selectByTiersGrouped(groups, limit, poolSize, demoted),
     channelRule: byRule.filter(isChannelEntry),
-    uncheckedRule: byRule.filter((entry) => entry.goodsUnchecked === true),
+    uncheckedRule: byRule.filter((entry) => isUncheckedGoods(entry)),
     webRule: byRule.filter(isWebOnlyEntry),
     demoted,
     ...(supplyKind === undefined ? {} : { supplyKind }),
