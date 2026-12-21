@@ -3,6 +3,7 @@ import { marketPriceSampleSchema, type MarketPriceSample } from './market-price'
 import {
   SHORTLIST_COMPARE_POOL,
   accuracyKeyOf,
+  stampModelPlaces,
   SHORTLIST_ORDER_METHODS,
   SHORTLIST_REASON_MAX_CHARS,
   SOURCE_RANKS,
@@ -448,6 +449,9 @@ export const VERDICT_RANK_UNKNOWN = 4;
 /** `foreign` не показывается никогда и в ранг списка не входит. */
 export const VERDICT_RANK_FOREIGN = 5;
 
+/** Шаг номера пачки при сравнении мест строк одного поставщика (E17). */
+const MODEL_BATCH_STEP = 1_000_000;
+
 /**
  * Ранг вердикта строки (E1): 0 - `same`, все названные признаки подтверждены (или их нет);
  * 1 - `same`, есть не указанные; 2 - `similar` без противоречий; 3 - `same`/`similar` с
@@ -526,6 +530,8 @@ export interface ShortlistEntry extends SupplierDetails {
   modelOrder?: number | undefined;
   /** Номер пачки оценки (E17). */
   modelBatch?: number | undefined;
+  /** Сквозное место по порядку модели (E17): считает `stampModelPlaces`; нет - порядок по рангу. */
+  modelPlace?: number | undefined;
   /**
    * Виды поставщика из карточки (п.9, 01.12.2026). Пусто - карточки нет или вид в ней не
    * указан, в показе «вид не указан»; поля нет - карточку не прочитали (сбой, прежняя запись).
@@ -610,6 +616,7 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   verdict: shortlistVerdictSchema.optional(),
   modelOrder: z.number().int().min(0).optional(),
   modelBatch: z.number().int().min(0).optional(),
+  modelPlace: z.number().int().min(0).optional(),
   kinds: z.array(z.enum(SUPPLIER_KINDS)).optional(),
   kindUndetermined: z.literal(true).optional(),
   bitrixCompanyId: z.string().regex(/^[0-9]+$/u).optional(),
@@ -971,6 +978,9 @@ interface Group {
   /** Лучший по рангу вердикт кандидатов группы; чужой только если чужими были все (.83). */
   verdict: ShortlistVerdict | undefined;
   verdictRank: number;
+  /** Место и пачка строки, давшей вердикт группе (E17). */
+  modelOrder: number | undefined;
+  modelBatch: number | undefined;
   /** Поля, чьё значение взято у веб-кандидата (см. `webFields` строки). */
   webFields: Set<WebField>;
   /** Сайт и срок группы, взятые у карточки с пометкой «из интернета» (`cardWebMarks`). */
@@ -1104,6 +1114,8 @@ export function mergeCandidates(
         fileOrigin: undefined,
         verdict: undefined,
         verdictRank: Number.POSITIVE_INFINITY,
+        modelOrder: undefined,
+        modelBatch: undefined,
         webFields: new Set(),
         cardWebMarks: new Set(),
         telegramFields: new Set(),
@@ -1143,9 +1155,18 @@ export function mergeCandidates(
     group.fileOrigin ??= candidate.fileOrigin;
     // Кандидат без вердикта - ранг «не определено»: он не даёт группе стать «чужой».
     const candidateRank = verdictRankOf(candidate);
-    if (candidateRank < group.verdictRank) {
+    // Тот же ранг у двух строк поставщика - берётся строка с лучшим местом (пачка, затем порядок).
+    const placeOf = (batch: number | undefined, order: number | undefined): number =>
+      order === undefined ? Number.POSITIVE_INFINITY : (batch ?? 0) * MODEL_BATCH_STEP + order;
+    const better =
+      candidateRank === group.verdictRank &&
+      placeOf(candidate.modelBatch, candidate.modelOrder) <
+        placeOf(group.modelBatch, group.modelOrder);
+    if (candidateRank < group.verdictRank || better) {
       group.verdict = candidate.verdict;
       group.verdictRank = candidateRank;
+      group.modelOrder = candidate.modelOrder;
+      group.modelBatch = candidate.modelBatch;
     }
     const hadLeadTime = group.leadTime !== undefined;
     adoptField(group, 'leadTime', candidate.leadTime, origin('leadTime'));
@@ -1205,7 +1226,9 @@ export function mergeCandidates(
   const active = notInactive.filter(
     (group) => group.verdictRank !== VERDICT_RANK_FOREIGN && !foreignBySite(group),
   );
-  const entryOf = new Map(active.map((group) => [group.supplierId, toEntry(group)]));
+  // E17: места по порядку модели считаются по всему набору групп: пул и показ видят один порядок.
+  const stamped = stampModelPlaces(active.map((group) => toEntry(group)));
+  const entryOf = new Map(active.map((group, at) => [group.supplierId, stamped[at] as ShortlistEntry]));
   const accuracyKeyOfGroup = (group: Group): number => {
     // Ключ считается по строке показа, а не по группе: у группы источники - множество, а не список.
     return accuracyKeyOf(entryOf.get(group.supplierId) ?? toEntry(group));
@@ -1323,6 +1346,8 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.noContacts === undefined ? {} : { noContacts: group.noContacts }),
     ...(group.fileOrigin === undefined ? {} : { fileOrigin: group.fileOrigin }),
     ...(group.verdict === undefined ? {} : { verdict: group.verdict }),
+    ...(group.modelOrder === undefined ? {} : { modelOrder: group.modelOrder }),
+    ...(group.modelBatch === undefined ? {} : { modelBatch: group.modelBatch }),
     ...(group.webFields.size === 0
       ? {}
       : { webFields: WEB_FIELDS.filter((field) => group.webFields.has(field)) }),
