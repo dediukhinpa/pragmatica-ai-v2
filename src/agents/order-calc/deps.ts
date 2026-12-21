@@ -37,6 +37,7 @@ import type {
 import type { Crm } from '../../kit/ports/crm.owned';
 import type { KnowledgeSearch } from '../../kit/ports/knowledge-search.owned';
 import type { PriceRelevanceChecker } from '../../kit/ports/price-relevance';
+import type { CandidateVerdictChecker } from '../../kit/ports/candidate-verdict';
 import type { ContractOfferKindChecker } from '../../kit/ports/contract-offer-kind';
 import type { SupplierReplyMatcher } from '../../kit/ports/supplier-reply-matcher';
 import type {
@@ -262,6 +263,12 @@ export interface OrderCalcDeps extends HandoffCapable,
    * псевдонимизатором, `direct` - маршрут страниц сайтов без него. Только для журнала пачек.
    */
   priceRelevanceRoute?: 'main' | 'direct' | undefined;
+  /**
+   * Оценка кандидатов моделью «тот же / похожий / чужой» (.83, E1): единственный источник
+   * вердикта. Включена тем же `PRICE_RELEVANCE_ENABLED`, маршрут и очистка ПДн те же. Не
+   * задано - все кандидаты `unknown` (Q3).
+   */
+  candidateVerdict?: CandidateVerdictChecker | undefined;
   /**
    * Проверка спорных карточек подбора моделью (`SUPPLIER_CARD_FIT_MODEL_ENABLED`): у записи
    * карточки есть назначение или материал, а в позиции их нет. Не задано - такие карточки

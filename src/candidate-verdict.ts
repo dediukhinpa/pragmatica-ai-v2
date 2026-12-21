@@ -1,7 +1,21 @@
-import { z } from 'zod';
+import {
+  candidateVerdictAnswerSchema,
+  pageVerdictsSchema,
+  verdictBodySchema,
+  type CandidateVerdictAnswer,
+  type VerdictAnswerItem,
+} from './kit/domain/candidate-verdict-answer';
 import {
   SHORTLIST_TRAIT_STATES,
   SHORTLIST_VERDICTS,
+  VERDICT_RANK_CONFIRMED,
+  VERDICT_RANK_CONTRADICTS,
+  VERDICT_RANK_FOREIGN,
+  VERDICT_RANK_SAME_UNSURE,
+  VERDICT_RANK_SIMILAR,
+  VERDICT_RANK_UNKNOWN,
+  isShownVerdict,
+  verdictRankOf,
   type ShortlistVerdict,
 } from './kit/domain/shortlist';
 
@@ -18,16 +32,19 @@ export type VerdictValue = CandidateVerdict['verdict'];
 export type TraitState = (typeof SHORTLIST_TRAIT_STATES)[number];
 export type VerdictSource = CandidateVerdict['source'];
 
-export { SHORTLIST_TRAIT_STATES, SHORTLIST_VERDICTS };
-
-/** Ранги вердикта для порядка списка (E1): меньше - выше. */
-export const VERDICT_RANK_CONFIRMED = 0;
-export const VERDICT_RANK_SAME_UNSURE = 1;
-export const VERDICT_RANK_SIMILAR = 2;
-export const VERDICT_RANK_CONTRADICTS = 3;
-export const VERDICT_RANK_UNKNOWN = 4;
-/** `foreign` не показывается никогда и в ранг списка не входит. */
-export const VERDICT_RANK_FOREIGN = 5;
+// Ранг и показ живут в kit-домене (их читает порядок списка); здесь - реэкспорт.
+export {
+  SHORTLIST_TRAIT_STATES,
+  SHORTLIST_VERDICTS,
+  VERDICT_RANK_CONFIRMED,
+  VERDICT_RANK_CONTRADICTS,
+  VERDICT_RANK_FOREIGN,
+  VERDICT_RANK_SAME_UNSURE,
+  VERDICT_RANK_SIMILAR,
+  VERDICT_RANK_UNKNOWN,
+  isShownVerdict,
+  verdictRankOf,
+};
 
 /** Что писать у `similar`, если модель не назвала отличие. */
 export const DIFFERS_NOT_NAMED = 'отличие не названо';
@@ -45,23 +62,9 @@ export function normalizeVerdictText(text: string): string {
   return text.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 }
 
-const answerTraitSchema = z.object({
-  trait: z.string(),
-  state: z.string(),
-});
-/** Один ответ модели. Значения вне перечня не роняют пачку: проверка кода делает их `unknown`. */
-export const verdictItemSchema = z.object({
-  verdict: z.string(),
-  differs: z.string().optional(),
-  traits: z.array(answerTraitSchema).optional(),
-  quote: z.string().optional(),
-});
-/** Ответ пачки: по ключу кандидата. */
-export const candidateVerdictAnswerSchema = z.object({
-  results: z.array(verdictItemSchema.extend({ key: z.string() })),
-});
-export type CandidateVerdictAnswer = z.infer<typeof candidateVerdictAnswerSchema>;
-export type VerdictAnswerItem = z.infer<typeof verdictItemSchema>;
+// Схема ответа лежит в kit-домене: её читает и адаптер модели (слой L1 не видит src).
+export { candidateVerdictAnswerSchema, pageVerdictsSchema, verdictBodySchema };
+export type { CandidateVerdictAnswer, VerdictAnswerItem };
 
 /** Вердикт при сбое или без ответа: `unknown`, ни один кандидат не становится `same`. */
 export function unknownVerdict(source: VerdictSource = 'failure'): CandidateVerdict {
@@ -87,23 +90,84 @@ export function checkVerdictItem(
   if (item === undefined) return unknownVerdict();
   if (!isVerdictValue(item.verdict)) return unknownVerdict();
   if (item.verdict === 'unknown') return { verdict: 'unknown', source };
-  const quote = (item.quote ?? '').trim();
-  if (quote === '' || !normalizeVerdictText(text).includes(normalizeVerdictText(quote))) {
-    return unknownVerdict();
+  const fullQuote = (item.quote ?? '').trim();
+  // Цитата проверяется целиком, обрезается только при записи (иначе обрыв слова не найдётся).
+  const quoteFound = quoteInText(fullQuote, text);
+  const quote = trimTo(fullQuote, VERDICT_FIELD_MAX_CHARS);
+  // E13 F1: цитата защищает только same/similar; foreign остаётся foreign без неё (скрыть можно
+  // без доказательства, показать нельзя).
+  if (item.verdict === 'foreign') {
+    return {
+      verdict: 'foreign',
+      ...(quoteFound ? { quote } : {}),
+      source,
+    };
   }
-  const states = new Map<string, TraitState>();
-  for (const answered of item.traits ?? []) {
-    const key = normalizeVerdictText(answered.trait);
-    if (!states.has(key) && isTraitState(answered.state)) states.set(key, answered.state);
-  }
-  const checked = traits.map((trait) => ({
-    trait,
-    state: states.get(normalizeVerdictText(trait)) ?? ('absent' as const),
-  }));
-  const differs = (item.differs ?? '').trim();
+  if (!quoteFound) return unknownVerdict();
+  const checked = traitStates(traits, item.traits ?? []);
+  const differs = trimTo((item.differs ?? '').trim(), VERDICT_FIELD_MAX_CHARS);
   const result: CandidateVerdict = { verdict: item.verdict, traits: checked, quote, source };
   if (item.verdict === 'similar') result.differs = differs === '' ? DIFFERS_NOT_NAMED : differs;
   else if (differs !== '') result.differs = differs;
+  return result;
+}
+
+/** Предел длины полей вердикта в списке (знаки): как в схеме сохранённого списка. */
+const VERDICT_FIELD_MAX_CHARS = 400;
+/** Сколько признаков хранится в вердикте. */
+const VERDICT_MAX_TRAITS = 20;
+/** Цитата короче: не меньше стольких слов или букв (E13 F2). */
+const QUOTE_MIN_WORDS = 2;
+const QUOTE_MIN_LETTERS = 6;
+
+const trimTo = (text: string, max: number): string => (text.length > max ? text.slice(0, max) : text);
+const wordsOf = (text: string): string[] =>
+  normalizeVerdictText(text).match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Цитата - целые слова текста подряд (после нормализации), не короче порога (E13 F2). */
+function quoteInText(quote: string, text: string): boolean {
+  const quoted = wordsOf(quote);
+  if (quoted.length === 0) return false;
+  const letters = quoted.join('').replace(/[^\p{L}]/gu, '').length;
+  if (quoted.length < QUOTE_MIN_WORDS && letters < QUOTE_MIN_LETTERS) return false;
+  const own = wordsOf(text);
+  for (let start = 0; start + quoted.length <= own.length; start += 1) {
+    if (quoted.every((word, offset) => own[start + offset] === word)) return true;
+  }
+  return false;
+}
+
+/**
+ * Состояния названных признаков (E13 F3, F4). Признак ответа сопоставляется признаку входа
+ * после нормализации: точное совпадение, иначе включение в любую сторону; единственное
+ * совпадение засчитывается, несколько или ни одного - признак `absent`. Пустые признаки входа
+ * отбрасываются, всего не больше `VERDICT_MAX_TRAITS`.
+ */
+function traitStates(
+  wanted: readonly string[],
+  answered: ReadonlyArray<{ trait: string; state: string }>,
+): Array<{ trait: string; state: TraitState }> {
+  const normalized = answered.map((item) => ({
+    key: normalizeVerdictText(item.trait),
+    state: item.state,
+  }));
+  const result: Array<{ trait: string; state: TraitState }> = [];
+  for (const raw of wanted) {
+    const trait = trimTo(raw.trim(), VERDICT_FIELD_MAX_CHARS);
+    const key = normalizeVerdictText(trait);
+    if (key === '') continue;
+    if (result.length >= VERDICT_MAX_TRAITS) break;
+    const exact = normalized.filter((item) => item.key === key);
+    const near = normalized.filter(
+      (item) => item.key !== '' && (item.key.includes(key) || key.includes(item.key)),
+    );
+    const matches = exact.length === 1 ? exact : near;
+    const only = matches.length === 1 ? matches[0] : undefined;
+    result.push({
+      trait,
+      state: only !== undefined && isTraitState(only.state) ? only.state : 'absent',
+    });
+  }
   return result;
 }
 
@@ -125,24 +189,4 @@ export function checkVerdictAnswer(
     verdicts.set(candidate.key, checkVerdictItem(byKey.get(candidate.key), candidate.text, traits));
   }
   return verdicts;
-}
-
-/**
- * Ранг вердикта строки (E1): 0 - `same`, все названные признаки подтверждены (или их нет);
- * 1 - `same`, есть не указанные; 2 - `similar` без противоречий; 3 - `same`/`similar` с
- * противоречием названному признаку; 4 - `unknown` (и строка без вердикта); 5 - `foreign`.
- */
-export function verdictRankOf(entry: { verdict?: CandidateVerdict | undefined }): number {
-  const verdict = entry.verdict;
-  if (verdict === undefined || verdict.verdict === 'unknown') return VERDICT_RANK_UNKNOWN;
-  if (verdict.verdict === 'foreign') return VERDICT_RANK_FOREIGN;
-  const states = (verdict.traits ?? []).map((item) => item.state);
-  if (states.includes('contradicts')) return VERDICT_RANK_CONTRADICTS;
-  if (verdict.verdict === 'similar') return VERDICT_RANK_SIMILAR;
-  return states.includes('absent') ? VERDICT_RANK_SAME_UNSURE : VERDICT_RANK_CONFIRMED;
-}
-
-/** Строку можно показывать: не `foreign`. */
-export function isShownVerdict(entry: { verdict?: CandidateVerdict | undefined }): boolean {
-  return verdictRankOf(entry) < VERDICT_RANK_FOREIGN;
 }

@@ -427,6 +427,36 @@ export interface ShortlistVerdict {
   /** Откуда вердикт: пачка оценки, страница сайта, память, сбой. */
   source: 'batch' | 'site' | 'memory' | 'failure';
 }
+
+/** Ранги вердикта для порядка списка (E1): меньше - выше. */
+export const VERDICT_RANK_CONFIRMED = 0;
+export const VERDICT_RANK_SAME_UNSURE = 1;
+export const VERDICT_RANK_SIMILAR = 2;
+export const VERDICT_RANK_CONTRADICTS = 3;
+export const VERDICT_RANK_UNKNOWN = 4;
+/** `foreign` не показывается никогда и в ранг списка не входит. */
+export const VERDICT_RANK_FOREIGN = 5;
+
+/**
+ * Ранг вердикта строки (E1): 0 - `same`, все названные признаки подтверждены (или их нет);
+ * 1 - `same`, есть не указанные; 2 - `similar` без противоречий; 3 - `same`/`similar` с
+ * противоречием названному признаку; 4 - `unknown` (и строка без вердикта, E10); 5 - `foreign`.
+ */
+export function verdictRankOf(entry: { verdict?: ShortlistVerdict | undefined }): number {
+  const verdict = entry.verdict;
+  if (verdict === undefined || verdict.verdict === 'unknown') return VERDICT_RANK_UNKNOWN;
+  if (verdict.verdict === 'foreign') return VERDICT_RANK_FOREIGN;
+  const states = (verdict.traits ?? []).map((item) => item.state);
+  if (states.includes('contradicts')) return VERDICT_RANK_CONTRADICTS;
+  if (verdict.verdict === 'similar') return VERDICT_RANK_SIMILAR;
+  return states.includes('absent') ? VERDICT_RANK_SAME_UNSURE : VERDICT_RANK_CONFIRMED;
+}
+
+/** Строку можно показывать: не `foreign`. */
+export function isShownVerdict(entry: { verdict?: ShortlistVerdict | undefined }): boolean {
+  return verdictRankOf(entry) < VERDICT_RANK_FOREIGN;
+}
+
 const shortlistVerdictSchema: z.ZodType<ShortlistVerdict, z.ZodTypeDef, unknown> = z.object({
   verdict: z.enum(SHORTLIST_VERDICTS),
   differs: z.string().max(SHORTLIST_VERDICT_TEXT_MAX_CHARS).optional(),
