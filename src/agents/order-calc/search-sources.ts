@@ -105,7 +105,7 @@ import {
   rowCriteriaVerdict,
   type RequestCriteria,
 } from '../../request-criteria';
-import { withConfirmedOffers, withTitleProofs } from '../../web-offer-fit';
+import { withConfirmedOffers, withQualifierCheck, withTitleProofs } from '../../web-offer-fit';
 import { wordInLastReply } from '../../reply-grounding';
 import { rejectedCards } from '../../card-fit-check';
 import { confirmCardsOnSite } from '../../card-site-proof';
@@ -906,6 +906,8 @@ function withCriteria(
       currency: entry.row.currency,
       tiers: entry.row.priceTiers,
       tierBasis: entry.row.priceTierBasis,
+      // «От N» в прайсе бюджет не подтверждает: итоговая цена может быть выше.
+      qualified: entry.row.priceQualifier !== undefined,
     }),
   }));
   const within = judged.filter(({ verdict }) => !verdict.overBudget);
@@ -2387,7 +2389,11 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
         // D30: заголовок найденной страницы называет товар заявки с цветом и объёмом - точный товар
         // (цена не нужна); цена, где название подтверждает все критерии, перестаёт быть «похожей».
         const candidates = withTitleProofs(
-          withConfirmedOffers([...enriched.candidates, ...refined.extras], request.items),
+          // R31: название без единого определения позиции - «похожий», а не «тот же товар».
+          withQualifierCheck(
+            withConfirmedOffers([...enriched.candidates, ...refined.extras], request.items),
+            request.items,
+          ),
           found.map((entry) => entry.hit),
           request.items,
         ).map(markWebFields);

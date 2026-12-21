@@ -1,0 +1,21 @@
+--- src/domain/shortlist-compare.ts
++++ src/domain/shortlist-compare.ts
+@@ -367,8 +367,17 @@
+     tier === SHORTLIST_TIERS.baseExact ||
+     tier === SHORTLIST_TIERS.webExact ||
+     tier === SHORTLIST_TIERS.categoryOnly;
++  // Цена с пометкой «похожий товар» (оценка модели `analog`) ярус «точной» даёт, но предмет
++  // не подтверждает: если точных цен нет, строка в полосе «похожее», а не «точное».
++  const onlyAnalogPrices =
++    (tier === SHORTLIST_TIERS.baseExact || tier === SHORTLIST_TIERS.webExact) &&
++    ![...(isWebOnlyEntry({ sources }) ? [] : (entry.prices ?? [])), ...webPricesOf(entry)].some(
++      (price) => price.approximate !== true && price.similar !== true,
++    );
+   const subjectSimilar =
+-    tier === SHORTLIST_TIERS.approximate || tier === SHORTLIST_TIERS.weakSubject;
++    tier === SHORTLIST_TIERS.approximate ||
++    tier === SHORTLIST_TIERS.weakSubject ||
++    onlyAnalogPrices;
+   // Сайт, который делает именно это (интернет-строка без цен, категория подтверждена).
+   const webCategory = isWebOnlyEntry({ sources }) && entry.categoryConfirmed === true;
+   if (!subjectExact && !subjectSimilar && !webCategory) return PRECISION_BANDS.unchecked;
