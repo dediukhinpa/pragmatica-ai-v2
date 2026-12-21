@@ -69,9 +69,10 @@ describe('ярусы пригодности и город', () => {
     const near = entry('near', { city: 'Екатеринбург', categoryConfirmed: true, kinds: ['stock'] });
     const far = entry('far', { city: 'Пермь', categoryConfirmed: true, kinds: ['contract'] });
     expect(ids(placeArranged([far, near], 0, required))).toEqual(['near', 'far']);
-    // Вид по словам сотрудника важнее города (прежнее правило, D5).
+    // R16 (.82): подходящий по предмету из города стоит первым и при виде по словам сотрудника;
+    // вид сортирует внутри группы города (S1.1: склад из города выше изготовителя из другого).
     const wish = { kind: 'contract', basis: 'rule' } as const;
-    expect(ids(placeArranged([near, far], 0, required, wish))).toEqual(['far', 'near']);
+    expect(ids(placeArranged([near, far], 0, required, wish))).toEqual(['near', 'far']);
   });
 
   test('в городе для шапки не считается карточка, найденная лишь по группе', () => {

@@ -10,6 +10,7 @@ import {
   FIT_BANDS,
   fitBandOf,
   PRECISION_BANDS,
+  precisionBandOf,
   SHORTLIST_TIERS,
   shortlistTierOf,
 } from './kit/domain/shortlist-compare';
@@ -327,6 +328,17 @@ function placeBandOf(entry: PlaceEntry, wish?: PlaceKindWish | undefined): numbe
   return [key, goodsBandOf(entry), entry.goodsUnchecked === true ? 1 : 0];
 }
 
+/**
+ * Подходит по предмету: товар подтверждён как тот же (полоса точного), а не найден по группе, по
+ * прилагательному или случайному слову. Вид поставщика не в счёт: «склад» при просьбе найти
+ * изготовителя снижает полосу точности (D17), но предмет у него тот же.
+ */
+function suitableBySubject(entry: PlaceEntry): boolean {
+  if (entry.sources === undefined) return false;
+  if (goodsBandOf(entry) === FIT_BANDS.weakSubject) return false;
+  return precisionBandOf(entry) === PRECISION_BANDS.exact;
+}
+
 /** Сравнение полос пригодности по элементам. */
 function compareBands(a: readonly number[], b: readonly number[]): number {
   for (const [index, value] of a.entries()) {
@@ -389,7 +401,13 @@ export function arrangeByRequiredPlace<T extends PlaceEntry>(
     const conflict = kindConflict(entry, wish);
     return {
       entry: withNote,
-      band: placeBandOf(entry, wish),
+      // R16: сначала подходящие по предмету из названного города, затем остальные; внутри групп -
+      // прежняя полоса (D17, D30). Известное расхождение по названному критерию - последним.
+      band: [
+        precisionBandOf(entry) >= PRECISION_BANDS.conflict ? 1 : 0,
+        verdict.status === 'local' && suitableBySubject(entry) ? 0 : 1,
+        ...placeBandOf(entry, wish),
+      ],
       // Вид решён словами сотрудника: сначала подошедшие и по виду, и по городу, затем вид,
       // затем город. Вид по умолчанию или от модели: город важнее вида.
       keys: kindSaidByEmployee(wish)

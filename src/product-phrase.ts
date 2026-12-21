@@ -1020,3 +1020,51 @@ export function positionHasSubject(position: string): boolean {
   if (phrase.generic) return false;
   return headsOf(phrase).some((stem) => Array.from(stem).length >= MIN_STEM);
 }
+
+/**
+ * Основы слов, по которым строка называет сувенирную или рекламную область (признаки сувенира и
+ * нанесения), кроме членов самой товарной группы позиции.
+ */
+const PROMO_DOMAIN_STEMS: readonly string[] = [
+  'сувенир',
+  'логотип',
+  'нанесен',
+  'подароч',
+  'корпоратив',
+  'рекламн',
+  'гравиров',
+  'мерч',
+];
+
+/**
+ * R9: у позиции из узкой товарной группы («подвесы и обвесы» - обвесы, подвесы и брелоки) слово
+ * предмета многозначно: «Аэродинамический обвес», «Подвес прямой для гипсокартона». Предмет
+ * считается названным в смысле позиции, только если в строке или рядом с ней (раздел, категории
+ * карточки, страница сайта) есть признак этой области: член группы либо слово сувенира и
+ * нанесения. `true` - признаков нет, и строка не «тот же товар». Позиция вне узкой группы -
+ * `false`: область не известна, решает модель. Одно правило для строк прайса и интернета.
+ */
+export function domainEvidenceMissing(
+  position: string,
+  rowText: string,
+  context: string = '',
+): boolean {
+  const group = categoryGroupOf(position);
+  if (group === undefined || group.narrow !== true) return false;
+  // Слова самого предмета позиции («обвес», «подвес») признаком области не служат: они-то и
+  // многозначны.
+  const own = itemSubjects(position).flatMap((subject) => headsOf(productPhrase(subject)));
+  const members = group.members
+    .flatMap((member) => member.stems)
+    .filter((stem) => !own.some((head) => stem.startsWith(head) || head.startsWith(stem)));
+  const wordsOf = (text: string): string[] =>
+    text.toLowerCase().replaceAll('ё', 'е').match(/[\p{L}\p{N}]+/gu) ?? [];
+  const has = (words: readonly string[], stems: readonly string[]): boolean =>
+    words.some((word) => stems.some((stem) => word.startsWith(stem)));
+  // В названии строки - члены группы и слова области; в окружающем тексте (страница, раздел) -
+  // только слова области: «ключевые» на любой странице не признак.
+  return !(
+    has(wordsOf(rowText), [...members, ...PROMO_DOMAIN_STEMS]) ||
+    has(wordsOf(context), PROMO_DOMAIN_STEMS)
+  );
+}

@@ -23,7 +23,12 @@ import {
   mapPool,
   runAuditedWebSearch,
 } from '@business-ai/core';
-import { ADJECTIVE_SUBJECT_MARK, positionHasSubject, rowSubjectOf } from '../../product-phrase';
+import {
+  ADJECTIVE_SUBJECT_MARK,
+  domainEvidenceMissing,
+  positionHasSubject,
+  rowSubjectOf,
+} from '../../product-phrase';
 import { UNIT_UNCLEAR_NOTE, unitUnclearOnPage } from '../../price-unit-evidence';
 import { loadCompleteness } from './state';
 import type { OrderCalcDeps, WebEnrichBudget } from './deps';
@@ -230,6 +235,16 @@ export function webPricesFields(
       (!positionHasSubject(item) ||
         price.approximate === true ||
         modelExact.has(exactOfferKey(price.item, offer)));
+    // R9: многозначное слово предмета («обвес» автомобиля, «подвес» для гипсокартона): без
+    // признаков области позиции в названии и на странице строка - не «тот же товар».
+    if (
+      offer !== undefined &&
+      own?.kind === 'same' &&
+      domainEvidenceMissing(item, offer, pageTexts.join(' '))
+    ) {
+      const gradeReason = 'область товара не подтверждена: признаков сувенира или нанесения нет';
+      return [{ ...price, item, approximate: true as const, similar: true as const, gradeReason }];
+    }
     if (offer !== undefined && own?.kind !== 'same' && !unnamed) {
       const other = positions
         .map((position) => rowSubjectOf(position, offer))

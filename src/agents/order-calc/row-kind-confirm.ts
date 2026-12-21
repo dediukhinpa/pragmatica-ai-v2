@@ -6,7 +6,7 @@ import {
   nameConfirmsKind,
 } from '../../kit/domain/product-related';
 import type { KindVerdict } from '../../kit/domain/product-related';
-import { itemSubjects } from '../../product-phrase';
+import { domainEvidenceMissing, itemSubjects, rowSubjectOf } from '../../product-phrase';
 import type { SupplierCard } from '../../kit/domain/supplier-card';
 import type { OrderCalcDeps } from './deps';
 import type { GradedPriceRow } from './price-relevance';
@@ -46,6 +46,14 @@ export async function confirmRowKinds(
       // Перечень предметов («подвесы и обвесы»): строка сомнительна, только если не подтверждает
       // ни один предмет; «подтверждает» - тот, чей вид название называет.
       const subjects = itemSubjects(position);
+      // R9: многозначное слово предмета без признаков области позиции («обвес» автомобиля):
+      // строка сомнительна и без перечня слов - решают категории поставщика, как для вида.
+      if (
+        rowSubjectOf(position, entry.row.productName).kind === 'same' &&
+        domainEvidenceMissing(position, `${entry.row.productName} ${entry.row.sku ?? ''}`)
+      ) {
+        return true;
+      }
       return entry.grade === 'analog'
         ? !subjects.some((subject) => nameConfirmsKind(subject, entry.row.productName))
         : subjects.every((subject) => isDoubtfulKind(subject, entry.row.productName));
@@ -100,7 +108,17 @@ export async function confirmRowKinds(
         kept.push(entry);
         continue;
       }
-      const verdict = verdictOf(index, entry.row.supplierId);
+      const position = positions[index] ?? '';
+      // R9: названия области нет, но категории поставщика её называют (сувениры, брелоки):
+      // область подтверждена профилем поставщика.
+      const domainDoubt =
+        rowSubjectOf(position, entry.row.productName).kind === 'same' &&
+        domainEvidenceMissing(position, `${entry.row.productName} ${entry.row.sku ?? ''}`);
+      const byCategories =
+        domainDoubt &&
+        !cardsFailed &&
+        !domainEvidenceMissing(position, categoriesOf(cards.get(entry.row.supplierId)).join(' '));
+      const verdict = byCategories ? 'confirmed' : verdictOf(index, entry.row.supplierId);
       if (verdict === 'confirmed') kept.push(entry);
       else if (verdict === 'unknown') {
         unknown += 1;
