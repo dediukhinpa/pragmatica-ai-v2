@@ -23,6 +23,7 @@ import {
   EMPLOYEE_MESSAGES_FOR_CRITERIA,
   authorTextKey,
   criteriaForItem,
+  hasOtherAuthors,
   currentRequestMessages,
   employeeGroundedText,
   makerAskForItem,
@@ -291,27 +292,32 @@ async function draftOf(
     // Жалобы 1, 2, 10а (18.12): признак вида (изготовить, нанесение) - только из слов
     // сотрудника, а критерии (цвет, объём, бюджет, город) код берёт из его же сообщений.
     // R37: в общем чате критерии берутся из слов автора заявки, слова другого автора их не
-    // затирают и не дополняют; у автора нет своих слов - слова треда, как раньше.
+    // затирают, не дополняют и не подтверждают. Своих слов у автора нет, а в треде есть другие
+    // авторы: критерий не подтверждён. Тред с единственным автором - слова треда, как раньше.
+    const shared = await hasOtherAuthors(deps.state, threadId, userId);
     const own = await readRecentEmployeeMessages(
       deps.state,
       authorTextKey(threadId, userId),
       EMPLOYEE_MESSAGES_FOR_CRITERIA,
     );
     const messages =
-      own.length > 0
+      own.length > 0 || shared
         ? own
         : await readRecentEmployeeMessages(deps.state, threadId, EMPLOYEE_MESSAGES_FOR_CRITERIA);
     // D19: чтение реплик из тех же записей, что и слова: автор первым, затем тред.
     const authorReadings = await readEmployeeReadings(deps.state, authorTextKey(threadId, userId));
-    const threadReadings = await readEmployeeReadings(deps.state, threadId);
+    const threadReadings = await readEmployeeReadings(
+      deps.state,
+      shared ? undefined : threadId,
+    );
     const readingOf = (message: string) => authorReadings(message) ?? threadReadings(message);
     // Основание признака вида - все слова сотрудника в треде и прочитанные им присланные файлы.
-    const threadText = await readEmployeeText(deps.state, threadId);
+    const ownText = await readEmployeeText(deps.state, authorTextKey(threadId, userId));
+    const threadText = shared ? ownText : await readEmployeeText(deps.state, threadId);
     const attachmentText = await readAttachmentText(deps.state, threadId);
     const said = [threadText, attachmentText].filter((part) => part !== '').join('\n');
     // Признак вида подтверждают только реплики текущей заявки: «изготовить» из прежней заявки
     // длинного треда вид новой не подтверждает (.82). Количество и прочие значения - по всему тексту.
-    const ownText = await readEmployeeText(deps.state, authorTextKey(threadId, userId));
     const kindText = ownText === '' ? threadText : ownText;
     const kindMessages = currentRequestMessages(
       kindText === '' ? [] : kindText.split('\n'),

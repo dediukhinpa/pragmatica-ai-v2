@@ -491,3 +491,39 @@ export async function forgetEmployeeText(
     await state.delete(EMPLOYEE_TEXT_NAMESPACE, key);
   }
 }
+
+/**
+ * В треде есть слова другого автора (R37). Тогда слова одного автора не подтверждают критерии
+ * другого: у автора без своих слов критерий не подтверждён. Тред с единственным автором ведёт
+ * себя как прежде. Пустой автор (личный чат без автора) - всегда один автор.
+ */
+export async function hasOtherAuthors(
+  state: WorkflowStateStore | undefined,
+  threadId: string,
+  userId: string,
+): Promise<boolean> {
+  if (state === undefined || threadId === '' || userId === '') return false;
+  const own = authorTextKey(threadId, userId);
+  const keys = await authorKeysOf(state, EMPLOYEE_TEXT_NAMESPACE, threadId);
+  return keys.some((key) => key !== own);
+}
+
+/**
+ * Заявку треда ведёт другой автор (R37): ключ другого автора указывает на эту заявку, а ключа
+ * самого автора нет. Заявка без автора (старая или заведённая не человеком) чужой не считается.
+ */
+export async function requestOwnedByOtherAuthor(
+  state: WorkflowStateStore,
+  threadId: string,
+  userId: string,
+  requestId: string,
+): Promise<boolean> {
+  if (threadId === '' || userId === '') return false;
+  const own = authorTextKey(threadId, userId);
+  for (const key of await authorKeysOf(state, ACTIVE_REQUEST_NAMESPACE, threadId)) {
+    if (key !== own && activeIdOf(await state.get(ACTIVE_REQUEST_NAMESPACE, key)) === requestId) {
+      return true;
+    }
+  }
+  return false;
+}

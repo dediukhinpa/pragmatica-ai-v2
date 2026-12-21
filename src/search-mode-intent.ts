@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { readState, writeState } from '@business-ai/core';
 import type { SystemContextBlock, WorkflowStateStore } from '@business-ai/core';
 import { activeRequestId } from './agents/order-calc/active-request';
-import { authorTextKey } from './request-intake-grounding';
+import { authorTextKey, requestOwnedByOtherAuthor } from './request-intake-grounding';
 import type { OrderCalcDeps } from './agents/order-calc/deps';
 import { appendClarification } from './agents/order-calc/request-clarifications';
 import { kindMarkerFamilies, makerAskObjects } from './kit/domain/request-supply-kind';
@@ -114,9 +114,16 @@ export async function noteSearchMode(
   const ownId =
     userId === '' ? null : await activeRequestId(deps, authorTextKey(threadId, userId));
   const sharedId = await activeRequestId(deps, threadId);
-  // R37: у автора своей заявки нет, а в треде есть заявка другого автора: его слова в чужую
+  // R37: у автора своей заявки нет, а заявку треда ведёт другой автор: его слова в чужую
   // заявку не вписываются (критерии двух авторов не смешиваются), подбор они не запускают.
-  if (userId !== '' && ownId === null && sharedId !== null) return;
+  if (
+    userId !== '' &&
+    ownId === null &&
+    sharedId !== null &&
+    (await requestOwnedByOtherAuthor(store, threadId, userId, sharedId))
+  ) {
+    return;
+  }
   const requestId = ownId ?? sharedId;
   if (requestId === null) return;
   await appendClarification(deps, requestId, marked, used);

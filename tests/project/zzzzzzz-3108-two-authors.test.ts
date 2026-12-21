@@ -81,9 +81,19 @@ describe('два автора в одном треде', () => {
     expect(requestA.items[0]?.criteria?.maxPrice).toBeUndefined();
   });
 
-  test('автор без своих слов в треде: берутся слова треда, как раньше', async () => {
-    await say(AUTHOR_B, 'нужны ручки красные');
+  // R37 (.82, хвост ревью 2): прежнее ожидание «автор без своих слов берёт слова треда»
+  // закрепляло смешение: заявка user-c брала «красные» автора Б. Слова одного автора не
+  // подтверждают критерии другого, поэтому у автора без своих слов критерия нет.
+  test('автор без своих слов, в треде чужие слова: чужие критерии не берутся', async () => {
+    await say(AUTHOR_B, 'нужны ручки красные до 80 рублей');
     const request = await save('user-c', ['ручки']);
+    expect(request.items[0]?.criteria?.colors).toBeUndefined();
+    expect(request.items[0]?.criteria?.maxPrice).toBeUndefined();
+  });
+
+  test('тред с единственным автором: слова берутся, как раньше', async () => {
+    await say(AUTHOR_B, 'нужны ручки красные');
+    const request = await save(AUTHOR_B, ['ручки']);
     expect(request.items[0]?.criteria?.colors).toEqual(['красный']);
   });
 });
