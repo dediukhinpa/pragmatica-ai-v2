@@ -9,6 +9,11 @@
 export interface CandidateVerdictItem {
   key: string;
   text: string;
+  /**
+   * Контекст кандидата (E16): источник, файл или раздел прайса, 2-3 категории поставщика,
+   * 2-3 соседние строки, домен. Не цитируется: цитата берётся только из `text`.
+   */
+  ctx?: string | undefined;
 }
 
 /** Позиция заявки и её кандидаты. */
@@ -24,6 +29,8 @@ export interface CandidateVerdictPosition {
   request?: string | undefined;
   /** Признаки, названные сотрудником (цвет, объём, материал, нанесение, «под заказ»). */
   traits: string[];
+  /** Предметы других позиций заявки (E16): кандидат чужой позиции не «тот же» товар. */
+  others?: string[] | undefined;
   candidates: CandidateVerdictItem[];
 }
 
@@ -39,4 +46,14 @@ export interface CandidateVerdictOptions {
 export interface CandidateVerdictChecker {
   /** Сырой объект `{results: [{key, verdict, differs?, traits?, quote?}]}` от модели. */
   check(input: CandidateVerdictInput, options: CandidateVerdictOptions): Promise<unknown>;
+  /**
+   * Текст кандидата в том виде, в каком он уходит модели (после очистки ПДн, пометки вроде
+   * «[ФИО]»). Цитату модели код сверяет именно с ним (E16). Нет метода - текст как есть.
+   */
+  sentText?(text: string): string;
+  /**
+   * Знаков во всём теле запроса (подсказка и очищенный вход с ctx): оценка токенов, пока шлюз
+   * не отдаёт расход. Нет метода - считается по JSON входа.
+   */
+  requestChars?(input: CandidateVerdictInput): number;
 }

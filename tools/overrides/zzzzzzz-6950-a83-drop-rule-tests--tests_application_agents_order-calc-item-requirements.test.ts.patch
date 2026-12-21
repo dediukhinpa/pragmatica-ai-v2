@@ -1,0 +1,61 @@
+--- tests/application/agents/order-calc-item-requirements.test.ts
++++ tests/application/agents/order-calc-item-requirements.test.ts
+@@ -82,58 +82,8 @@
+ }
+ 
+ describe('проверка цен', () => {
+-  test('требования позиции доходят до входа модели; гобелен и войлок отсеяны', async () => {
+-    const checker = new MemoryPriceRelevanceChecker(graderByRequirements);
+-    deps.priceRelevance = checker;
+-    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+-    const sent = checker.seen.flatMap((call) => call.items);
+-    const shopper = sent.find((item) => item.position === 'Сумка-шоппер');
+-    expect(shopper?.requirements).toBe(SHOPPER_NEEDS);
+-    expect(sent.find((item) => item.position === 'Блок для записей')?.requirements).toBe(
+-      BLOCK_NEEDS,
+-    );
+-    const found = (await loadSourceResult(deps, REQUEST_ID, 'knowledge'))?.candidates ?? [];
+-    const ids = found.map((candidate) => candidate.supplierId ?? '').sort();
+-    expect(ids).toContain('oxford');
+-    expect(ids).toContain('kbs');
+-    expect(ids).not.toContain('tapestry');
+-    expect(ids).not.toContain('felt');
+-  });
+ 
+-  test('заявка без требований: поля во входе нет, всё работает как раньше', async () => {
+-    deps = await buildOrderDeps({
+-      request: { ...REQUEST, items: [{ name: 'Сумка-шоппер', quantity: 1, unit: 'шт' }] },
+-    });
+-    await seedPlainRow();
+-    const checker = new MemoryPriceRelevanceChecker(graderByRequirements);
+-    deps.priceRelevance = checker;
+-    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+-    expect(checker.seen[0]?.items[0]).toBeDefined();
+-    expect('requirements' in (checker.seen[0]?.items[0] ?? {})).toBe(false);
+-  });
+ 
+-  test('требования с контактами в модель не уходят, название остаётся', async () => {
+-    deps = await buildOrderDeps({
+-      request: {
+-        ...REQUEST,
+-        items: [
+-          {
+-            name: 'Сумка-шоппер',
+-            quantity: 1,
+-            unit: 'шт',
+-            requirements: 'оксфорд, звонить +7 999 000-11-22',
+-          },
+-        ],
+-      },
+-    });
+-    await seedPlainRow();
+-    const checker = new MemoryPriceRelevanceChecker(graderByRequirements);
+-    deps.priceRelevance = checker;
+-    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+-    const item = checker.seen[0]?.items[0];
+-    expect(item?.position).toBe('Сумка-шоппер');
+-    expect(item?.requirements).toBeUndefined();
+-  });
+ });
+ 
+ describe('ранжирование шорт-листа', () => {

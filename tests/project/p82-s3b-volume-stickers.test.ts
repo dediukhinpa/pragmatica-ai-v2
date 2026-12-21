@@ -5,11 +5,14 @@ import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sou
 import { loadProposal } from '../../src/agents/order-calc/state';
 import { MAIL_OWNER, ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
 import { MANAGER_THREAD } from '../agents/support';
+import { StubCandidateVerdictChecker } from './candidate-verdict-stub';
 
 /** .82, R32: определение запроса («объёмные») подтверждает карточка, а не только предмет. */
 async function order(name: string, cards: Array<{ id: string; categories: string[] }>) {
   const items = [{ name, quantity: 10, unit: 'шт' }];
   const deps = await buildOrderDeps({ request: { ...ORDER_REQUEST, items } });
+  deps.candidateVerdict = new StubCandidateVerdictChecker((text) =>
+    /стикер|наклейк|свеч/iu.test(text) ? 'same' : 'foreign');
   for (const card of cards) {
     await deps.suppliers.saveCard({
       id: card.id,

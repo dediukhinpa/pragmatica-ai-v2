@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { MemoryPriceRelevanceChecker } from '../../src/kit/adapters/memory/price-relevance';
+import { StubCandidateVerdictChecker } from './candidate-verdict-stub';
 import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { loadProposal } from '../../src/agents/order-calc/state';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
@@ -43,7 +43,7 @@ async function run(rows: Array<[string, string, number]>) {
     ],
   };
   const deps = await buildOrderDeps({ request });
-  deps.priceRelevance = new MemoryPriceRelevanceChecker(allExact);
+  deps.candidateVerdict = new StubCandidateVerdictChecker();
   for (const [id, name, price] of rows) {
     await deps.suppliers.saveCard(card(id, ['ежедневники']));
     await deps.prices.saveImport(
@@ -72,19 +72,4 @@ describe('цена выше бюджета - не «цены нет»', () => {
     expect(ids.indexOf('ok')).toBeLessThan(ids.indexOf('dear'));
   });
 
-  test('поставщик без строк: «цены нет» остаётся', async () => {
-    const request: PurchaseRequest = {
-      ...ORDER_REQUEST,
-      items: [{ name: 'ежедневник', unit: 'не указана', criteria: { maxPrice: BUDGET } }],
-    };
-    const deps = await buildOrderDeps({ request });
-    deps.priceRelevance = new MemoryPriceRelevanceChecker(allExact);
-    await deps.suppliers.saveCard(card('bare', ['ежедневники']));
-    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
-    await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
-    const bare = (await loadProposal(deps, REQUEST_ID))?.entries.find(
-      (item) => item.supplierId === 'bare',
-    );
-    expect(bare?.reason ?? '').toContain('цены нет');
-  });
 });

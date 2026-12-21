@@ -22,6 +22,11 @@ import type { ShortlistEntry } from './kit/domain/shortlist';
  * чужой» говорит только модель. Здесь только отбор и порядок входа.
  */
 
+/**
+ * Размер широкого пула до оценки: оцениваются первые N кандидатов на позицию, а не только то,
+ * что вошло бы в обычный пул сравнения.
+ */
+export const VERDICT_WIDE_POOL = 200;
 /** Сколько строк одного поставщика идёт в оценку по позиции (E14). */
 export const VERDICT_ROWS_PER_SUPPLIER = 8;
 /** Сколько признаков позиции передаётся модели. */
@@ -110,8 +115,68 @@ function cardTextOf(entry: ShortlistEntry): string {
     .join('. ');
 }
 
+/** Предел знаков контекста кандидата во входе модели. */
+const VERDICT_CTX_MAX_CHARS = 200;
+
 type SampleKind = 'prices' | 'webPrices' | 'articles';
 const SAMPLE_KINDS: readonly SampleKind[] = ['prices', 'webPrices', 'articles'];
+
+/** Сколько категорий поставщика и соседних названий идёт в контекст (E16). */
+const CTX_CATEGORIES = 3;
+const CTX_NEIGHBORS = 3;
+/** Длина одного соседнего названия в контексте. */
+const CTX_NEIGHBOR_CHARS = 40;
+const VERDICT_KIND_LABELS: Record<string, string> = {
+  stock: 'склад',
+  contract: 'изготовитель',
+  branding: 'изготовитель',
+};
+
+const hostOf = (site: string | undefined): string | undefined => {
+  if (site === undefined || site.trim() === '') return undefined;
+  const host = site.trim().replace(/^[a-z]+:\/\//iu, '').split(/[/?#]/u)[0] ?? '';
+  return host.replace(/^www\./iu, '') || undefined;
+};
+
+/**
+ * Контекст кандидата (E16, E17): факты из данных - источник (прайс, карточка, сайт, канал),
+ * файл прайса, 2-3 категории поставщика, 2-3 соседние строки, домен, город, вид поставщика,
+ * цена. Без контактов и названий поставщика, до `VERDICT_CTX_MAX_CHARS` знаков. Цитата из него
+ * не бывает: проверка цитаты смотрит только в текст кандидата.
+ */
+export function contextOf(entry: ShortlistEntry | undefined, text: string): string | undefined {
+  if (entry === undefined) return undefined;
+  const own = text.trim();
+  const found = SAMPLE_KINDS.flatMap((kind) =>
+    (entry[kind] ?? []).map((sample) => ({ kind, sample })),
+  ).find(({ sample }) => (sample.offer ?? '').trim() === own);
+  const parts: string[] = [];
+  if (found === undefined) parts.push('источник: карточка');
+  else if (found.sample.fromTelegram === true) parts.push('источник: канал');
+  else if (found.kind === 'webPrices') parts.push('источник: сайт');
+  else parts.push('источник: прайс');
+  if (found?.sample.priceFile !== undefined) parts.push(`прайс: ${found.sample.priceFile}`);
+  const domain = found?.kind === 'webPrices' ? hostOf(entry.website) : undefined;
+  if (domain !== undefined) parts.push(`домен: ${domain}`);
+  // Факты поставщика идут раньше категорий и соседей: при обрезке по пределу теряются они.
+  if (entry.city !== undefined && entry.city !== '') parts.push(`город: ${entry.city}`);
+  const kinds = [...new Set((entry.kinds ?? []).map((kind) => VERDICT_KIND_LABELS[kind]))];
+  parts.push(`вид: ${kinds.length === 0 ? 'неизвестен' : kinds.join('/')}`);
+  if (found !== undefined) parts.push(`цена: ${found.sample.amount} ${found.sample.currency}`);
+  const specialization = (entry.specialization ?? '').trim();
+  if (found !== undefined && specialization !== '') {
+    const categories = specialization.split(/[,;]/u).map((part) => part.trim()).filter(Boolean);
+    parts.push(`категории: ${categories.slice(0, CTX_CATEGORIES).join('; ')}`);
+  }
+  const neighbors = SAMPLE_KINDS.flatMap((kind) => entry[kind] ?? [])
+    .map((sample) => (sample.offer ?? '').trim())
+    .filter((offer) => offer !== '' && offer !== own);
+  if (found !== undefined && neighbors.length > 0) {
+    const names = [...new Set(neighbors)].slice(0, CTX_NEIGHBORS);
+    parts.push(`рядом: ${names.map((name) => name.slice(0, CTX_NEIGHBOR_CHARS)).join(' | ')}`);
+  }
+  return parts.join('; ').slice(0, VERDICT_CTX_MAX_CHARS);
+}
 
 /** Кандидаты строки: по позициям - тексты (строки прайса или карточка, если строк нет). */
 function textsOfEntry(entry: ShortlistEntry, names: readonly string[]): string[][] {
@@ -195,6 +260,13 @@ export async function applyCandidateVerdicts(
   const collected = requestPositions.map((position, index) => ({
     ...position,
     texts: perEntry.flatMap((texts) => texts[index] ?? []),
+    // E16: контекст строки - специализация поставщика (не цитируется), предметы других позиций.
+    contexts: perEntry.flatMap((texts, entryIndex) =>
+      (texts[index] ?? []).map((text) => contextOf(entries[entryIndex], text)),
+    ),
+    others: requestPositions.flatMap((other, otherIndex) =>
+      otherIndex === index || other.subject === '' ? [] : [other.subject],
+    ),
   }));
   const run = await evaluateCandidates(deps, collected);
   const verdictOf = (position: number, text: string): CandidateVerdict | undefined =>
@@ -261,6 +333,23 @@ export async function applyCandidateVerdicts(
       else updated[kind] = samples;
     }
     updated.verdict = own ?? { verdict: 'unknown', source: 'failure' };
+    // E17: место строки в порядке ответа модели - у лучшей по рангу из её оценённых строк.
+    const wantedRank = verdictRankOf(updated);
+    const marks = texts.flatMap((own, index) =>
+      own.flatMap((text) => {
+        const verdict = verdictOf(index, text);
+        const mark = run.order[index]?.get(normalizeVerdictText(text));
+        return verdict !== undefined && mark !== undefined &&
+          verdictRankOf({ verdict }) === wantedRank
+          ? [mark]
+          : [];
+      }),
+    );
+    const best = marks.sort((a, b) => a.batch - b.batch || a.order - b.order)[0];
+    if (best !== undefined) {
+      updated.modelOrder = best.order;
+      updated.modelBatch = best.batch;
+    }
     result.push(updated);
   });
   return { entries: result, foreign, notEvaluated, run };

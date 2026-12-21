@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { ModelCandidateVerdictChecker } from '../../src/kit/adapters/litellm/candidate-verdict-model';
+import {
+  ModelCandidateVerdictChecker,
+} from '../../src/kit/adapters/litellm/candidate-verdict-model';
 
 /** Слова жалоб не должны попадать в подсказку оценки как примеры (Q4). */
 const COMPLAINT_WORDS = [

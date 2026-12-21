@@ -21,7 +21,16 @@ import {
   cardChangesFromEnrichment,
   type CardEditChanges,
 } from '../../kit/domain/supplier-registry';
-import { regroupByLocation } from '../../kit/domain/shortlist-compare';
+import {
+  SHORTLIST_COMPARE_POOL,
+  orderShortlistByRule,
+  regroupByLocation,
+} from '../../kit/domain/shortlist-compare';
+import {
+  VERDICT_WIDE_POOL,
+  applyCandidateVerdicts,
+  requestPhrasesOf,
+} from '../../candidate-verdict-apply';
 import { isDomainError } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
@@ -504,7 +513,7 @@ export const buildShortlist = defineTool<
         : []),
       ...(scoped === undefined ? [] : [scoped.note]),
     ];
-    const named =
+    const namedRaw =
       namedNames.length === 0
         ? undefined
         : await namedSupplierEntries(
@@ -513,17 +522,57 @@ export const buildShortlist = defineTool<
             results,
             request?.items.map((item) => item.name) ?? [],
           );
-    const namedIds = new Set((named?.entries ?? []).map((entry) => entry.supplierId));
+    const namedIds = new Set((namedRaw?.entries ?? []).map((entry) => entry.supplierId));
     // Фильтры по отказам сотрудника (R16, R29): один общий шаг до сортировки и отсечения по
     // пределу. Названные сотрудником поставщики не режутся.
     const refusals = await refusalScreenOf(deps, request, place.required, allowed, namedIds);
-    const merged = mergeCandidates(refusals.strip(allowed), {
+    // .83 (E1): «тот же / похожий / чужой» решает модель. Пул собирается широким (город,
+    // бюджет, тираж, источник уже применены), оценивается одним пачечным вызовом на позицию
+    // (не больше N кандидатов на позицию), затем пул сужается до обычного размера без чужих.
+    const wide = mergeCandidates(refusals.strip(allowed), {
       limit: input.limit,
       locations,
       externalId,
       sharedSiteDomains: siteCards.sharedDomains,
       screen: refusals.screen,
+      poolSize: VERDICT_WIDE_POOL,
     });
+    const judged = await applyCandidateVerdicts(
+      {
+        checker: deps.candidateVerdict,
+        state: deps.state,
+        clock: deps.clock,
+        log: deps.log,
+        // Вышло время хода - оценка прерывается, кандидаты `unknown` (Q3).
+        signal: reserveSignal(deps.clock, context),
+      },
+      request,
+      [...(namedRaw?.entries ?? []), ...(wide.pool ?? [])],
+      namedIds,
+      await requestPhrasesOf(deps.state, context.threadId, request),
+    );
+    const namedCountRaw = namedRaw?.entries.length ?? 0;
+    const named =
+      namedRaw === undefined
+        ? undefined
+        : { ...namedRaw, entries: judged.entries.slice(0, namedCountRaw) };
+    const judgedPool = judged.entries.slice(namedCountRaw).slice(0, SHORTLIST_COMPARE_POOL);
+    const judgedKept = orderShortlistByRule(
+      judgedPool,
+      input.limit,
+      locations,
+      SHORTLIST_COMPARE_POOL,
+    );
+    // Чужие в «ещё N» не считаются; не вошедшие в предел входа оценки - считаются, не показаны.
+    const merged = {
+      ...wide,
+      entries: judgedKept,
+      pool: judgedPool.length === 0 ? undefined : judgedPool,
+      truncated: Math.max(
+        0,
+        wide.truncated + wide.entries.length - judged.foreign - judgedKept.length,
+      ),
+    };
     // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
     // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.
     const supplyKind = decideRequestSupplyKind(

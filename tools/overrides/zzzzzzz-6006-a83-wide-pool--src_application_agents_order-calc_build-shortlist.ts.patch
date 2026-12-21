@@ -1,0 +1,15 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -8,7 +8,11 @@
+   orderShortlistByRule,
+   regroupByLocation,
+ } from '../../../domain/shortlist-compare';
+-import { applyCandidateVerdicts, requestPhrasesOf } from '../../candidate-verdict-apply';
++import {
++  VERDICT_WIDE_POOL,
++  applyCandidateVerdicts,
++  requestPhrasesOf,
++} from '../../candidate-verdict-apply';
+ import { isDomainError } from '@business-ai/core';
+ import type { ToolContext } from '@business-ai/core';
+ import { defineTool } from '@business-ai/core';

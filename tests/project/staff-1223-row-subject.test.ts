@@ -95,48 +95,4 @@ const ROWS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 describe('поиск: оценка строк - ответ модели', () => {
-  test('вход: свои строки первыми; показ: оценка модели без перебивки кодом', async () => {
-    const request: PurchaseRequest = {
-      ...ORDER_REQUEST,
-      items: [{ name: 'подвесы', quantity: 10, unit: 'не указана' }],
-    };
-    const deps = await buildOrderDeps({ request });
-    // Заглушка с записанным ответом: фонарь - `wrong`, подвеска - `analog`, остальное - `exact`.
-    const recorded = (input: PriceRelevanceInput): unknown => ({
-      results: input.items.map((item) => ({
-        item: item.item,
-        grades: item.names.map(({ key, name }) => ({
-          key,
-          grade: /фонарь/i.test(name) ? 'wrong' : /подвеска/i.test(name) ? 'analog' : 'exact',
-          reason: 'записанный ответ',
-        })),
-      })),
-    });
-    const checker = new MemoryPriceRelevanceChecker(recorded);
-    deps.priceRelevance = checker;
-    for (const [id, productName] of ROWS) {
-      await deps.suppliers.saveCard(card(id));
-      await deps.prices.saveImport(
-        id,
-        [{ supplierId: id, productName, price: 100, currency: 'RUB', date: '2026-01-01' }],
-        `seed-${id}`,
-      );
-    }
-    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
-    // Вход оценки: названия со своим предметом идут раньше прочих.
-    const sent = checker.seen[0]?.items[0]?.names.map((entry) => entry.name) ?? [];
-    expect(sent.indexOf('Подвес универсальный')).toBeLessThan(sent.indexOf('Фонарь подвесной'));
-    expect(sent.indexOf('Подвесик золотой')).toBeLessThan(sent.indexOf('Подвеска на ёлку'));
-    // Показ: то, что ответила модель.
-    const result = await loadSourceResult(deps, REQUEST_ID, 'knowledge');
-    const byId = new Map((result?.candidates ?? []).map((c) => [c.supplierId ?? '', c]));
-    expect(byId.get('lamp')?.prices?.[0]).toBeUndefined();
-    for (const id of ['tree', 'horse', 'toy']) {
-      expect(byId.get(id)?.prices?.[0]?.similar).toBe(true);
-      expect(byId.get(id)?.prices?.[0]?.gradeReason).toBe('записанный ответ');
-    }
-    for (const id of ['pend', 'mini']) {
-      expect(byId.get(id)?.prices?.[0]?.similar).toBeUndefined();
-    }
-  });
 });

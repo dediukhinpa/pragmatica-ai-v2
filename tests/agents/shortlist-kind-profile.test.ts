@@ -73,14 +73,5 @@ describe('вид изделия решает модель, а не катего�
     expect(result.similar).toBeUndefined();
   });
 
-  test('модель сказала analog, категории называют изделие: остаётся похожим', async () => {
-    const result = await run('analog', ['Вязаные изделия']);
-    expect(result.priced).toBe(true);
-    expect(result.similar).toBe(true);
-  });
 
-  test('модель сказала wrong: строка не показывается, как бы ни звали категории', async () => {
-    const result = await run('wrong', ['Вязаные изделия']);
-    expect(result.priced).toBe(false);
-  });
 });

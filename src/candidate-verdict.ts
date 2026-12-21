@@ -129,21 +129,34 @@ const VERDICT_MAX_TRAITS = 20;
 const QUOTE_MIN_WORDS = 2;
 const QUOTE_MIN_LETTERS = 6;
 
-const trimTo = (text: string, max: number): string => (text.length > max ? text.slice(0, max) : text);
+const trimTo = (text: string, max: number): string =>
+  text.length > max ? text.slice(0, max) : text;
 const wordsOf = (text: string): string[] =>
   normalizeVerdictText(text).match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /** Цитата - целые слова текста подряд (после нормализации), не короче порога (E13 F2). */
 function quoteInText(quote: string, text: string): boolean {
-  const quoted = wordsOf(quote);
-  if (quoted.length === 0) return false;
-  const letters = quoted.join('').replace(/[^\p{L}]/gu, '').length;
-  if (quoted.length < QUOTE_MIN_WORDS && letters < QUOTE_MIN_LETTERS) return false;
+  // E16: многоточие («...», «…», «..») делит цитату на части; каждая часть проходит правило F2
+  // сама, части стоят в тексте по порядку.
+  const parts = quote.split(/\.{2,}|…/u).filter((part) => wordsOf(part).length > 0);
+  if (parts.length === 0) return false;
   const own = wordsOf(text);
-  for (let start = 0; start + quoted.length <= own.length; start += 1) {
-    if (quoted.every((word, offset) => own[start + offset] === word)) return true;
+  let from = 0;
+  for (const part of parts) {
+    const quoted = wordsOf(part);
+    const letters = quoted.join('').replace(/[^\p{L}]/gu, '').length;
+    if (quoted.length < QUOTE_MIN_WORDS && letters < QUOTE_MIN_LETTERS) return false;
+    let found = -1;
+    for (let start = from; start + quoted.length <= own.length; start += 1) {
+      if (quoted.every((word, offset) => own[start + offset] === word)) {
+        found = start;
+        break;
+      }
+    }
+    if (found < 0) return false;
+    from = found + quoted.length;
   }
-  return false;
+  return true;
 }
 
 /**
@@ -217,7 +230,63 @@ const MS_PER_DAY = 86_400_000;
 export const VERDICT_MEMORY_NAMESPACE = 'candidate-verdict.v1';
 const VERDICT_KEY_PREFIX = 'candidate-verdict:';
 /** Грубая оценка токенов по знакам: шлюз отдаёт их выше, этот слой видит только текст. */
-const CHARS_PER_TOKEN = 4;
+const CHARS_PER_TOKEN = 3;
+/** Предел знаков причины места в порядке (E17). */
+const ORDER_WHY_MAX_CHARS = 80;
+
+/** Место кандидата в порядке ответа модели (E17): пачка и номер внутри неё (0 - лучший). */
+export interface VerdictOrderMark {
+  batch: number;
+  order: number;
+  why?: string | undefined;
+}
+
+/**
+ * Порядок ответа по позициям пачки (E17): ключи только из входа этой позиции, повторы
+ * выбрасываются, пропущенные идут в конец в порядке входа. Негодная форма - `undefined`
+ * (запасной путь). Результат: ключ кандидата -> место.
+ */
+function checkOrder(
+  raw: unknown,
+  input: { positions: CandidateVerdictPosition[] },
+  batchNo: number,
+): Map<string, VerdictOrderMark> | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const marks = new Map<string, VerdictOrderMark>();
+  let any = false;
+  for (const position of input.positions) {
+    const allowed = position.candidates.map((candidate) => candidate.key);
+    const entry = (raw as unknown[]).find(
+      (item): item is { p: unknown; keys: unknown; why?: unknown } =>
+        typeof item === 'object' && item !== null && (item as { p?: unknown }).p === position.p,
+    );
+    const given = Array.isArray(entry?.keys) ? (entry.keys as unknown[]) : [];
+    const why =
+      typeof entry?.why === 'object' && entry.why !== null
+        ? (entry.why as Record<string, unknown>)
+        : {};
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    for (const key of given) {
+      if (typeof key !== 'string' || !allowed.includes(key) || seen.has(key)) continue;
+      seen.add(key);
+      ordered.push(key);
+      any = true;
+    }
+    for (const key of allowed) if (!seen.has(key)) ordered.push(key);
+    ordered.forEach((key, at) => {
+      const reason = why[key];
+      marks.set(key, {
+        batch: batchNo,
+        order: at,
+        ...(typeof reason === 'string' && reason.trim() !== ''
+          ? { why: reason.trim().slice(0, ORDER_WHY_MAX_CHARS) }
+          : {}),
+      });
+    });
+  }
+  return any ? marks : undefined;
+}
 
 /** Сводка оценки для журнала `candidate_verdict_summary` (Q2 п.7). */
 export interface CandidateVerdictSummary {
@@ -227,9 +296,13 @@ export interface CandidateVerdictSummary {
   siteVerdicts: number;
   unknownByFailure: number;
   foreign: number;
-  /** Оценка по знакам входа и ответа (около четырёх знаков на токен). */
+  /**
+   * Оценка по знакам всего тела запроса (подсказка и вход с ctx) и ответа: шлюз расход не
+   * отдаёт (около трёх знаков на токен), поэтому `tokensEstimated` всегда истинно.
+   */
   inputTokens: number;
   outputTokens: number;
+  tokensEstimated: true;
 }
 
 /** Позиция заявки на входе оценки: предмет, названные признаки, тексты кандидатов по порядку. */
@@ -240,6 +313,10 @@ export interface VerdictRequestPosition {
   request?: string | undefined;
   /** Тексты кандидатов в порядке отбора (первые идут в пачку при пределе). */
   texts: readonly string[];
+  /** Контекст кандидатов (E16), параллельно `texts`: не цитируется, в память не входит. */
+  contexts?: readonly (string | undefined)[] | undefined;
+  /** Предметы других позиций заявки (E16). */
+  others?: readonly string[] | undefined;
 }
 
 export interface VerdictRunDeps {
@@ -258,6 +335,8 @@ export interface VerdictRun {
   verdicts: Array<Map<string, CandidateVerdict>>;
   /** По позиции: нормализованные тексты, не вошедшие в предел входа (не оценены, не показаны). */
   overflow: Array<Set<string>>;
+  /** По позиции: нормализованный текст -> место в порядке ответа модели (E17); нет - нет места. */
+  order: Array<Map<string, VerdictOrderMark>>;
   summary: CandidateVerdictSummary;
 }
 
@@ -295,6 +374,19 @@ const storedVerdictSchema = z.object({
 const memoryRecordSchema = z.record(z.string(), storedVerdictSchema);
 type MemoryRecord = z.infer<typeof memoryRecordSchema>;
 
+/** Запись памяти из тела вердикта: признаки копируются в изменяемый массив схемы памяти. */
+function storedOf(
+  body: Omit<CandidateVerdict, 'source'>,
+  now: Date,
+): MemoryRecord[string] {
+  const { traits, ...rest } = body;
+  return {
+    ...rest,
+    ...(traits === undefined ? {} : { traits: [...traits] }),
+    at: now.toISOString(),
+  };
+}
+
 async function loadMemory(state: WorkflowStateStore, posHash: string): Promise<MemoryRecord> {
   try {
     return (
@@ -304,6 +396,71 @@ async function loadMemory(state: WorkflowStateStore, posHash: string): Promise<M
   } catch {
     return {};
   }
+}
+
+/**
+ * Слияние записи памяти (G6): перечитать запись перед записью, чужие свежие вердикты не
+ * затираются, просроченные чистятся. `false` - запись не удалась (не ошибка подбора).
+ */
+async function mergeMemory(
+  state: WorkflowStateStore,
+  posHash: string,
+  known: MemoryRecord,
+  entries: ReadonlyMap<string, MemoryRecord[string]>,
+  now: Date,
+): Promise<boolean> {
+  const record: MemoryRecord = {};
+  const current = await loadMemory(state, posHash);
+  for (const [hash, stored] of Object.entries({ ...known, ...current })) {
+    if (isFresh(stored.at, now)) record[hash] = stored;
+  }
+  for (const [hash, stored] of entries) record[hash] = stored;
+  try {
+    await writeState(state, VERDICT_MEMORY_NAMESPACE, `${VERDICT_KEY_PREFIX}${posHash}`, record);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Вердикт, взятый из памяти: свежий вердикт по позиции (предмет, признаки, фраза) и тексту
+ * кандидата; нет или просрочен - `undefined`. Для вердиктов страниц сайтов (текст = адрес и
+ * предложение), которые даёт вызов извлечения, а не пачка.
+ */
+export async function recallVerdict(
+  state: WorkflowStateStore,
+  position: { subject: string; traits: readonly string[]; request?: string | undefined },
+  text: string,
+  now: Date,
+): Promise<CandidateVerdict | undefined> {
+  const memory = await loadMemory(
+    state,
+    positionHashOf(position.subject, position.traits, position.request),
+  );
+  const stored = memory[textHashOf(text)];
+  if (stored === undefined || !isFresh(stored.at, now)) return undefined;
+  const { at: _at, ...body } = stored;
+  return { ...body, source: 'memory' };
+}
+
+/** Записать вердикт в память (слиянием). Сбой не вердикт: `source: 'failure'` не пишется. */
+export async function rememberVerdict(
+  state: WorkflowStateStore,
+  position: { subject: string; traits: readonly string[]; request?: string | undefined },
+  text: string,
+  verdict: CandidateVerdict,
+  now: Date,
+): Promise<boolean> {
+  if (verdict.source === 'failure') return false;
+  const { source: _source, ...body } = verdict;
+  return mergeMemory(
+    state,
+    positionHashOf(position.subject, position.traits, position.request),
+    {},
+    new Map([[textHashOf(text), storedOf(body, now)]]),
+    now,
+  );
 }
 
 const isFresh = (at: string, now: Date): boolean => {
@@ -316,6 +473,7 @@ interface Pending {
   position: number;
   text: string;
   hash: string;
+  ctx?: string | undefined;
 }
 
 /** Пачка вызова: до `VERDICT_BATCH_MAX` кандидатов нескольких позиций. */
@@ -340,11 +498,18 @@ function inputOf(
         ...(source?.request === undefined || source.request.trim() === ''
           ? {}
           : { request: source.request.trim().slice(0, VERDICT_REQUEST_MAX_CHARS) }),
+        ...(source?.others === undefined || source.others.length === 0
+          ? {}
+          : { others: [...source.others] }),
         candidates: [],
       };
       byPosition.set(item.position, entry);
     }
-    entry.candidates.push({ key, text: item.text });
+    entry.candidates.push({
+      key,
+      text: item.text,
+      ...(item.ctx === undefined || item.ctx === '' ? {} : { ctx: item.ctx }),
+    });
   });
   return { input: { positions: [...byPosition.values()] }, keys };
 }
@@ -370,7 +535,10 @@ export async function evaluateCandidates(
     foreign: 0,
     inputTokens: 0,
     outputTokens: 0,
+    tokensEstimated: true,
   };
+  const orderMarks = positions.map(() => new Map<string, VerdictOrderMark>());
+  let batchCounter = 0;
   const verdicts = positions.map(() => new Map<string, CandidateVerdict>());
   const overflow = positions.map(() => new Set<string>());
   const memories: MemoryRecord[] = [];
@@ -383,7 +551,7 @@ export async function evaluateCandidates(
     const memory = await loadMemory(deps.state, posHash);
     memories.push(memory);
     const seen = new Set<string>();
-    for (const text of position.texts) {
+    for (const [at, text] of position.texts.entries()) {
       const norm = normalizeVerdictText(text);
       if (norm === '' || seen.has(norm)) continue;
       seen.add(norm);
@@ -400,7 +568,7 @@ export async function evaluateCandidates(
         summary.memoryHits += 1;
         continue;
       }
-      pending.push({ position: index, text, hash });
+      pending.push({ position: index, text, hash, ctx: position.contexts?.[at] });
     }
   }
   if (pending.length > 0 && deps.checker === undefined) {
@@ -420,7 +588,10 @@ export async function evaluateCandidates(
     used += 1;
     summary.calls += 1;
     const { input, keys } = inputOf(batch, positions);
-    summary.inputTokens += Math.ceil(JSON.stringify(input).length / CHARS_PER_TOKEN);
+    const batchNo = batchCounter;
+    batchCounter += 1;
+    const chars = checker.requestChars?.(input) ?? JSON.stringify(input).length;
+    summary.inputTokens += Math.ceil(chars / CHARS_PER_TOKEN);
     let answer: CandidateVerdictAnswer | undefined;
     let code = 'bad_answer';
     try {
@@ -451,14 +622,31 @@ export async function evaluateCandidates(
     }
     const byKey = new Map<string, VerdictAnswerItem>();
     for (const item of answer.results) if (!byKey.has(item.key)) byKey.set(item.key, item);
+    // E16: ключи без ответа - один дозапрос только их, если укладывается в предел вызовов.
+    const missing: Batch = [];
+    if (depth === 0 && used < VERDICT_MAX_CALLS) {
+      for (const [key, item] of keys) if (!byKey.has(key)) missing.push(item);
+    }
+    const marks = checkOrder(answer.order, input, batchNo);
     for (const [key, item] of keys) {
+      const mark = marks?.get(key);
+      if (mark !== undefined && !missing.includes(item)) {
+        orderMarks[item.position]?.set(normalizeVerdictText(item.text), mark);
+      }
+      if (missing.includes(item)) continue;
       const source = positions[item.position];
-      const verdict = checkVerdictItem(byKey.get(key), item.text, source?.traits ?? []);
+      // Цитата сверяется с текстом, каким он ушёл модели (после очистки ПДн), E16.
+      const sent = checker.sentText?.(item.text) ?? item.text;
+      const verdict = checkVerdictItem(byKey.get(key), sent, source?.traits ?? []);
       const norm = normalizeVerdictText(item.text);
       verdicts[item.position]?.set(norm, verdict);
       if (verdict.source === 'failure') continue;
       const { source: _source, ...body } = verdict;
-      fresh[item.position]?.set(item.hash, { ...body, at: now.toISOString() });
+      fresh[item.position]?.set(item.hash, storedOf(body, now));
+    }
+    if (missing.length > 0) {
+      deps.log?.('candidate_verdict_retry_missing', { candidates: missing.length });
+      await callBatch(missing, 1);
     }
   };
   const batches: Batch[] = [];
@@ -472,23 +660,14 @@ export async function evaluateCandidates(
   // Память: только разобранные и проверенные вердикты (не сбой); просроченные чистятся.
   for (const [index, entries] of fresh.entries()) {
     if (entries.size === 0) continue;
-    // G6: слияние - перечитать запись перед записью, чужие свежие вердикты не затираются.
-    const record: MemoryRecord = {};
-    const current = await loadMemory(deps.state, posHashes[index] ?? '');
-    for (const [hash, stored] of Object.entries({ ...(memories[index] ?? {}), ...current })) {
-      if (isFresh(stored.at, now)) record[hash] = stored;
-    }
-    for (const [hash, stored] of entries) record[hash] = stored;
-    try {
-      await writeState(
-        deps.state,
-        VERDICT_MEMORY_NAMESPACE,
-        `${VERDICT_KEY_PREFIX}${posHashes[index] ?? ''}`,
-        record,
-      );
-    } catch {
-      deps.log?.('candidate_verdict_memory_failed', {});
-    }
+    const stored = await mergeMemory(
+      deps.state,
+      posHashes[index] ?? '',
+      memories[index] ?? {},
+      entries,
+      now,
+    );
+    if (!stored) deps.log?.('candidate_verdict_memory_failed', {});
   }
   for (const map of verdicts) {
     for (const verdict of map.values()) {
@@ -496,8 +675,8 @@ export async function evaluateCandidates(
       if (verdict.verdict === 'foreign') summary.foreign += 1;
     }
   }
-  deps.log?.('candidate_verdict_summary', { ...summary });
-  return { verdicts, overflow, summary };
+  deps.log?.('candidate_verdict_summary', { ...summary, tokensEstimated: 'true' });
+  return { verdicts, overflow, order: orderMarks, summary };
 }
 
 /** Вход оценки по ключам кандидатов (офлайн-прогон Q6, E1): позиции с кандидатами. */
@@ -507,7 +686,15 @@ export interface KeyedVerdictInput {
     traits: readonly string[];
     /** Подлинная фраза сотрудника из заявки (до 300 знаков). */
     request?: string | undefined;
-    candidates: ReadonlyArray<{ key: string; text: string; supplierId?: string | undefined }>;
+    /** Предметы других позиций заявки (E16). */
+    others?: readonly string[] | undefined;
+    candidates: ReadonlyArray<{
+      key: string;
+      text: string;
+      supplierId?: string | undefined;
+      /** Контекст кандидата (E16): не цитируется. */
+      ctx?: string | undefined;
+    }>;
   }>;
 }
 
@@ -517,6 +704,8 @@ export interface KeyedVerdictRun {
   verdicts: Array<Map<string, CandidateVerdict>>;
   /** Ключи кандидатов сверх предела входа, по позиции (в вердикты не входят). */
   overflow: Array<Set<string>>;
+  /** По позиции: ключ кандидата -> место в порядке ответа модели (E17). */
+  order: Array<Map<string, VerdictOrderMark>>;
   summary: CandidateVerdictSummary;
 }
 
@@ -535,17 +724,22 @@ export async function evaluateKeyedCandidates(
       traits: position.traits,
       request: position.request,
       texts: position.candidates.map((candidate) => candidate.text),
+      contexts: position.candidates.map((candidate) => candidate.ctx),
+      others: position.others,
     })),
   );
   const verdicts = input.positions.map(() => new Map<string, CandidateVerdict>());
   const overflow = input.positions.map(() => new Set<string>());
+  const order = input.positions.map(() => new Map<string, VerdictOrderMark>());
   input.positions.forEach((position, index) => {
     for (const candidate of position.candidates) {
       const norm = normalizeVerdictText(candidate.text);
       const verdict = run.verdicts[index]?.get(norm);
       if (verdict !== undefined) verdicts[index]?.set(candidate.key, verdict);
       else overflow[index]?.add(candidate.key);
+      const mark = run.order[index]?.get(norm);
+      if (mark !== undefined) order[index]?.set(candidate.key, mark);
     }
   });
-  return { verdicts, overflow, summary: run.summary };
+  return { verdicts, overflow, order, summary: run.summary };
 }

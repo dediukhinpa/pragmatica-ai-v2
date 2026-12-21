@@ -22,6 +22,11 @@ export const verdictBodySchema = z.object({
 /** Ответ пачки: вердикт на каждый ключ кандидата. */
 export const candidateVerdictAnswerSchema = z.object({
   results: z.array(verdictBodySchema.extend({ key: z.string() })),
+  /**
+   * Порядок кандидатов по позициям (E17): необязателен и читается мягко - негодная форма не
+   * роняет вердикты, её разбирает и проверяет код (`src/candidate-verdict.ts`).
+   */
+  order: z.unknown().optional(),
 });
 export type CandidateVerdictAnswer = z.infer<typeof candidateVerdictAnswerSchema>;
 export type VerdictAnswerItem = z.infer<typeof verdictBodySchema>;

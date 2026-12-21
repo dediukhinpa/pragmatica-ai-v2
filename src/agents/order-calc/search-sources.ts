@@ -33,7 +33,11 @@ import {
   wordStartShare,
 } from '../../kit/domain/product-search';
 import { type PriceItem, type PriceTier, type PurchaseRequest } from '../../kit/domain/models';
-import { formatPriceAmount, type MarketPriceSample } from '../../kit/domain/market-price';
+import {
+  PRICE_FILE_LABEL_MAX_CHARS,
+  formatPriceAmount,
+  type MarketPriceSample,
+} from '../../kit/domain/market-price';
 import { pickStockFields } from '../../kit/domain/price-stock';
 import { articleDescription, pickArticles } from '../../kit/domain/shortlist-articles';
 import { articleLinkOnSite, linkInPriceRow } from '../../kit/domain/article-link';
@@ -72,10 +76,7 @@ import {
 import { enrichCandidatesWithinReserve } from './web-details';
 import { TIME_RESERVE_REASON } from './turn-reserve';
 import { refineWebHits, type RefinedWebHits } from './web-hits';
-import {
-  filterRelevantPrices,
-  type GradedPriceRow,
-} from './price-relevance';
+import type { GradedPriceRow } from './price-relevance';
 import { sharesProductWord } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
 import {
@@ -101,7 +102,6 @@ import {
   type RequestCriteria,
 } from '../../request-criteria';
 import { wordInLastReply } from '../../reply-grounding';
-import { rejectedCards } from '../../card-fit-check';
 import { confirmCardsOnSite } from '../../card-site-proof';
 import { isSuspiciousFileCard } from './suspicious-file-card';
 import { sectionOfFile } from '../../file-origin-note';
@@ -664,6 +664,13 @@ export function tierForQuantity(price: PriceItem, quantity: number | undefined):
   return found;
 }
 
+/** Имя файла прайса для контекста оценки: без каталога и расширения, не длиннее предела. */
+function priceFileOf(sourceFile: string | undefined): { priceFile?: string } {
+  const base = (sourceFile ?? '').split(/[\\/]/u).pop() ?? '';
+  const name = base.replace(/\.[A-Za-z0-9]{1,5}$/u, '').trim().slice(0, PRICE_FILE_LABEL_MAX_CHARS);
+  return name === '' ? {} : { priceFile: name };
+}
+
 /** Цена строки прайса в форме шорт-листа (общая для поиска и названных поставщиков). */
 export function priceSampleOf(
   item: string,
@@ -676,6 +683,7 @@ export function priceSampleOf(
     item,
     // Товар, как он назван в прайсе: показывается вместо позиции заявки
     offer: price.productName,
+    ...priceFileOf(price.sourceFile),
     // Цена ступени тиража заявки; без тиража или ниже первой ступени - основная цена строки.
     amount: tier?.price ?? price.price,
     currency: price.currency,
@@ -1726,36 +1734,16 @@ export const knowledgeSearch = {
         // Спорные карточки всех позиций - одним вызовом, рядом с проверкой строк.
         const awaitingSite: Set<string>[] = perQuery.map(() => new Set<string>());
         const siteProofs = new Map<string, 'exact' | 'similar'>();
-        const [checked, rejected] = await Promise.all([
-          filterRelevantPrices(
-            deps,
-            context,
-            perQuery.map((found) => {
-              const requirements = requirementsForItem(request, found.query);
-              return {
-                position: found.query,
-                ...(requirements === undefined ? {} : { requirements }),
-                // Свои строки (предмет позиции - предмет строки) идут первыми: предел названий и
-                // вызовов не тратится на «с лентой» и названия коллекций.
-                rows: sameRowsFirst(found.query, rowsToCheck(found.priceSearch)),
-              };
-            }),
-          ),
-          rejectedCards(
-            deps,
-            context,
-            request,
-            perQuery.map(({ query, cards }) => ({
-              query,
-              cards: [...cards].flatMap(([cardId, { card, disputed, byDefinition }]) =>
-                disputed === undefined
-                  ? []
-                  : [{ cardId, name: card.name, texts: disputed, byDefinition, website: card.website }],
-              ),
-            })),
-            awaitingSite,
-          ),
-        ]);
+        // .83 (E1): отдельной проверки строк и спорных карточек моделью здесь больше нет. Поиск
+        // только отбирает кандидатов (свои строки первыми - порядок входа), а «тот же / похожий /
+        // чужой» говорит единая оценка кандидатов в `buildShortlist` после жёстких условий.
+        const checked: GradedPriceRow[][] = perQuery.map((found) =>
+          sameRowsFirst(found.query, rowsToCheck(found.priceSearch)).map((row) => ({
+            row,
+            grade: 'exact' as const,
+          })),
+        );
+        const rejected: Set<string>[] = perQuery.map(() => new Set<string>());
         // D22: карточка по редкому определению с сайтом не вычёркивается сразу, а проверяется по
         // страницам своего сайта ДО показа (после отбора страницы проверять поздно: она уже
         // собрана). Подтверждена - идёт кандидатом с пометкой siteProof; не открылся сайт, товара

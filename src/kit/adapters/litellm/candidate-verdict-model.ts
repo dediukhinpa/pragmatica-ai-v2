@@ -32,6 +32,9 @@ export function candidateVerdictAnswerTokens(input: CandidateVerdictInput): numb
  * Правила оценки. Примеры вымышленные и общие. Модель судит только по данным кандидата и
  * обязана привести цитату из его текста; признаки сотрудника сверяются по одному.
  */
+/** Знаков обвязки пользовательского сообщения вокруг JSON входа (для оценки токенов). */
+const USER_WRAPPER_CHARS = 40;
+
 const SYSTEM_PROMPT = [
   'Ты помогаешь закупщику. На входе позиции заявки: предмет (subject), признаки, которые назвал',
   'сотрудник (traits), и кандидаты под ключами (c1, c2...) - тексты из прайсов, карточек',
@@ -101,7 +104,14 @@ function stripVerdictInput(
     subject: clean(position.subject),
     ...(position.request === undefined ? {} : { request: clean(position.request) }),
     traits: position.traits.map(clean),
-    candidates: position.candidates.map(({ key, text }) => ({ key, text: clean(text) })),
+    ...(position.others === undefined || position.others.length === 0
+      ? {}
+      : { others: position.others.map(clean) }),
+    candidates: position.candidates.map(({ key, text, ctx }) => ({
+      key,
+      text: clean(text),
+      ...(ctx === undefined || ctx === '' ? {} : { ctx: clean(ctx) }),
+    })),
   }));
   const dropped = mode === 'enforce' && failed > 0 ? 1 : 0;
   if (totalWebPiiCounts(counts) > 0 || failed > 0) {
@@ -128,6 +138,21 @@ export class ModelCandidateVerdictChecker implements CandidateVerdictChecker {
     private readonly model: string,
     private readonly options: { strip?: PriceRelevancePiiStrip | undefined } = {},
   ) {}
+
+  /** Текст так, как он уходит модели: цитата сверяется с ним, а не с исходным (E16). */
+  sentText(text: string): string {
+    const strip = this.options.strip;
+    if (strip === undefined || strip.mode !== 'enforce') return text;
+    try {
+      return (strip.sanitize ?? sanitizeWebPageText)(text).text;
+    } catch {
+      return text;
+    }
+  }
+
+  requestChars(input: CandidateVerdictInput): number {
+    return SYSTEM_PROMPT.length + JSON.stringify(input).length + USER_WRAPPER_CHARS;
+  }
 
   async check(input: CandidateVerdictInput, options: CandidateVerdictOptions): Promise<unknown> {
     options.signal.throwIfAborted();
