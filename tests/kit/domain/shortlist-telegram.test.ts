@@ -320,9 +320,11 @@ describe('место канала в шорт-листе (решение вла�
     Array.from({ length: count }, () => label);
 
   test('точность выше источника: база без подтверждения ниже канала с точной ценой (D17)', () => {
+    // .83: «точность» - вердикт модели; у строк базы без вердикта «не определено» (E10).
+    const same = { verdict: 'same' as const, source: 'batch' as const, traits: [] };
     const results = [
-      source('web', webs(1)),
-      source('telegram', channels(1)),
+      source('web', webs(1).map((item) => ({ ...item, verdict: same }))),
+      source('telegram', channels(1).map((item) => ({ ...item, verdict: same }))),
       source('knowledge', baseOf(2, { prices: undefined })),
     ];
     expect(shown(results)).toEqual(['канал', 'веб', 'база', 'база']);

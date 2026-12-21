@@ -36,8 +36,12 @@ const required = shortlistPlaceOf(
 
 describe('порядок: товар обязателен, город сортирует среди подходящих', () => {
   test('подходящий товар из другого города выше чужого товара из нужного города', () => {
-    const exactElsewhere = entry('exact', { city: 'Пермь', accuracy: 0 });
-    const wrongInCity = entry('wrong', { city: 'Екатеринбург', goodsUnchecked: true });
+    // .83: «подходящий» - вердикт модели; у чужого из города вердикта нет («не определено»).
+    const exactElsewhere = entry('exact', {
+      city: 'Пермь',
+      verdict: { verdict: 'same', source: 'batch', traits: [] },
+    });
+    const wrongInCity = entry('wrong', { city: 'Екатеринбург' });
     const arranged = placeArranged([wrongInCity, exactElsewhere], 0, required);
     expect(arranged.map((item) => item.supplierId)).toEqual(['exact', 'wrong']);
   });
@@ -123,7 +127,13 @@ describe('шапка списка: нет подходящих в городе',
 
   test('есть подтверждённый: строки нет; места не требовали: строки нет', () => {
     const shown = placeArranged(
-      [entry('a', { city: 'Пермь' }), entry('b', { city: 'Екатеринбург' })],
+      [
+        entry('a', { city: 'Пермь' }),
+        entry('b', {
+          city: 'Екатеринбург',
+          verdict: { verdict: 'same', source: 'batch', traits: [] },
+        }),
+      ],
       0,
       required,
     );

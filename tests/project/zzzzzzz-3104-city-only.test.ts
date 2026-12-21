@@ -31,18 +31,29 @@ const request = {
 const required = shortlistPlaceOf(request, undefined, undefined, []).required!;
 
 describe('город подтверждён только для подходящих по предмету', () => {
-  test('карточка в городе, найденная лишь по группе, местной не считается', () => {
+  test('строка в городе без вердикта «тот же/похожий» местной не считается', () => {
     const groupOnly = entry('group', { city: 'Екатеринбург', cardGroup: 'брелоки' });
     const [shown] = placeArranged([groupOnly], 0, required);
     expect(shown?.locationGroup).toBeUndefined();
     expect(shown?.placeNote).toBe(NOT_CONFIRMED_SUBJECT_NOTE);
   });
 
-  test('точная категория в городе остаётся местной', () => {
+  test('категория карточки подтверждением не служит: «не определено» - не местная', () => {
     const exact = entry('exact', { city: 'Екатеринбург', categoryConfirmed: true });
     const [shown] = placeArranged([exact], 0, required);
-    expect(shown?.locationGroup).toBe('Екатеринбург');
-    expect(shown?.placeNote).toBeUndefined();
+    expect(shown?.locationGroup).toBeUndefined();
+  });
+
+  test('вердикт «тот же» в городе - местная, «похожий» - тоже', () => {
+    for (const kind of ['same', 'similar'] as const) {
+      const judged = entry('judged', {
+        city: 'Екатеринбург',
+        verdict: { verdict: kind, source: 'batch', traits: [] },
+      });
+      const [shown] = placeArranged([judged], 0, required);
+      expect(shown?.locationGroup).toBe('Екатеринбург');
+      expect(shown?.placeNote).toBeUndefined();
+    }
   });
 });
 
@@ -55,11 +66,11 @@ describe('отказ от других регионов: фильтр до со�
     entry('omsk', { city: 'Омск' }),
   ];
 
-  test('разбор: местные, другие города, город не подтверждён', () => {
+  test('разбор: местные, другие города, город не подтверждён (до оценки модели - только место)', () => {
     const split = splitByRequiredCity(pool, required);
-    expect(split.local.map((item) => item.supplierId)).toEqual(['here']);
+    expect(split.local.map((item) => item.supplierId)).toEqual(['here', 'group']);
     expect(split.other.map((item) => item.supplierId)).toEqual(['perm', 'omsk']);
-    expect(split.unknown.map((item) => item.supplierId)).toEqual(['nocity', 'group']);
+    expect(split.unknown.map((item) => item.supplierId)).toEqual(['nocity']);
   });
 
   test('признак читается из критериев заявки; без него - нет', () => {

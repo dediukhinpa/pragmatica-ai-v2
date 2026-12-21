@@ -28,8 +28,15 @@ function order(entries: ShortlistEntry[], wish: typeof MAKER | undefined = MAKER
   return placeArranged(entries, 0, required, wish).map((item) => item.supplierId);
 }
 
+// .83: порядок задаёт вердикт модели (записанный ответ), а не флаги правил.
+const SAME = { verdict: 'same', source: 'batch', traits: [] } as const;
+const CONTRADICTS = {
+  verdict: 'same',
+  source: 'batch',
+  traits: [{ trait: 'цвет', state: 'contradicts' }],
+} as const;
 const elsewhere = (id: string, city: string, kinds: ShortlistEntry['kinds'] = ['contract']) =>
-  entry(id, { city, kinds, prices: [price()], accuracy: 0, accuracyByGoods: 0 });
+  entry(id, { city, kinds, prices: [price()], verdict: SAME });
 
 describe('R16: подходящие из города первыми (состав S1.1)', () => {
   const others = [
@@ -46,15 +53,13 @@ describe('R16: подходящие из города первыми (соста
     city: 'Екатеринбург',
     kinds: ['stock'],
     prices: [price()],
-    accuracy: 0,
-    accuracyByGoods: 0,
+    verdict: SAME,
   });
   const makerLocal = entry('logo', {
     city: 'Екатеринбург',
     sources: ['web'],
     webPrice: price() as never,
-    accuracy: 0,
-    accuracyByGoods: 0,
+    verdict: SAME,
   });
 
   test('оба из Екатеринбурга выше всех из других городов; изготовитель раньше склада', () => {
@@ -68,7 +73,7 @@ describe('R16: подходящие из города первыми (соста
     expect(arranged.map((item) => item.supplierId)).toEqual(input.map((e) => e.supplierId));
   });
 
-  test('не подходящий по предмету из города (только по группе) не поднимается', () => {
+  test('из города без вердикта «тот же/похожий» не поднимается', () => {
     const groupOnly = entry('group', { city: 'Екатеринбург', cardGroup: 'bag_charms' });
     const out = order([...others, groupOnly, stockLocal]);
     expect(out[0]).toBe('sima');
@@ -79,12 +84,13 @@ describe('R16: подходящие из города первыми (соста
     const conflict = entry('wrong', {
       city: 'Екатеринбург',
       prices: [price()],
-      accuracy: 2,
-      accuracyByGoods: 2,
-      accuracyGap: 0.3,
+      verdict: CONTRADICTS,
     });
     const out = order([conflict, ...others, stockLocal]);
-    expect(out[out.length - 1]).toBe('wrong');
+    // Противоречие названному признаку - после всех «тот же»; ниже него только «не определено».
+    const same = out.filter((id) => id !== 'wrong' && id !== 'chel');
+    expect(out.indexOf('wrong')).toBe(same.length);
+    expect(out[out.length - 1]).toBe('chel');
     expect(out[0]).toBe('sima');
   });
 });
@@ -118,15 +124,18 @@ describe('шапка: строка порядка и пометка об изг�
       references: [],
       locationGroup: 'Екатеринбург',
       kinds,
+      verdict: SAME,
     }) as never;
 
   test('в городе только склады - строка «изготовителей не нашли»', () => {
     const lines = noMakerInPlaceLines({
       entries: [local('a', ['stock']), local('b', ['stock'])],
-      placeWhere: 'Екатеринбург',
+      placeWhere: 'в Екатеринбурге',
       supplyKind: decision,
     } as never);
-    expect(lines[0]).toContain('Изготовителей в Екатеринбург');
+    // `placeWhere` уже с предлогом: «в в» не бывает.
+    expect(lines[0]).toContain('Изготовителей в Екатеринбурге не нашли');
+    expect(lines[0]).not.toContain('в в');
   });
 
   test('есть изготовитель или вид неизвестен - строки нет', () => {
@@ -135,7 +144,7 @@ describe('шапка: строка порядка и пометка об изг�
       [local('a', ['stock']), local('b', [])],
     ]) {
       expect(
-        noMakerInPlaceLines({ entries, placeWhere: 'Екатеринбург', supplyKind: decision } as never),
+        noMakerInPlaceLines({ entries, placeWhere: 'в Екатеринбурге', supplyKind: decision } as never),
       ).toEqual([]);
     }
   });

@@ -57,7 +57,7 @@
           "name": "askManagerToChoose",
           "arguments": {
             "requestId": "req-4",
-            "version": "rmwqssmtzxsnxzvs"
+            "version": "strtjttwwzmtqjhh"
           }
         }
       ],
@@ -67,7 +67,7 @@
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "ce0f35885105f30c413af9fb3cd53c63e00971e0aef9727d7e949e2b506cd94c"
+      "requestHash": "71596ce9644dc480b64a6c14dfc35cbe3ec9063d44dc3a901d9975c7fcfa02f0"
     }
   ],
   "synthetic": true

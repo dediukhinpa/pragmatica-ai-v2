@@ -1,0 +1,13 @@
+--- tests/application/agents/shortlist-kinds-display.test.ts
++++ tests/application/agents/shortlist-kinds-display.test.ts
+@@ -108,7 +108,9 @@
+     const text = textOf(target);
+     expect(text).toContain(' · товары не проверены');
+     expect(text).toContain('Артикулы: товары не проверены: строки прайса не показаны');
+-    expect(text).toContain('Почему в списке: Найден в прайсах базы, товары не проверены.');
++    // .83: причина говорит словами владельца (E9), а не флагом «товары не проверены».
++    expect(text).toContain('Почему в списке: Найден в базе, цены нет - уточните цену.');
++    expect(text.toLowerCase()).toContain('модель не смогла определить, тот ли это товар');
+     expect(text).not.toContain('тот же товар');
+     expect(text).not.toContain('подходящих артикулов в прайсе не найдено');
+     expect(cell(target, 'Пометки')).toBe('товары не проверены');

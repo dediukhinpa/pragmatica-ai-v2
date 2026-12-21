@@ -1,0 +1,12 @@
+--- tests/application/agents/shortlist-web-marks-review.test.ts
++++ tests/application/agents/shortlist-web-marks-review.test.ts
+@@ -70,7 +70,8 @@
+         cardValue(target, 'Почему в списке'),
+       ]) {
+         expect(value).not.toContain(REASON);
+-        expect(value).toContain('по товару заявки');
++        // .83: у строки нет вердикта - причина говорит об этом словами владельца (E9).
++        expect(value.toLowerCase()).toContain('модель не смогла определить');
+       }
+     });
+   }

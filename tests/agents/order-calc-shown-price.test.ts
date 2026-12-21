@@ -152,7 +152,9 @@ describe('главная цена строки во всех местах', () =
         if (item.noArticlesInReason === true) expect(reason).not.toContain('артикул');
         // Ведёт база с одними артикулами: текст прежний, цена сайта в нём не называется.
         if (item.articlesRange !== undefined) {
-          expect(reason).toBe('Найден в базе по товару заявки.');
+          // .83: без вердикта модели строка «не определено» (E10); цена сайта в тексте не названа.
+          expect(reason).toStartWith('Найден в базе, цены нет - уточните цену.');
+          expect(reason).not.toContain('₽');
         }
         // Источник в причине: пометка «из интернета» только когда главная цена с сайта.
         expect(reason.toLowerCase().includes('из интернета')).toBe(item.chatOrigin === 'web');
