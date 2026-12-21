@@ -306,14 +306,39 @@ const ONLY_MADE = new RegExp(
   'u',
 );
 
+/** Перепродавец: «перепродавцы», «перекупщики», «посредники», «реселлеры». */
+const RESALE_WORD = /^(?:перепродав|перекуп|посредник|реселлер)\p{L}*$/u;
+/** Отрицание в реплике. */
+const RESALE_NEGATION = /^(?:не|нет|без|никаких|кроме)$/u;
+/** Сколько слов между отрицанием и перепродавцом ещё считается одной мыслью. */
+const RESALE_GAP_WORDS = 2;
+
 /**
- * След отказа от готового в реплике: отказ рядом со словом «готовое» (правила `madeToOrderMode`)
- * или прямое «под заказ», «индивидуальный пошив». Просьба найти производителя следом не
- * считается: это вид поставщика (порядок, а не отсев).
+ * Отказ от перепродавцов: отрицание рядом со словом перепродавца («перепродавцы не
+ * интересуют», «посредники не нужны», «не перекупщики», «без посредников»). «Не только
+ * перекупщики» - не отказ. Это отказ от готового товара у посредников, то есть нужен изготовитель.
+ */
+export function hasResaleRefusal(text: string): boolean {
+  const norm = normalized(text);
+  if (NOT_ONLY.test(norm)) return false;
+  const words = norm.split(' ').filter((word) => word !== '');
+  return words.some((word, at) => {
+    if (!RESALE_WORD.test(word)) return false;
+    const near = words.slice(Math.max(0, at - 1 - RESALE_GAP_WORDS), at + RESALE_GAP_WORDS + 2);
+    return near.some((other) => RESALE_NEGATION.test(other));
+  });
+}
+
+/**
+ * След отказа от готового в реплике: отказ рядом со словом «готовое» (правила `madeToOrderMode`),
+ * прямое «под заказ», «индивидуальный пошив» или отказ от перепродавцов. Просьба найти
+ * производителя следом не считается: это вид поставщика (порядок, а не отсев).
  */
 export function hasMadeToOrderTrace(text: string): boolean {
   const norm = normalized(text);
-  return madeToOrderMode(norm, text) === 'set' || ONLY_MADE.test(norm);
+  return (
+    madeToOrderMode(norm, text) === 'set' || ONLY_MADE.test(norm) || hasResaleRefusal(text)
+  );
 }
 
 /** Просьба искать в базе или в «1С»: база названа в части без отрицания, не вопрос «зачем». */

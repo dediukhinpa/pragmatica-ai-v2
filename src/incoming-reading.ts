@@ -8,7 +8,8 @@
 import { z } from 'zod';
 import type { ReadingDirective } from './reading-directive';
 import { parsePlaceRequest } from './ru-places';
-import { hasCityOnlyTrace, hasMadeToOrderTrace } from './search-mode';
+import { makerAskObjects } from './kit/domain/request-supply-kind';
+import { hasCityOnlyTrace, hasMadeToOrderTrace, hasResaleRefusal } from './search-mode';
 import { overlapCount, subjectOfProduct, type TaskBoard } from './task-switch';
 
 /** Связь реплики с заявкой. */
@@ -67,6 +68,8 @@ export interface ReadingContext {
   otherAuthorsCurrent?: boolean;
   /** По заявке уже показан список поставщиков (есть сохранённый шорт-лист). */
   listShown?: boolean;
+  /** В текущей заявке уже назван город: «другие города не показывай» относится к нему. */
+  requestHasCity?: boolean;
 }
 
 /** Слова «город нужен» в уточнении существующей заявки: «мне нужно в…», «надо в…». */
@@ -123,14 +126,15 @@ const NOT_A_PRODUCT = /^(?:заяв|задач|поставщ|предыдущ|�
 /** Следы режимов в реплике: без них поле ответа модели отбрасывается. */
 const MODE_TRACE: Readonly<Record<'web' | 'base' | 'madeToOrderOnly', RegExp>> = {
   web: new RegExp(
-    String.raw`(?:интернет|(?<!\p{L})сет[иью](?!\p{L})|сайт|гугл|googl|яндекс|онлайн|веб|` +
+    String.raw`(?:интернет|инет|интерн|поисковик|(?<!\p{L})сет[иью](?!\p{L})|сайт|гугл|googl|` +
+      String.raw`яндекс|онлайн|веб|` +
       String.raw`(?<!\p{L})web(?!\p{L}))`,
     'u',
   ),
   base: /(?:(?<!\p{L})баз|(?<!\p{L})1\s?[сc](?!\p{L}))/u,
   madeToOrderOnly: new RegExp(
     '(?:изгот|пошив|шьет|шить|сшит|под заказ|индивидуал|производ|склад|готов|серийн|' +
-      'полк|чертеж|нанес)',
+      'полк|чертеж|нанес|перепродав|перекуп|посредник|реселлер)',
     'u',
   ),
 };
@@ -174,7 +178,58 @@ const UNITS: Readonly<Record<string, number>> = {
 /** Множители чисел: «тыс», «млн». */
 const THOUSAND_FACTOR = 1_000;
 const MILLION = 1_000_000;
-const THOUSAND = /^тыс(?:яча|ячи|яч|\.)?$|^тысяч\p{L}*$/u;
+const THOUSAND = /^тыс(?:яча|ячи|яч|ячу|ячей|ячам|\.)?$|^тысяч\p{L}*$/u;
+
+/**
+ * Числительные во всех падежах: основа слова и значение. Разбор общий (единицы, «-надцать»,
+ * десятки, сотни), а не список под фразы: «восемьсот», «восьмисот», «восьмистам» - одно число.
+ */
+const NUMERAL_FORMS: ReadonlyArray<readonly [RegExp, number]> = [
+  [/^одн\p{L}*$|^один$/u, 1],
+  [/^дв(?:а|е|ух|ум|умя)$/u, 2],
+  [/^тр(?:и|ех|ем|емя)$/u, 3],
+  [/^четыр(?:е|ех|ем|ьмя)$/u, 4],
+  [/^пят(?:ь|и|ью)$/u, 5],
+  [/^шест(?:ь|и|ью)$/u, 6],
+  [/^сем(?:ь|и|ью)$/u, 7],
+  [/^восем(?:ь|и|ью)$|^восьми$/u, 8],
+  [/^девят(?:ь|и|ью)$/u, 9],
+  [/^десят(?:ь|и|ью)$|^десять$/u, 10],
+  [/^одиннадцат(?:ь|и|ью)$/u, 11],
+  [/^двенадцат(?:ь|и|ью)$/u, 12],
+  [/^тринадцат(?:ь|и|ью)$/u, 13],
+  [/^четырнадцат(?:ь|и|ью)$/u, 14],
+  [/^пятнадцат(?:ь|и|ью)$/u, 15],
+  [/^шестнадцат(?:ь|и|ью)$/u, 16],
+  [/^семнадцат(?:ь|и|ью)$/u, 17],
+  [/^восемнадцат(?:ь|и|ью)$/u, 18],
+  [/^девятнадцат(?:ь|и|ью)$/u, 19],
+  [/^двадцат(?:ь|и|ью)$/u, 20],
+  [/^тридцат(?:ь|и|ью)$/u, 30],
+  [/^сорок(?:а|у|ом|е)?$/u, 40],
+  [/^пятьдесят$|^пятидесят(?:и|ью)?$/u, 50],
+  [/^шестьдесят$|^шестидесят(?:и|ью)?$/u, 60],
+  [/^семьдесят$|^семидесят(?:и|ью)?$/u, 70],
+  [/^восемьдесят$|^восьмидесят(?:и|ью)?$/u, 80],
+  [/^девяност(?:о|а|у)$|^девяноста$/u, 90],
+  [/^сто$|^ста$/u, 100],
+  [/^двест(?:и|а)$|^двухсот$|^двумстам$|^двумястами$/u, 200],
+  [/^трист(?:а|ам)$|^трехсот$|^тремстам$|^тремястами$/u, 300],
+  [/^четырест(?:а|ам)$|^четырехсот$|^четыремстам$|^четырьмястами$/u, 400],
+  [/^пятьсот$|^пятисот$|^пятистам$|^пятьюстами$/u, 500],
+  [/^шестьсот$|^шестисот$|^шестистам$|^шестьюстами$/u, 600],
+  [/^семьсот$|^семисот$|^семистам$|^семьюстами$/u, 700],
+  [/^восемьсот$|^восьмисот$|^восьмистам$|^восемьюстами$/u, 800],
+  [/^девятьсот$|^девятисот$|^девятистам$|^девятьюстами$/u, 900],
+  [/^полторы$|^полутора$/u, 1.5],
+];
+
+/** Значение числительного в любом падеже; не числительное - `undefined`. */
+function numeralValue(word: string): number | undefined {
+  const exact = UNITS[word];
+  if (exact !== undefined) return exact;
+  return NUMERAL_FORMS.find(([form]) => form.test(word))?.[1];
+}
 
 /** Числа реплики после приведения: «1,5 тысяч», «800р», «1 200», «восемьсот», «две тысячи». */
 export function numbersIn(text: string): Set<number> {
@@ -206,13 +261,15 @@ export function numbersIn(text: string): Set<number> {
     open = false;
   };
   for (const word of words) {
-    const unit = UNITS[word];
+    const unit = numeralValue(word);
     if (unit !== undefined) {
       current += unit;
       open = true;
-    } else if (THOUSAND.test(word) && (open || total > 0)) {
-      total += (current === 0 ? 1 : current) * 1000;
+    } else if (THOUSAND.test(word)) {
+      // «Тысяча штук», «две тысячи»: без числа перед словом - ровно одна тысяча.
+      total += (current === 0 ? 1 : current) * THOUSAND_FACTOR;
       current = 0;
+      open = true;
     } else flush();
   }
   flush();
@@ -422,7 +479,9 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
   if (talks) {
     for (const key of READING_MODES) modes[key] = settingOf(modesIn[key]);
   }
-  if (modes.cityOnly === 'on' && city === null) {
+  // R16: города в самой реплике нет, но он уже назван в текущей заявке («другие города не
+  // показывай») - отказ от других мест относится к нему; нет города нигде - поле отбрасывается.
+  if (modes.cityOnly === 'on' && city === null && context.requestHasCity !== true) {
     reject('cityOnly');
     modes.cityOnly = 'keep';
   }
@@ -446,7 +505,10 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
     const traced = MODE_TRACE[key].test(flat(text));
     // «Найти производителей» - вид поставщика, а не отказ от готового: отсев только со следом.
     const madeOn = key === 'madeToOrderOnly' && modes[key] === 'on';
-    const denied = madeOn && (!hasMadeToOrderTrace(text) || negatedNear(text));
+    // «Перепродавцы не интересуют»: отрицание у перепродавцов, а не у изготовления.
+    const denied =
+      madeOn &&
+      (!hasMadeToOrderTrace(text) || (negatedNear(text) && !hasResaleRefusal(text)));
     if (!traced || denied) {
       reject(key);
       modes[key] = 'keep';
@@ -471,6 +533,9 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
 
   const makerRaw = answer['maker'];
   let maker: ReadingMaker = makerRaw === 'maker' || makerRaw === 'any' ? makerRaw : 'none';
+  // R2: слова исполнителя и глагол изготовления («какая типография напечатает…») - след в самой
+  // реплике: вид «изготовитель» ставится, даже когда модель ответила none. «any» не трогается.
+  if (talks && maker === 'none' && makerAskObjects(text).length > 0) maker = 'maker';
   if (!talks) maker = 'none';
   if (maker === 'maker' && product === null && board.current === null) {
     reject('maker');
