@@ -139,12 +139,12 @@ describe('проверки кода над ответом модели', () => {
     expect(reading?.rejected).toContain('product');
   });
 
-  test('товар текущей заявки: new снижается до уточнения', () => {
+  test('F19: связь решает модель, общее слово с текущей заявкой new не снижает', () => {
     const reading = validateReading(answer({ link: 'new', product: 'ручки' }), {
       text: 'нужны ручки синие',
       board,
     });
-    expect(reading?.link).toBe('clarify');
+    expect(reading?.link).toBe('new');
   });
 
   test('настоящий новый товар принимается', () => {
@@ -691,7 +691,7 @@ describe('заявка автора и рассуждения', () => {
     script = [answer({ link: 'new', product: 'ручки' })];
     await say('нужны ручки');
     await save(['ручки']);
-    script = [answer({ link: 'new', product: 'ручки синие' })];
+    script = [answer({ link: 'clarify', product: 'ручки синие' })];
     await say('а ещё ручки синие');
     expect(inputs[1]?.currentItems).toEqual(['ручки']);
     const { board } = await loadBoard(deps.state, THREAD, deps.clock.now());

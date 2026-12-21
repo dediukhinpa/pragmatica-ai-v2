@@ -332,6 +332,23 @@ describe('только пустое', () => {
     }
   });
 
+  test('та же фамилия без совпадающих имени или инициалов - другой человек (.84 Q4e)', async () => {
+    const cases: Array<[string, string]> = [
+      ['Руководов', DIRECTOR],
+      ['Руководов А.Б.', DIRECTOR],
+      ['Руководов Алексей', DIRECTOR],
+      ['Менеджеров', 'Менеджеров Пётр Сергеевич'],
+      ['Менеджеров С.П.', 'Менеджеров Пётр Сергеевич'],
+    ];
+    for (const [known, director] of cases) {
+      const world = await worldWith({ inn: INN_ALPHA, contacts: [person(known)] });
+      const evidence = evidenceOf({ registryPages: [registryPage({ director })] });
+      const names = namesOf(await run(world, evidence));
+      expect(names).toContain(director);
+      expect(names).toContain(known);
+    }
+  });
+
   test('ответственный за Прагматику автоматически не назначается', async () => {
     const roles = (await run(await worldWith())).flatMap((item) => item.roles ?? []);
     expect(roles).not.toContain('pragmatika_manager');

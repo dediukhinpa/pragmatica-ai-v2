@@ -37,6 +37,7 @@ import type {
 import type { Crm } from '../../kit/ports/crm.owned';
 import type { KnowledgeSearch } from '../../kit/ports/knowledge-search.owned';
 import type { PriceRelevanceChecker } from '../../kit/ports/price-relevance';
+import type { IntakeVerifier } from '../../intake-verify';
 import type { CandidateVerdictChecker } from '../../kit/ports/candidate-verdict';
 import type { ContractOfferKindChecker } from '../../kit/ports/contract-offer-kind';
 import type { SupplierReplyMatcher } from '../../kit/ports/supplier-reply-matcher';
@@ -50,6 +51,7 @@ import type {
   SitePagePicker,
   SupplierDigester,
   SupplierSiteChooser,
+  WebAggregator,
   WebCandidateEnricher,
   WebHitClassifier,
   WebQueryPlanner,
@@ -245,6 +247,11 @@ export interface OrderCalcDeps extends HandoffCapable,
    */
   webClassifier?: WebHitClassifier | undefined;
   /**
+   * Сводка выдачи сильной моделью (.84, F22): сначала она, при отсутствии настройки или сбое -
+   * прежний `webClassifier`.
+   */
+  webAggregator?: WebAggregator | undefined;
+  /**
    * Проверка строк прайсов моделью: один вызов на сборку отвечает, какие найденные строки - тот
    * же товар, что в позиции заявки (этап 121). Без неё найденные строки принимаются как есть. В
    * боевой сборке - флаг `PRICE_RELEVANCE_ENABLED` (по умолчанию включён).
@@ -269,6 +276,16 @@ export interface OrderCalcDeps extends HandoffCapable,
    * задано - все кандидаты `unknown` (Q3).
    */
   candidateVerdict?: CandidateVerdictChecker | undefined;
+  /**
+   * Повтор полного подбора сильной моделью (.84, F1): тот же адаптер со своей настройкой
+   * `candidate-verdict:recheck-model`. Нет записи настройки или порта - повтора нет.
+   */
+  candidateVerdictRecheck?: CandidateVerdictChecker | undefined;
+  /**
+   * Проверяющий вызов сильной модели после сохранения заявки (.85, F21): правки признаков по
+   * словам сотрудника. Нет порта или записи настройки - заявка остаётся как есть.
+   */
+  intakeVerifier?: IntakeVerifier | undefined;
   /**
    * Проверка спорных карточек подбора моделью (`SUPPLIER_CARD_FIT_MODEL_ENABLED`): у записи
    * карточки есть назначение или материал, а в позиции их нет. Не задано - такие карточки

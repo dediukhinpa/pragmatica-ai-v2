@@ -16,6 +16,15 @@ export interface WebPlanItem {
   unit: string;
   /** Характеристики товара из задачи (без ПДн): по ним строят запросы и судят о выдаче. */
   requirements?: string | undefined;
+  /**
+   * Признаки позиции из критериев заявки и уточнений (цвет, объём в мл, «под заказ»), те же, что
+   * у оценки кандидатов. Нет признака - поля нет: модель ничего не домысливает.
+   */
+  traits?: string[] | undefined;
+  /** Город из критериев заявки. */
+  city?: string | undefined;
+  /** Бюджет: цена за единицу не выше, в рублях. */
+  maxPrice?: number | undefined;
 }
 
 /** Что известно о заявке: позиции и поля формы (ключ -> значение). */
@@ -91,6 +100,47 @@ export interface WebHitClassifyInput {
 export interface WebHitClassifier {
   /** Сырой объект `{results: [...]}` от модели; проверяет вызывающий код (Zod). */
   classify(input: WebHitClassifyInput, options: WebModelOptions): Promise<unknown>;
+}
+
+/** Результат выдачи для сводки сильной модели: заголовок, ссылка, фрагмент. */
+export interface WebAggregateHit {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+/** Все хиты одного сайта (домен) по плановым запросам. */
+export interface WebAggregateDomain {
+  domain: string;
+  hits: WebAggregateHit[];
+}
+
+/** Вход сводки (.84, F22): одна позиция заявки и вся выдача по плановым запросам. */
+export interface WebAggregateInput {
+  item: WebPlanItem;
+  domains: WebAggregateDomain[];
+}
+
+/** Кандидат-поставщик из сводки: вердикт по сниппетам, признаки и цитата. */
+export interface WebAggregateCandidate {
+  domain: string;
+  name?: string | null | undefined;
+  url: string;
+  verdict: 'same' | 'similar' | 'foreign';
+  type: 'производитель' | 'оптовик' | 'магазин' | 'тара' | 'прочее';
+  traits: Array<{ trait: string; state: 'confirmed' | 'contradicts' }>;
+  quote: string;
+}
+
+/**
+ * Сводка выдачи сильной моделью (.84, F22): один вызов на позицию, кандидаты по доменам с
+ * вердиктом. `null` - настройки модели нет (прежний отбор хитов); сбой и таймаут - исключение.
+ */
+export interface WebAggregator {
+  aggregate(
+    input: WebAggregateInput,
+    options: WebModelOptions,
+  ): Promise<WebAggregateCandidate[] | null>;
 }
 
 /** Вход выбора страниц сайта: что не нашлось на прочитанных и ссылки главной. */

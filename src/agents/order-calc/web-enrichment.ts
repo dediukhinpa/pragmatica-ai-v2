@@ -6,15 +6,19 @@ import {
 import { leadTimeOrUndefined } from '../../kit/domain/lead-time';
 import type { MarketPriceSample } from '../../kit/domain/market-price';
 import {
+  extractWebPageFactsByCode,
   parseWebPageFacts,
   webContactsLine,
   type WebPageFacts,
 } from '../../kit/domain/web-candidate';
 import { registrableDomain } from '@business-ai/core';
 import { type PurchaseRequest } from '../../kit/domain/models';
+import { traitsOfItem } from '../../candidate-verdict-apply';
+import type { WebPlanItem } from '../../kit/ports/web-candidate-model';
 import { ModelAnswerError, modelAnswerLogFields } from '../../kit/domain/model-answer';
 import type { WebSearchHit } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
+import { runTurnWebSearch } from '../../web-search-turn';
 import {
   externalQueryProblem,
   requirementsForModel,
@@ -222,52 +226,64 @@ export function bestPageVerdict(
 }
 
 /** Сумма в рублях: «1 845 ₽», «683 руб.», «от 500 р.»; группы разрядов - пробелы. */
-const SNIPPET_PRICE = /(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:₽|руб|р\.|р\b)/giu;
+const SNIPPET_PRICE =
+  /(?<![\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,](\d{1,2}))?[\s\u00a0]*(?:₽|руб(?:л(?:ей|я|ь))?\.?|р\.?)(?![а-яёa-z])/giu;
 /** Граница фраз сниппета: точка с пробелом и заглавной буквой, перевод строки, разделители. */
 const SNIPPET_SEGMENT_SPLIT = /\n|[|•]|(?<=[.!?])\s+(?=[A-ZА-ЯЁ])/u;
+/**
+ * Что может стоять в той же фразе сразу после суммы: конец, знаки, «за ...» или «/ ...» (единица
+ * цены), новая фраза с заглавной буквы. Слово с маленькой буквы («5 рублей нанесение») называет,
+ * за что сумма, и это уже не цена самого товара.
+ */
+const SNIPPET_PRICE_TAIL = /^(?:[\s.,;:!)]*|[\s]*(?:за|\/)[\s\S]*|[\s]+[A-ZА-ЯЁ][\s\S]*)$/u;
 /** Предел длины фразы сниппета, которая идёт в предложение (текст для оценки модели). */
 const SNIPPET_OFFER_MAX_CHARS = 200;
 /** Пометка цены, взятой из сниппета выдачи, а не со страницы. */
 export const SNIPPET_PRICE_NOTE = 'цена из описания в выдаче';
 
 /**
- * Цена товара из сниппета выдачи (.84, Q4d): когда страница цен не дала. Берётся сумма в рублях
- * из той же фразы, где названа позиция заявки (все значимые слова позиции); сумма из фразы без
- * позиции (доставка, другой товар) не берётся. Условие числовое: слов-правил нет; «тот же или
- * похожий» решает оценка кандидатов по тексту фразы (`offer`), бюджет - `withWebBudget`.
+ * Цена товара из сниппета выдачи (.84, Q4d): когда страница цен не дала. Берётся, только если
+ * позиция одна и в сниппете и заголовке ровно одна сумма в рублях (границы слова у «руб», «р»,
+ * «₽» своё), не названная «за что-то» словом с маленькой буквы. Несколько разных сумм - цены нет.
+ * Связь суммы с товаром по корню слова код не ищет (правил слов нет): «тот же, похожий, чужой»
+ * решает оценка кандидатов по тексту фразы (`offer`), бюджет - `withWebBudget`.
  */
 export function snippetPricesOf(
   texts: readonly string[],
   positions: readonly string[],
 ): MarketPriceSample[] {
-  const prices: MarketPriceSample[] = [];
-  for (const position of positions) {
-    const stems = positionStems(position);
-    if (stems.length === 0) continue;
-    const segments = texts.flatMap((text) => text.split(SNIPPET_SEGMENT_SPLIT));
-    for (const segment of segments) {
-      const words = itemKey(segment).match(/[а-яa-z]+/gu) ?? [];
-      if (!stems.every((stem) => words.some((word) => word.startsWith(stem)))) continue;
-      const match = [...segment.matchAll(SNIPPET_PRICE)][0];
-      if (match === undefined) continue;
+  // Позиций несколько - к какой относится цена, код не знает: цены нет.
+  const [position] = positions;
+  if (positions.length !== 1 || position === undefined) return [];
+  const found: Array<{ amount: number; segment: string; before: string }> = [];
+  for (const segment of texts.flatMap((text) => text.split(SNIPPET_SEGMENT_SPLIT))) {
+    for (const match of segment.matchAll(SNIPPET_PRICE)) {
       const whole = (match[1] ?? '').replace(/[\s\u00a0]/gu, '');
       const amount = Number(`${whole}${match[2] === undefined ? '' : `.${match[2]}`}`);
       if (!Number.isFinite(amount) || amount <= 0) continue;
-      const before = segment.slice(0, match.index ?? 0).trimEnd().toLowerCase();
-      prices.push({
-        item: position,
-        offer: segment.replace(WHITESPACE_RUN, ' ').trim().slice(0, SNIPPET_OFFER_MAX_CHARS),
-        amount,
-        currency: 'RUB',
-        note: SNIPPET_PRICE_NOTE,
-        // Товар по сниппету не проверен страницей: «тот же» снимет пометку вердикт строки.
-        approximate: true as const,
-        ...(before.endsWith('от') ? { qualifier: 'from' as const } : {}),
-      });
-      break;
+      const index = match.index ?? 0;
+      const tail = segment.slice(index + match[0].length);
+      // Сумма названа «за что-то» словом с маленькой буквы (нанесение, доставка): не цена товара.
+      if (!SNIPPET_PRICE_TAIL.test(tail)) return [];
+      found.push({ amount, segment, before: segment.slice(0, index).trimEnd().toLowerCase() });
     }
   }
-  return prices;
+  // Несколько разных сумм в одном сниппете: чья из них цена товара, код не решает - цены нет.
+  const first = found[0];
+  if (first === undefined || found.some((item) => item.amount !== first.amount)) return [];
+  return [
+    {
+      item: position,
+      offer: first.segment.replace(WHITESPACE_RUN, ' ').trim().slice(0, SNIPPET_OFFER_MAX_CHARS),
+      amount: first.amount,
+      currency: 'RUB',
+      note: SNIPPET_PRICE_NOTE,
+      // Товар по сниппету не проверен страницей: «тот же» снимет пометку вердикт строки, а
+      // чужой товар (цена соседнего, услуга) убирает та же оценка кандидатов по тексту `offer`.
+      approximate: true as const,
+      ...(first.before.endsWith('от') ? { qualifier: 'from' as const } : {}),
+    },
+  ];
 }
 
 export function webPricesFields(
@@ -330,6 +346,11 @@ export async function withTimeout<T>(
     timeoutMs,
   );
   const onOuter = (): void => controller.abort(outer?.reason);
+  // .84: ход уже отменён к началу - события abort не будет, ждать предел модели незачем.
+  if (outer?.aborted === true) {
+    clearTimeout(timer);
+    throw outer.reason instanceof Error ? outer.reason : new Error('aborted');
+  }
   outer?.addEventListener('abort', onOuter, { once: true });
   try {
     return await run(controller.signal);
@@ -363,7 +384,18 @@ export function failureFields(error: unknown): Record<string, string | number> {
  * Проверка запросов модели кодом: строки, без пробельных повторов, не длиннее предела,
  * без ПДн и токенов (`externalQueryProblem`), без повторов; остаётся не больше трёх.
  */
-export function validateWebQueries(raw: unknown): string[] {
+/** Предел запросов сильной модели на заявку: не выше этого, что бы ни вернул адаптер. */
+const WEB_PLAN_STRONG_CEILING = 12;
+
+/** Ответ сильной модели `{queries, max}` или `null`, если это обычный список. */
+function strongPlanOf(raw: unknown): { queries: unknown; max: number } | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const { queries, max } = raw as { queries?: unknown; max?: unknown };
+  if (typeof max !== 'number' || !Number.isInteger(max) || max < 1) return null;
+  return { queries, max: Math.min(max, WEB_PLAN_STRONG_CEILING) };
+}
+
+export function validateWebQueries(raw: unknown, max: number = WEB_PLAN_MAX_QUERIES): string[] {
   if (!Array.isArray(raw)) return [];
   const result: string[] = [];
   const seen = new Set<string>();
@@ -374,7 +406,7 @@ export function validateWebQueries(raw: unknown): string[] {
     if (query === '' || seen.has(key) || externalQueryProblem(query) !== null) continue;
     seen.add(key);
     result.push(query);
-    if (result.length >= WEB_PLAN_MAX_QUERIES) break;
+    if (result.length >= max) break;
   }
   return result;
 }
@@ -419,6 +451,27 @@ function isShortQuery(query: string): boolean {
 
 function cityStem(city: string): string {
   return city.toLowerCase().slice(0, CITY_STEM_CHARS);
+}
+
+/**
+ * Позиция заявки для модели (составитель запросов, сводка выдачи, классификатор): название,
+ * требования (через проверку на ПДн) и признаки из критериев заявки с уточнениями - те же, что
+ * берёт оценка кандидатов (`traitsOfItem`), без требований, они идут отдельным полем.
+ */
+export function planItemOf(item: PurchaseRequest['items'][number]): WebPlanItem {
+  // Требования идут тем же путём, что и название: проверка на ПДн, затем шлюз.
+  const requirements = requirementsForModel(item.requirements);
+  const traits = traitsOfItem({ ...item, requirements: undefined });
+  const { city, maxPrice } = item.criteria ?? {};
+  return {
+    name: item.name,
+    ...(item.quantity === undefined ? {} : { quantity: item.quantity }),
+    unit: item.unit,
+    ...(requirements === undefined ? {} : { requirements }),
+    ...(traits.length === 0 ? {} : { traits }),
+    ...(city === undefined ? {} : { city }),
+    ...(maxPrice === undefined ? {} : { maxPrice }),
+  };
 }
 
 /**
@@ -492,16 +545,7 @@ async function planQueries(
       (inner) =>
         planner.plan(
           {
-            items: request.items.map((item) => {
-              // Требования идут тем же путём, что и название: проверка на ПДн, затем шлюз.
-              const requirements = requirementsForModel(item.requirements);
-              return {
-                name: item.name,
-                ...(item.quantity === undefined ? {} : { quantity: item.quantity }),
-                unit: item.unit,
-                ...(requirements === undefined ? {} : { requirements }),
-              };
-            }),
+            items: request.items.map(planItemOf),
             ...(completeness === null ? {} : { kind: completeness.kind }),
             fields,
             ...(avoid === undefined ? {} : { avoid: avoid.slice(0, WEB_RETRY_AVOID_MAX) }),
@@ -511,9 +555,15 @@ async function planQueries(
         ),
       signal,
     );
-    const queries = withQueryContext(validateWebQueries(raw), request);
+    // .84 (F20): сильная модель отдаёт {queries, max} (до 6 на позицию), основная - массив (3).
+    const strong = strongPlanOf(raw);
+    const list: unknown = strong === null ? raw : strong.queries;
+    const queries = withQueryContext(
+      validateWebQueries(list, strong === null ? WEB_PLAN_MAX_QUERIES : strong.max),
+      request,
+    );
     deps.log?.('web_query_plan', {
-      proposed: Array.isArray(raw) ? raw.length : 0,
+      proposed: Array.isArray(list) ? list.length : 0,
       kept: queries.length,
       retry: avoid !== undefined,
     });
@@ -571,7 +621,17 @@ export function applyWebFacts(
   found: readonly WebFound[],
   facts: Readonly<WebFacts>,
 ): SupplierCandidate[] {
-  return found.map(({ candidate, hit }) => ({ ...candidate, ...facts.get(hit.url) }));
+  return found.map(({ candidate, hit }) => {
+    const own = facts.get(hit.url);
+    // .84 (F15): город кандидата - из извлечения; нет его (сбой извлечения, кандидат вне бюджета
+    // обогащения) - из адреса «г. <город>» в заголовке и сниппете выдачи, разбором кода. Адреса
+    // нет - поля нет: строка честно «город не подтверждён», угадывания нет.
+    const city =
+      own?.city ??
+      candidate.city ??
+      parseWebPageFacts(extractWebPageFactsByCode([hit.title, hit.snippet], hit.url)).city;
+    return { ...candidate, ...own, ...(city === undefined ? {} : { city }) };
+  });
 }
 
 /**
@@ -668,7 +728,7 @@ export async function enrichWebCandidates(
       // Счётчик списывается до await: параллельные кандидаты не превысят бюджет заявки.
       queriesLeft -= 1;
       try {
-        const outcome = await runAuditedWebSearch(deps, context, search.query, {
+        const outcome = await runTurnWebSearch(deps, context, search.query, {
           limit: ENRICH_HITS_LIMIT,
           siteDomain: search.domain,
         });

@@ -1,3 +1,4 @@
+import { COMPANY_CONTEXT } from '../../kit/domain/company-context';
 import { allowedVatRatesText } from '../../kit/domain/vat';
 import { HISTORY_SEARCH_PROMPT } from '../shared/legacy-prompts.owned';
 import { WEB_SEARCH_PROMPT } from '../shared/web-search-prompt.owned';
@@ -59,6 +60,7 @@ export const ORDER_CALC_NO_VAT_RULE = `- НДС («с НДС», «без НДС�
  * задаётся алиасом в декларации.
  */
 const ORDER_CALC_PROMPT_BASE = `Ты — агент «Поиск поставщика (ИИ агент)» в отделе закупок.
+${COMPANY_CONTEXT}
 Менеджер по закупу берёт заявку на расчёт в работу и передаёт её тебе. Ты ищешь поставщиков и
 готовишь шорт-лист для выбора менеджера. Ты помощник: выбор поставщиков и утверждение цен делает
 менеджер по закупу, а не ты. Окончательный выбор за менеджером, но свои наблюдения по данным
@@ -249,6 +251,7 @@ export const ORDER_CALC_PROMPT = ORDER_CALC_PROMPT_BASE + ORDER_CALC_NO_MAIL_REP
  * читаются из его ящика. Заменяет `ORDER_CALC_PROMPT`; дописывается только при опции `mailbox`.
  */
 const ORDER_CALC_MAIL_PROMPT_BASE = `Ты — агент «Поиск поставщика (ИИ агент)» в отделе закупок.
+${COMPANY_CONTEXT}
 Менеджер по закупу берёт заявку на расчёт в работу и передаёт её тебе. Ты ищешь поставщиков,
 готовишь шорт-лист, после выбора менеджера готовишь текст запроса поставщикам (письма отправляет
 сам сотрудник, ты их не отправляешь), следишь за ответами, собираешь КП

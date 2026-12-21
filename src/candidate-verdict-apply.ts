@@ -111,9 +111,15 @@ function positionsOfSample(
   return exact >= 0 ? [exact] : all;
 }
 
+/** Сколько знаков поста канала идёт в текст кандидата для оценки. */
+const CARD_OFFER_MAX_CHARS = 400;
+
 /** Текст кандидата-карточки: название поставщика и специализация (категории, бренды). */
 function cardTextOf(entry: ShortlistEntry): string {
-  return [entry.name, entry.specialization].filter((part) => part !== undefined && part !== '')
+  // .84 (F15): у кандидата канала страницы нет, оценивается текст его поста (`offerText`).
+  const post = entry.offerText?.replace(/\s+/gu, ' ').trim().slice(0, CARD_OFFER_MAX_CHARS);
+  return [entry.name, entry.specialization, post]
+    .filter((part) => part !== undefined && part !== '')
     .join('. ');
 }
 
@@ -253,7 +259,15 @@ export interface AppliedVerdicts {
   /** Сколько строк не вошло в предел входа и не оценивалось. */
   notEvaluated: number;
   run: VerdictRun;
+  /** Вход оценки (позиции с кандидатами): тот же вход идёт в повтор сильной моделью. */
+  collected: VerdictRequestPosition[];
 }
+
+/** Дополнение хода оценки (повтор сильной моделью из памяти): вход и ход основной -> новый ход. */
+export type VerdictRunOverlay = (
+  collected: VerdictRequestPosition[],
+  run: VerdictRun,
+) => Promise<VerdictRun>;
 
 /**
  * Оценить строки по позициям заявки и наложить вердикты. Строка прайса `foreign` или не
@@ -268,7 +282,21 @@ export async function applyCandidateVerdicts(
   exempt: ReadonlySet<string> = new Set(),
   /** Фразы сотрудника по позициям заявки (`requestPhrasesOf`); нет - предмет сам по себе. */
   phrases: ReadonlyArray<string | undefined> = [],
+  /** Дополнение хода после основной оценки (вердикты повтора из памяти, .84). */
+  overlay?: VerdictRunOverlay,
 ): Promise<AppliedVerdicts> {
+  const collected = collectVerdictInput(request, entries, phrases);
+  const main = await evaluateCandidates(deps, collected);
+  const run = overlay === undefined ? main : await overlay(collected, main);
+  return { ...applyVerdictRun(run, request, entries, exempt), collected, run };
+}
+
+/** Вход оценки: позиции заявки с текстами, ключами и контекстом кандидатов строк. */
+export function collectVerdictInput(
+  request: PurchaseRequest | null,
+  entries: readonly ShortlistEntry[],
+  phrases: ReadonlyArray<string | undefined> = [],
+): VerdictRequestPosition[] {
   const positions = verdictPositionsOf(request);
   const names = positions.length === 0 ? [''] : positions.map((position) => position.name);
   const requestPositions: VerdictRequestPosition[] =
@@ -281,7 +309,7 @@ export async function applyCandidateVerdicts(
           texts: [],
         }));
   const perEntry = entries.map((entry) => textsOfEntry(entry, names));
-  const collected = requestPositions.map((position, index) => ({
+  return requestPositions.map((position, index) => ({
     ...position,
     texts: perEntry.flatMap((texts) => texts[index] ?? []),
     stables: perEntry.flatMap((texts, entryIndex) =>
@@ -295,7 +323,18 @@ export async function applyCandidateVerdicts(
       otherIndex === index || other.subject === '' ? [] : [other.subject],
     ),
   }));
-  const run = await evaluateCandidates(deps, collected);
+}
+
+/** Наложить готовый ход оценки (основной или с повтором) на строки. */
+export function applyVerdictRun(
+  run: VerdictRun,
+  request: PurchaseRequest | null,
+  entries: readonly ShortlistEntry[],
+  exempt: ReadonlySet<string> = new Set(),
+): Omit<AppliedVerdicts, 'collected' | 'run'> {
+  const positions = verdictPositionsOf(request);
+  const names = positions.length === 0 ? [''] : positions.map((position) => position.name);
+  const perEntry = entries.map((entry) => textsOfEntry(entry, names));
   const verdictOf = (
     position: number,
     text: string,
@@ -383,7 +422,7 @@ export async function applyCandidateVerdicts(
     }
     result.push(updated);
   });
-  return { entries: result, foreign, notEvaluated, run };
+  return { entries: result, foreign, notEvaluated };
 }
 
 /**

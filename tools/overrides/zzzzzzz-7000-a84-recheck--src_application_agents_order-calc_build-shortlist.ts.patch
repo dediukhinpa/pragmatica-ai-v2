@@ -1,0 +1,105 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -11,9 +11,18 @@
+ import {
+   VERDICT_WIDE_POOL,
+   applyCandidateVerdicts,
++  applyVerdictRun,
+   judgeSiteProducts,
+   requestPhrasesOf,
++  type AppliedVerdicts,
+ } from '../../candidate-verdict-apply';
++import {
++  logRecheckSkipped,
++  overlayRecheckMemory,
++  recheckEnabled,
++  recheckNeedFor,
++  recheckVerdicts,
++} from '../../candidate-verdict-recheck';
+ import { isDomainError } from '@business-ai/core';
+ import type { ToolContext } from '@business-ai/core';
+ import { defineTool } from '@business-ai/core';
+@@ -562,29 +571,66 @@
+       // Общий счёт вызовов на подбор: основная пачка и карточки сайта - не больше четырёх.
+       budget: { used: 0 },
+     };
+-    const judged = await applyCandidateVerdicts(
++    const rawEntries = [...(namedRaw?.entries ?? []), ...(wide.pool ?? []), ...mainEntries];
++    const recheckPort = deps.candidateVerdictRecheck;
++    const recheckBase = { state: deps.state, clock: deps.clock, log: deps.log };
++    // .84 (F1): вердикты повтора из памяти (уточнение того же подбора) берутся без вызова модели.
++    let judged: AppliedVerdicts = await applyCandidateVerdicts(
+       verdictDeps,
+       request,
+-      [...(namedRaw?.entries ?? []), ...(wide.pool ?? []), ...mainEntries],
++      rawEntries,
+       namedIds,
+       phrases,
+-    );
+-    const namedCountRaw = namedRaw?.entries.length ?? 0;
+-    const named =
+-      namedRaw === undefined
++      recheckPort === undefined
+         ? undefined
+-        : { ...namedRaw, entries: judged.entries.slice(0, namedCountRaw) };
+-    // Главные склады вне пула оценены, но в пул сравнения не входят: их место - `mainExtra`.
+-    const judgedPool = judged.entries
+-      .slice(namedCountRaw)
+-      .filter((entry) => !mainRawIds.has(entry.supplierId))
+-      .slice(0, SHORTLIST_COMPARE_POOL);
+-    const judgedKept = orderShortlistByRule(
+-      judgedPool,
+-      input.limit,
+-      locations,
+-      SHORTLIST_COMPARE_POOL,
++        : (collected, run) =>
++            overlayRecheckMemory({ ...recheckBase, recheck: recheckPort }, collected, run),
+     );
++    const namedCountRaw = namedRaw?.entries.length ?? 0;
++    const stage = (applied: AppliedVerdicts) => {
++      // Главные склады вне пула оценены, но в пул сравнения не входят: их место - `mainExtra`.
++      const pool = applied.entries
++        .slice(namedCountRaw)
++        .filter((entry) => !mainRawIds.has(entry.supplierId))
++        .slice(0, SHORTLIST_COMPARE_POOL);
++      return {
++        named:
++          namedRaw === undefined
++            ? undefined
++            : { ...namedRaw, entries: applied.entries.slice(0, namedCountRaw) },
++        judgedPool: pool,
++        judgedKept: orderShortlistByRule(pool, input.limit, locations, SHORTLIST_COMPARE_POOL),
++      };
++    };
++    let staged = stage(judged);
++    // .84 (F1): после основной оценки и порядка модели - один повтор полного подбора сильной
++    // моделью, если в первой десятке мало «тех же» и есть «похожие» (настройка повтора есть).
++    const mainFailedAll =
++      judged.run.summary.candidates > 0 &&
++      judged.run.summary.unknownByFailure >= judged.run.summary.candidates;
++    if (recheckPort === undefined || deps.candidateVerdict === undefined || mainFailedAll) {
++      logRecheckSkipped(deps.log, 'no_setting');
++    } else if (!(await recheckEnabled(recheckPort))) {
++      logRecheckSkipped(deps.log, 'no_setting');
++    } else {
++      const need = recheckNeedFor(staged.judgedKept);
++      if (need !== 'run') {
++        logRecheckSkipped(deps.log, need);
++      } else {
++        const again = await recheckVerdicts(
++          { ...recheckBase, signal: verdictDeps.signal, recheck: recheckPort },
++          judged.collected,
++          judged.run,
++        );
++        judged = {
++          ...applyVerdictRun(again.run, request, rawEntries, namedIds),
++          collected: judged.collected,
++          run: again.run,
++        };
++        staged = stage(judged);
++      }
++    }
++    const { named, judgedPool, judgedKept } = staged;
+     // Чужие в «ещё N» не считаются; не вошедшие в предел входа оценки - считаются, не показаны.
+     const merged = {
+       ...wide,

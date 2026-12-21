@@ -92,6 +92,7 @@ import {
   requestPhrasesOf,
   traitsOfItem,
 } from './candidate-verdict-apply';
+import { overlayRecheckMemory } from './candidate-verdict-recheck';
 import { searchChannelMore } from './agents/order-calc/telegram-source';
 import { refineWebHits } from './agents/order-calc/web-hits';
 import {
@@ -923,6 +924,7 @@ async function buildPage(work: Work): Promise<PageBuild> {
     budget: { used: 0 },
   };
   const phrases = await requestPhrasesOf(work.deps.state, work.context.threadId, request);
+  const recheckPort = work.deps.candidateVerdictRecheck;
   if (merged.pool !== undefined) {
     const judged = await applyCandidateVerdicts(
       verdictDeps,
@@ -930,6 +932,20 @@ async function buildPage(work: Work): Promise<PageBuild> {
       merged.pool,
       new Set(),
       phrases,
+      // .84 (F1): сначала память повтора сильной моделью (без вызова), потом основной.
+      recheckPort === undefined
+        ? undefined
+        : (collected, run) =>
+            overlayRecheckMemory(
+              {
+                state: work.deps.state,
+                clock: work.deps.clock,
+                log: work.deps.log,
+                recheck: recheckPort,
+              },
+              collected,
+              run,
+            ),
     );
     const keptIds = new Set(judged.entries.map((entry) => entry.supplierId));
     merged = {

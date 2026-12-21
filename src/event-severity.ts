@@ -66,6 +66,25 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   candidate_verdict_summary: 'info',
   // E26: запись о модели оценки кривая, берётся ORDER_CALC_MODEL.
   candidate_verdict_model_invalid: 'info',
+  // .84 F1: повтор оценки сильной моделью перенёс «похожих» - обычный ход, не сбой.
+  candidate_verdict_recheck: 'info',
+  candidate_verdict_recheck_model_invalid: 'info',
+  recheck_candidate_verdict_failed: 'warning',
+  recheck_candidate_verdict_memory_failed: 'warning',
+  recheck_candidate_verdict_split: 'info',
+  recheck_candidate_verdict_retry_missing: 'info',
+  // .85 F21: проверяющий вызов после сохранения заявки; сбой заявку не меняет (деградация).
+  intake_verify_applied: 'info',
+  intake_verify_failed: 'warning',
+  intake_verify_skipped: 'info',
+  intake_verify_link_mismatch: 'info',
+  intake_verify_drop_ignored: 'info',
+  // F12: «похожие» ушли в «ещё 10», в первой десятке только «те же».
+  shortlist_similar_moved: 'info',
+  // Главный склад не вошёл в предел входа оценки и не показан (находка D).
+  main_stock_not_evaluated: 'warning',
+  // .84 F3: смысловой поиск поставщиков не сработал, подбор идёт по словам (деградация).
+  supplier_semantic_degraded: 'warning',
   // E7: настройка главных складов не записана при установке.
   main_stock_suppliers_missing: 'info',
   shortlist_paging_card_lookup_failed: 'warning',
@@ -269,6 +288,9 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   web_enrich_page_fallback: 'warning',
   web_enrich_search_failed: 'warning',
   web_query_plan_failed: 'warning',
+  web_query_planner_fallback: 'warning',
+  // .84 (F22): сводка выдачи сильной моделью не удалась, отбор хитов - прежним классификатором.
+  web_aggregate_fallback: 'warning',
   // Повтор веб-поиска (R7) оборван лимитом или сбоем поиска: проверяется найденное, ход цел.
   web_retry_search_stopped: 'warning',
   // Классификация хитов: сбой модели оставляет кандидатов как есть (название по домену).
@@ -409,6 +431,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_lookup_decision: 'info',
   supplier_lookup_unavailable: 'warning',
   web_query_plan: 'info',
+  web_aggregate_done: 'info',
   web_hit_classify: 'info',
   web_hit_classify_done: 'info',
   web_hits_refined: 'info',

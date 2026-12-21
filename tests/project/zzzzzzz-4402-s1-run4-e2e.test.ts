@@ -158,7 +158,9 @@ describe('S1.1-S1.4 с ответами модели как в живом про
     await seed();
     const id = saved.requestId;
     let shown = await shownText(id);
-    expect(shown.text).toContain(OTHER_CITY);
+    // F15: решение владельца 21.12 - город при любом упоминании:
+    // другого города в основном списке нет и до отказа.
+    expect(shown.text).not.toContain(OTHER_CITY);
     expect((await criteriaOf(id))?.cityOnly).toBeUndefined();
 
     await say(REFUSAL, answer({ modes: { cityOnly: 'on' }, city: 'екатеринбурге' }));

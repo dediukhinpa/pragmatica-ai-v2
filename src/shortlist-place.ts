@@ -425,7 +425,7 @@ export interface PlaceRequestSource {
     criteria?:
       | {
           city?: string | undefined;
-          cityOnly?: true | undefined;
+          cityOnly?: boolean | undefined;
           madeToOrderOnly?: true | undefined;
         }
       | undefined;
@@ -512,6 +512,14 @@ export function placeCheckOf(
 /** Отказ сотрудника от других регионов (критерий `cityOnly`) хотя бы у одной позиции заявки. */
 export function cityOnlyOf(request: PlaceRequestSource | null | undefined): boolean {
   return (request?.items ?? []).some((item) => item.criteria?.cityOnly === true);
+}
+
+/**
+ * F15: сотрудник явно снял город («покажи другие города»): `cityOnly === false` хотя бы у одной
+ * позиции. Иначе город из заявки (с «только» или без) режет основной список.
+ */
+export function cityReleasedOf(request: PlaceRequestSource | null | undefined): boolean {
+  return (request?.items ?? []).some((item) => item.criteria?.cityOnly === false);
 }
 
 /** Строки пула по требуемому городу: подходящие по предмету и в городе, прочие по причине. */

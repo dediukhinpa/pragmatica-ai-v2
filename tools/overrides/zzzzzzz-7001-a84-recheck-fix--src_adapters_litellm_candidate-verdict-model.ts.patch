@@ -1,0 +1,12 @@
+--- src/adapters/litellm/candidate-verdict-model.ts
++++ src/adapters/litellm/candidate-verdict-model.ts
+@@ -269,7 +269,8 @@
+           : candidateVerdictModelSettingSchema.safeParse(raw);
+         if (parsed.success) {
+           model = parsed.data.model;
+-          if ('effort' in parsed.data) effort = parsed.data.effort;
++          const given: unknown = (parsed.data as { effort?: unknown }).effort;
++          if (typeof given === 'string') effort = given;
+         } else {
+           setting.log?.(
+             recheck ? 'candidate_verdict_recheck_model_invalid' : 'candidate_verdict_model_invalid',

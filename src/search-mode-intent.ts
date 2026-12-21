@@ -31,7 +31,7 @@ const SEARCH_MODE_MAX_AGE_MS = 30 * 60_000;
 
 const pendingSchema = z.object({
   requestId: z.string().min(1),
-  kind: z.enum(['web', 'base', 'refine']),
+  kind: z.enum(['web', 'base', 'refine', 'ask']),
   oneC: z.boolean().optional(),
   /** Реплика назвала только источник «база»: условия подбора она не меняла. */
   sourceOnly: z.literal(true).optional(),
@@ -63,6 +63,16 @@ export async function noteSearchMode(
   if (threadId === '') return;
   await clearPending(store, threadId);
   if (deps === undefined || outcome === null) return;
+  // Связь неясна: заявка не меняется и не пересобирается, агент спрашивает (F19).
+  if (reading?.link === 'unclear') {
+    const ownId =
+      userId === '' ? null : await activeRequestId(deps, authorTextKey(threadId, userId));
+    const requestId = ownId ?? (await activeRequestId(deps, threadId));
+    if (requestId === null) return;
+    const ask: Pending = { requestId, kind: 'ask', at: now.toISOString() };
+    await writeState(store, SEARCH_MODE_NAMESPACE, threadId, ask);
+    return;
+  }
   // Вопрос о показанном списке и прочее: подбор не запускается, заявка не меняется.
   if (reading !== undefined && (reading.link === 'list_question' || reading.link === 'other')) {
     return;
@@ -153,6 +163,14 @@ export async function noteSearchMode(
 export function searchModeForceText(
   pending: Pick<Pending, 'requestId' | 'kind' | 'oneC'>,
 ): string {
+  if (pending.kind === 'ask') {
+    return (
+      '[Справка системы: непонятно, относится ли реплика сотрудника к прежней заявке ' +
+      `(requestId: ${pending.requestId}) или это новый запрос.] Ничего не ищи и не пересобирай, ` +
+      'saveIntakeRequest не вызывай. Одним коротким вопросом спроси: «По прежней заявке или ' +
+      'это новая?», и дождись ответа.'
+    );
+  }
   const head =
     '[Справка системы: сотрудник уточнил ТЕКУЩУЮ заявку, его слова уже записаны в неё кодом ' +
     `(requestId: ${pending.requestId}).] Это не новая заявка и не новая задача: ` +

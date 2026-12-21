@@ -5,7 +5,7 @@ import type { PurchaseRequest } from '../../src/kit/domain/models';
 import type { ShortlistEntry } from '../../src/kit/domain/shortlist';
 import { StubCandidateVerdictChecker } from './candidate-verdict-stub';
 
-/** .84 Q4b: вердикт по самому товару первичен над пометками вердикта страницы. Данные вымышленные. */
+/** .84 Q4b: вердикт по самому товару первичен над пометками страницы. Данные вымышленные. */
 
 const REQUEST: PurchaseRequest = {
   id: 'r1',

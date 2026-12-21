@@ -1,3 +1,4 @@
+import { WEB_SEARCHES_PER_TURN_MAX } from '../../src/web-search-turn';
 import { describe, expect, test } from 'bun:test';
 import { MemoryWebPageReader } from '@business-ai/adapters';
 import { WebSearchLimiter, WebSearchRateLimitedError } from '@business-ai/core';
@@ -498,7 +499,9 @@ describe('пределы расхода', () => {
       last = await world.details.add(context, rows(LIST_SIZE), WANTED);
     }
     expect(world.reader.calls).toHaveLength(DETAILS_SUPPLIERS_PER_TURN);
-    expect(world.searches).toHaveLength(DETAILS_SUPPLIERS_PER_TURN * INDUSTRY.searchesPerSupplier);
+    // Поисков за реплику не больше общего предела хода; повторы берутся из кэша (.84, Q4c).
+    expect(world.searches.length).toBeGreaterThan(0);
+    expect(world.searches.length).toBeLessThanOrEqual(WEB_SEARCHES_PER_TURN_MAX);
     // За потолком строки помечены прерванной проверкой, не теряются.
     expect(last.map((row) => row.unchecked)).toEqual(rows(LIST_SIZE).map(() => 'limit'));
     const next: ToolContext = { ...context, turnNumber: context.turnNumber + 1 };

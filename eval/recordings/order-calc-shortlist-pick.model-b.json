@@ -17,7 +17,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 5059,
+        "inputTokens": 5289,
         "outputTokens": 22
       },
       "latencyMs": 650,
@@ -36,7 +36,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 5141,
+        "inputTokens": 5371,
         "outputTokens": 18
       },
       "latencyMs": 650,
@@ -55,7 +55,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 5201,
+        "inputTokens": 5431,
         "outputTokens": 20
       },
       "latencyMs": 650,
@@ -74,11 +74,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 5439,
+        "inputTokens": 5673,
         "outputTokens": 19
       },
       "latencyMs": 650,
-      "requestHash": "e4913b0b38f1c2588d772b26dbf4a8f74e53a0c01e8e07f665e9b1b5e915b447"
+      "requestHash": "fc5efcac2580d79690ef34a5800d330ad5b8148d2197430b3c7f865d7b13cbb1"
     },
     {
       "content": "",
@@ -94,11 +94,11 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 5675,
+        "inputTokens": 5914,
         "outputTokens": 27
       },
       "latencyMs": 650,
-      "requestHash": "e4913b0b38f1c2588d772b26dbf4a8f74e53a0c01e8e07f665e9b1b5e915b447"
+      "requestHash": "fc5efcac2580d79690ef34a5800d330ad5b8148d2197430b3c7f865d7b13cbb1"
     },
     {
       "content": "",
@@ -118,7 +118,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 5586,
+        "inputTokens": 5825,
         "outputTokens": 34
       },
       "latencyMs": 650,
@@ -141,7 +141,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 5660,
+        "inputTokens": 5900,
         "outputTokens": 26
       },
       "latencyMs": 650,
@@ -152,7 +152,7 @@
       "toolCalls": [],
       "stopReason": "end_turn",
       "usage": {
-        "inputTokens": 5727,
+        "inputTokens": 5966,
         "outputTokens": 13
       },
       "latencyMs": 650,

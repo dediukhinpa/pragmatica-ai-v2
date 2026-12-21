@@ -1,0 +1,22 @@
+--- src/application/agents/order-calc/deps.ts
++++ src/application/agents/order-calc/deps.ts
+@@ -20,6 +20,7 @@
+ import type { Crm } from '../../../ports/crm.owned';
+ import type { KnowledgeSearch } from '../../../ports/knowledge-search.owned';
+ import type { PriceRelevanceChecker } from '../../../ports/price-relevance';
++import type { IntakeVerifier } from '../../intake-verify';
+ import type { CandidateVerdictChecker } from '../../../ports/candidate-verdict';
+ import type { ContractOfferKindChecker } from '../../../ports/contract-offer-kind';
+ import type { SupplierReplyMatcher } from '../../../ports/supplier-reply-matcher';
+@@ -247,6 +248,11 @@
+    */
+   candidateVerdictRecheck?: CandidateVerdictChecker | undefined;
+   /**
++   * Проверяющий вызов сильной модели после сохранения заявки (.85, F21): правки признаков по
++   * словам сотрудника. Нет порта или записи настройки - заявка остаётся как есть.
++   */
++  intakeVerifier?: IntakeVerifier | undefined;
++  /**
+    * Проверка спорных карточек подбора моделью (`SUPPLIER_CARD_FIT_MODEL_ENABLED`): у записи
+    * карточки есть назначение или материал, а в позиции их нет. Не задано - такие карточки
+    * остаются, как прежде.
