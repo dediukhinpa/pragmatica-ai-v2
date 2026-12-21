@@ -1,0 +1,23 @@
+--- src/application/agents/order-calc/deps.ts
++++ src/application/agents/order-calc/deps.ts
+@@ -20,6 +20,7 @@
+ import type { Crm } from '../../../ports/crm.owned';
+ import type { KnowledgeSearch } from '../../../ports/knowledge-search.owned';
+ import type { PriceRelevanceChecker } from '../../../ports/price-relevance';
++import type { CandidateVerdictChecker } from '../../../ports/candidate-verdict';
+ import type { ContractOfferKindChecker } from '../../../ports/contract-offer-kind';
+ import type { SupplierReplyMatcher } from '../../../ports/supplier-reply-matcher';
+ import type { PriceRepository, PurchaseRequestRepository, SupplierRepository } from '../../../ports/repositories.owned';
+@@ -235,6 +236,12 @@
+    */
+   priceRelevanceRoute?: 'main' | 'direct' | undefined;
+   /**
++   * Оценка кандидатов моделью «тот же / похожий / чужой» (.83, E1): единственный источник
++   * вердикта. Включена тем же `PRICE_RELEVANCE_ENABLED`, маршрут и очистка ПДн те же. Не
++   * задано - все кандидаты `unknown` (Q3).
++   */
++  candidateVerdict?: CandidateVerdictChecker | undefined;
++  /**
+    * Проверка спорных карточек подбора моделью (`SUPPLIER_CARD_FIT_MODEL_ENABLED`): у записи
+    * карточки есть назначение или материал, а в позиции их нет. Не задано - такие карточки
+    * остаются, как прежде.
