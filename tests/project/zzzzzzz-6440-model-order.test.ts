@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { ShortlistEntry } from '../../src/kit/domain/shortlist';
 import { mergeCandidates } from '../../src/kit/domain/shortlist';
-import { orderShortlistByRule } from '../../src/kit/domain/shortlist-compare';
+import { orderShortlistByRule, stampModelPlaces } from '../../src/kit/domain/shortlist-compare';
+import { arrangeByRequiredPlace, requiredPlaceOf } from '../../src/shortlist-place';
 
 /**
  * .83, E17: порядок первой десятки ставит модель в вызове оценки (`modelOrder` - место в ответе,
@@ -118,5 +119,43 @@ describe('E17: у поставщика несколько строк - лучш�
     const byId = new Map(merged.entries.map((row) => [row.supplierId, row]));
     expect(byId.get('m')?.modelOrder).toBe(4);
     expect(ids(merged.entries)).toEqual(['n', 'm']);
+  });
+});
+
+describe('E17: город сотрудника - жёсткое правило, модель действует внутри групп', () => {
+  const pool = (): ShortlistEntry[] => [
+    entry('far-best', { city: 'Омск', verdict: RANK0, modelOrder: 0, modelBatch: 0 }),
+    entry('here-late', { city: 'Казань', verdict: RANK1, modelOrder: 3, modelBatch: 0 }),
+    entry('far-next', { city: 'Омск', verdict: RANK0, modelOrder: 1, modelBatch: 0 }),
+    entry('here-early', { city: 'Казань', verdict: SIMILAR, modelOrder: 2, modelBatch: 0 }),
+  ];
+
+  test('названный город идёт первым, внутри групп - порядок модели', () => {
+    const out = ids(orderShortlistByRule(pool(), LIMIT, ['Казань']));
+    expect(out).toEqual(['here-early', 'here-late', 'far-best', 'far-next']);
+  });
+
+  test('без названного города - чистый порядок модели', () => {
+    expect(ids(orderShortlistByRule(pool(), LIMIT))).toEqual([
+      'far-best',
+      'far-next',
+      'here-early',
+      'here-late',
+    ]);
+  });
+
+  test('требование места (R16): модель не ставит чужой город выше названного', () => {
+    const required = requiredPlaceOf(['только в Казани']);
+    if (required === undefined) throw new Error('нет места');
+    const stamped = stampModelPlaces(pool());
+    const out = arrangeByRequiredPlace(stamped, required);
+    expect(ids(out)).toEqual(['here-early', 'here-late', 'far-best', 'far-next']);
+  });
+
+  test('без названного города порядок модели не меняется требованием места', () => {
+    const required = requiredPlaceOf(['только в Казани']);
+    if (required === undefined) throw new Error('нет места');
+    const rows = [entry('x', { verdict: RANK0, modelOrder: 1, modelBatch: 0 })];
+    expect(ids(arrangeByRequiredPlace(stampModelPlaces(rows), required))).toEqual(['x']);
   });
 });
