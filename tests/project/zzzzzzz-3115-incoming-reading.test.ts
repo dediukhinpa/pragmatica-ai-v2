@@ -350,7 +350,8 @@ describe('проводка в хук входящих', () => {
     expect(stored === null || typeof stored.text === 'string').toBe(true);
     const readingOf = await readEmployeeReadings(deps.state, authorTextKey(THREAD, USER));
     expect(makerAskForItem('кружки', ['кружки'], [stored?.text ?? ''], readingOf)).toBe(true);
-    expect(makerAskForItem('кружки', ['кружки'], [stored?.text ?? ''])).toBe(false);
+    // R2: после общего правила словарь запасного пути узнаёт и «кто сделает» (будущее время).
+    expect(makerAskForItem('кружки', ['кружки'], [stored?.text ?? ''])).toBe(true);
   });
 
   test('уточнение без своего поля идёт в заявку и запускает подбор', async () => {
