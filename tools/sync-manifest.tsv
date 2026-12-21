@@ -100,7 +100,7 @@ src/agents/order-calc/row-kind-confirm.ts	2aa7e56b6f0482324e8e672221b1446a5fa1a4
 src/agents/order-calc/run-data-script.ts	0a0899acaa54fdac264960103cbe35b95b4d19652185f87ad0bef55de8dc1a9d
 src/agents/order-calc/save-intake-request.ts	05c6b4955741f8ec53f6bc293cb5cc1119b8069426cda75d7eb32d510026dd30
 src/agents/order-calc/schedule-reminder.ts	cd7e7534673667a1f0154ac2d5a9081a1577ff438768609cca961df90d5025ea
-src/agents/order-calc/search-disk-content.ts	19f408543906bad4d95aecb0fe94b8f41bfb15e0c34537c9e991ea1a4d80974d
+src/agents/order-calc/search-disk-content.ts	7cd0f9a2f8a962f499a979f672fec6676fda396d94c70633d07179c148da7448
 src/agents/order-calc/search-sources.ts	5b51f7346f09624954141e3bb37e36bceb493e281e334b81dfba15e1c758d516
 src/agents/order-calc/send-quote-summary.ts	ea7e53ebb9b0ee6aa0ac48ae7a454281d683ad5813ff5cc0dfb567210e380181
 src/agents/order-calc/shortlist-cards-file.ts	08d1af539f1e31e96833e9c46b3ca49d00da4d36026283d038c76428baade96e

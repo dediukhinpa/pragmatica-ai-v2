@@ -178,6 +178,9 @@ describe('подсказка «остальные файлы» в обоих п�
     const deps = await setup();
     await findSupplierFiles.execute({ query: 'презентация', limit: 20 }, deps, ctx());
     expect(buttonsOf(deps)?.text).toContain(DISK_FILE_MORE_HINT);
+    // D35: подсказка называет файлы без кнопок.
+    expect(buttonsOf(deps)?.text).toContain('Ещё 3 файлов: ');
+    expect(buttonsOf(deps)?.text).toContain('.pdf');
   });
 
   test('файлов не больше пяти - подсказки нет', async () => {
