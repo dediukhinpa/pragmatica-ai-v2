@@ -321,6 +321,9 @@ function siteProofFact(entry: ShortlistEntry): string | undefined {
   return entry.website === undefined ? text : `${text} (${entry.website})`;
 }
 
+/** R14: сайт главного склада прочитан, нужного товара на нём нет - факт строки. */
+export const REASON_SITE_PRODUCT_MISSING = 'точного товара на сайте поставщика не нашли';
+
 /** Подпись полосы точности (D17): место строки в списке объяснено её же причиной (R33). */
 export const REASON_CRITERIA_DIFFER = 'по части критериев заявки расходится';
 // Цену это не оспаривает: речь о критериях заявки, которых в строке прайса нет.
@@ -360,6 +363,7 @@ function factsOf(
   return [
     mainFact(entry, singlePosition, contractSelection),
     siteProofFact(entry),
+    entry.siteProductMissing === true ? REASON_SITE_PRODUCT_MISSING : undefined,
     bandFact(entry),
     peers.cheapest === entry ? 'самая низкая цена среди этих поставщиков' : undefined,
     peers.newest === entry ? 'самый свежий прайс среди этих поставщиков' : undefined,

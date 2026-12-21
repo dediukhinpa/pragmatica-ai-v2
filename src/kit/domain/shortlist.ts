@@ -463,6 +463,11 @@ export interface ShortlistEntry extends SupplierDetails {
    * смотрит сам. Прежняя версия поле молча отбрасывает (схема не строгая) - откат безопасен.
    */
   siteBlocked?: SiteBlock | undefined;
+  /**
+   * R14: главный складской поставщик без цен по позиции, сайт прочитан, нужного товара на нём
+   * не нашли. Строка остаётся в списке и говорит об этом прямо, а не пропадает молча.
+   */
+  siteProductMissing?: true | undefined;
 }
 
 /** Предел длины строки «Почему в списке», собранной кодом. */
@@ -513,6 +518,7 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   webDetails: z.array(webDetailSchema).optional(),
   unchecked: z.enum(UNCHECKED_REASONS).optional(),
   siteBlocked: z.enum(SITE_BLOCKS).optional(),
+  siteProductMissing: z.literal(true).optional(),
   ...supplierDetailsShape,
 });
 
