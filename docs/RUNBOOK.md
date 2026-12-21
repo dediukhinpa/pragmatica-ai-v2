@@ -2211,6 +2211,10 @@ measure() {
     -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/candidate-verdict-model.ts:/app/project/src/kit/adapters/litellm/candidate-verdict-model.ts:ro" \
+    -v "$SRC/src/kit/domain/candidate-verdict-answer.ts:/app/project/src/kit/domain/candidate-verdict-answer.ts:ro" \
+    -v "$SRC/src/candidate-verdict.ts:/app/project/src/candidate-verdict.ts:ro" \
+    -v "$SRC/src/candidate-verdict-apply.ts:/app/project/src/candidate-verdict-apply.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
     -v "$SRC/src/site-product-proof.ts:/app/project/src/site-product-proof.ts:ro" \
     -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
@@ -2774,6 +2778,10 @@ measure() {
     -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/candidate-verdict-model.ts:/app/project/src/kit/adapters/litellm/candidate-verdict-model.ts:ro" \
+    -v "$SRC/src/kit/domain/candidate-verdict-answer.ts:/app/project/src/kit/domain/candidate-verdict-answer.ts:ro" \
+    -v "$SRC/src/candidate-verdict.ts:/app/project/src/candidate-verdict.ts:ro" \
+    -v "$SRC/src/candidate-verdict-apply.ts:/app/project/src/candidate-verdict-apply.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
     -v "$SRC/src/site-product-proof.ts:/app/project/src/site-product-proof.ts:ro" \
     -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
@@ -3274,6 +3282,10 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
   -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/candidate-verdict-model.ts:/app/project/src/kit/adapters/litellm/candidate-verdict-model.ts:ro" \
+  -v "$SRC/src/kit/domain/candidate-verdict-answer.ts:/app/project/src/kit/domain/candidate-verdict-answer.ts:ro" \
+  -v "$SRC/src/candidate-verdict.ts:/app/project/src/candidate-verdict.ts:ro" \
+  -v "$SRC/src/candidate-verdict-apply.ts:/app/project/src/candidate-verdict-apply.ts:ro" \
   -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
   -v "$SRC/src/site-product-proof.ts:/app/project/src/site-product-proof.ts:ro"
   -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \

@@ -129,7 +129,8 @@ const VERDICT_MAX_TRAITS = 20;
 const QUOTE_MIN_WORDS = 2;
 const QUOTE_MIN_LETTERS = 6;
 
-const trimTo = (text: string, max: number): string => (text.length > max ? text.slice(0, max) : text);
+const trimTo = (text: string, max: number): string =>
+  text.length > max ? text.slice(0, max) : text;
 const wordsOf = (text: string): string[] =>
   normalizeVerdictText(text).match(/[\p{L}\p{N}]+/gu) ?? [];
 

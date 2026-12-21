@@ -27,9 +27,8 @@ import type {
 } from '../../kit/ports/telegram-channel-source';
 import { BoundedCache, compositeKey, sha256HexSync } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
-import { externalQueryProblem, mapPool, requirementsForModel } from '@business-ai/core';
+import { externalQueryProblem, mapPool } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
-import { filterRelevantPrices, type PriceRowsOfItem } from './price-relevance';
 import { saveSourceResult } from './state';
 import { withAccuracy } from './request-criteria-update';
 import { linkChannelCards } from '../../channel-cards';
@@ -419,33 +418,11 @@ async function verifyChannelPrices(
       refOf.set(row, keyOf(index, priceIndex));
     }
   }
-  const groups: PriceRowsOfItem[] = positions.map((position, index) => {
-    const requirements = requirementsForModel(
-      request.items.find((item) => item.name === position)?.requirements,
-    );
-    return {
-      position,
-      ...(requirements === undefined ? {} : { requirements }),
-      rows: rowsOf[index] ?? [],
-    };
-  });
   const decisions = new Map<string, PriceDecision>();
-  const graded = await filterRelevantPrices(deps, context, groups).catch(() => null);
-  for (const row of (graded ?? []).flat()) {
-    const key = refOf.get(row.row);
-    if (key !== undefined) {
-      decisions.set(key, {
-        grade: row.grade,
-        checked: row.checked === true,
-        reason: row.reason,
-      });
-    }
-  }
-  // Сбой самой проверки: цены остаются, но непроверенными.
-  if (graded === null) {
-    for (const key of refOf.values()) {
-      decisions.set(key, { grade: 'exact', checked: false, reason: undefined });
-    }
+  // .83 (E1): отдельной проверки постов моделью нет - строки идут кандидатами в общую оценку
+  // шорт-листа (`buildShortlist`), где вердикт даёт модель.
+  for (const key of refOf.values()) {
+    decisions.set(key, { grade: 'exact', checked: true, reason: undefined });
   }
   const settled = found.map(({ candidate }, index) =>
     (candidate.prices ?? []).flatMap((price, priceIndex): MarketPriceSample[] => {
