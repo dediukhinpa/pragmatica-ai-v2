@@ -51,4 +51,9 @@ export interface CandidateVerdictChecker {
    * «[ФИО]»). Цитату модели код сверяет именно с ним (E16). Нет метода - текст как есть.
    */
   sentText?(text: string): string;
+  /**
+   * Знаков во всём теле запроса (подсказка и очищенный вход с ctx): оценка токенов, пока шлюз
+   * не отдаёт расход. Нет метода - считается по JSON входа.
+   */
+  requestChars?(input: CandidateVerdictInput): number;
 }

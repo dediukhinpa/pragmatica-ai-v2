@@ -32,6 +32,9 @@ export function candidateVerdictAnswerTokens(input: CandidateVerdictInput): numb
  * Правила оценки. Примеры вымышленные и общие. Модель судит только по данным кандидата и
  * обязана привести цитату из его текста; признаки сотрудника сверяются по одному.
  */
+/** Знаков обвязки пользовательского сообщения вокруг JSON входа (для оценки токенов). */
+const USER_WRAPPER_CHARS = 40;
+
 const SYSTEM_PROMPT = [
   'Ты помогаешь закупщику. На входе позиции заявки: предмет (subject), признаки, которые назвал',
   'сотрудник (traits), и кандидаты под ключами (c1, c2...) - тексты из прайсов, карточек',
@@ -145,6 +148,10 @@ export class ModelCandidateVerdictChecker implements CandidateVerdictChecker {
     } catch {
       return text;
     }
+  }
+
+  requestChars(input: CandidateVerdictInput): number {
+    return SYSTEM_PROMPT.length + JSON.stringify(input).length + USER_WRAPPER_CHARS;
   }
 
   async check(input: CandidateVerdictInput, options: CandidateVerdictOptions): Promise<unknown> {

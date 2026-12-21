@@ -364,6 +364,10 @@ export interface SupplierCandidate extends SupplierDetails {
   siteVerdict?: ShortlistVerdict | undefined;
   /** Вердикт оценки модели по этому кандидату (.83, E1); при слиянии - лучший по рангу. */
   verdict?: ShortlistVerdict | undefined;
+  /** Место в порядке ответа оценки (E17), внутри одной пачки; 0 - лучшая. Нет - запасной путь. */
+  modelOrder?: number | undefined;
+  /** Номер пачки оценки (E17): между пачками порядок решает ранг вердикта. */
+  modelBatch?: number | undefined;
   /**
    * Текст предложения для оценки пачкой, когда у кандидата нет страницы (пост канала): только
    * данные кандидата, не длиннее предела.
@@ -385,6 +389,8 @@ const supplierCandidateSchema: z.ZodType<SupplierCandidate, z.ZodTypeDef, unknow
     // Схема вердикта объявлена ниже в файле: ссылка откладывается до первого разбора.
     siteVerdict: z.lazy(() => shortlistVerdictSchema).optional(),
     verdict: z.lazy(() => shortlistVerdictSchema).optional(),
+    modelOrder: z.number().int().min(0).optional(),
+    modelBatch: z.number().int().min(0).optional(),
     offerText: z.string().max(CANDIDATE_OFFER_TEXT_MAX_CHARS).optional(),
     ...supplierDetailsShape,
   });
@@ -424,7 +430,9 @@ export interface ShortlistVerdict {
   verdict: (typeof SHORTLIST_VERDICTS)[number];
   /** Чем отличается (для `similar`). */
   differs?: string | undefined;
-  traits?: Array<{ trait: string; state: (typeof SHORTLIST_TRAIT_STATES)[number] }> | undefined;
+  traits?:
+    | ReadonlyArray<{ trait: string; state: (typeof SHORTLIST_TRAIT_STATES)[number] }>
+    | undefined;
   /** Цитата из данных кандидата, найденная во входе буквально. */
   quote?: string | undefined;
   /** Откуда вердикт: пачка оценки, страница сайта, память, сбой. */
@@ -514,6 +522,10 @@ export interface ShortlistEntry extends SupplierDetails {
    * перед показом; нет поля - строку не оценивали. Код вердикт не меняет.
    */
   verdict?: ShortlistVerdict | undefined;
+  /** Место в порядке ответа оценки (E17), внутри одной пачки; 0 - лучшая. */
+  modelOrder?: number | undefined;
+  /** Номер пачки оценки (E17). */
+  modelBatch?: number | undefined;
   /**
    * Виды поставщика из карточки (п.9, 01.12.2026). Пусто - карточки нет или вид в ней не
    * указан, в показе «вид не указан»; поля нет - карточку не прочитали (сбой, прежняя запись).
@@ -596,6 +608,8 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   reason: z.string().min(1).max(SHORTLIST_CODE_REASON_MAX_CHARS).optional(),
   siteCheck: siteCheckSchema.optional(),
   verdict: shortlistVerdictSchema.optional(),
+  modelOrder: z.number().int().min(0).optional(),
+  modelBatch: z.number().int().min(0).optional(),
   kinds: z.array(z.enum(SUPPLIER_KINDS)).optional(),
   kindUndetermined: z.literal(true).optional(),
   bitrixCompanyId: z.string().regex(/^[0-9]+$/u).optional(),

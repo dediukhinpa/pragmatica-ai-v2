@@ -313,3 +313,73 @@ describe('E16: многоточие, дозапрос, контекст', () => 
     expect(sent?.candidates[0]?.ctx).toBe('Свет и светильники');
   });
 });
+
+describe('G8: цитата берётся только из text, не из ctx', () => {
+  test('категории поставщика в ctx называют предмет, строка - другой товар: unknown', async () => {
+    const row = 'Подставка деревянная малая';
+    const checker = new PartialChecker(() => 'настольная лампа светодиодная', false);
+    const { deps } = setup(checker);
+    const run = await evaluateCandidates(deps, [{
+      subject: 'настольная лампа',
+      traits: [],
+      texts: [row],
+      contexts: ['категории: настольная лампа светодиодная; светильники'],
+    }]);
+    expect(run.verdicts[0]?.get(normalizeVerdictText(row))?.verdict).toBe('unknown');
+  });
+});
+
+/** Ответ с порядком: ключи в обратном порядке, один ключ лишний, один повторён. */
+class OrderChecker implements CandidateVerdictChecker {
+  constructor(private readonly order: unknown) {}
+  requestChars(): number {
+    return 3000;
+  }
+  async check(input: CandidateVerdictInput): Promise<unknown> {
+    return {
+      results: input.positions.flatMap((position) =>
+        position.candidates.map((candidate) => ({
+          key: candidate.key,
+          verdict: 'same',
+          quote: candidate.text.split(' ').slice(0, 2).join(' '),
+        })),
+      ),
+      order: this.order,
+    };
+  }
+}
+
+describe('E17: порядок ответа и токены', () => {
+  const position = { subject: 'настольная лампа', traits: [] as string[] };
+  const list = texts(4);
+  const markOf = (run: Awaited<ReturnType<typeof evaluateCandidates>>, at: number) =>
+    run.order[0]?.get(normalizeVerdictText(list[at] ?? ''));
+
+  test('порядок: ключи из входа, повторы выброшены, пропущенные - в конец', async () => {
+    const order = [{ p: 1, keys: ['c3', 'c3', 'zzz', 'c1'], why: { c3: 'точное название' } }];
+    const { deps } = setup(new OrderChecker(order));
+    const run = await evaluateCandidates(deps, [{ ...position, texts: list }]);
+    expect(markOf(run, 2)).toEqual({ batch: 0, order: 0, why: 'точное название' });
+    expect(markOf(run, 0)?.order).toBe(1);
+    expect(markOf(run, 1)?.order).toBe(2);
+    expect(markOf(run, 3)?.order).toBe(3);
+  });
+
+  test('мусор вместо порядка: мест нет, вердикты на месте', async () => {
+    for (const order of [undefined, 'abc', [{ p: 9, keys: 5 }], [{ p: 1, keys: [] }]]) {
+      const { deps } = setup(new OrderChecker(order));
+      const run = await evaluateCandidates(deps, [{ ...position, texts: list }]);
+      expect(run.order[0]?.size).toBe(0);
+      expect(run.verdicts[0]?.size).toBe(4);
+    }
+  });
+
+  test('токены считаются по всему телу запроса и помечены оценкой', async () => {
+    const { deps, events } = setup(new OrderChecker(undefined));
+    const run = await evaluateCandidates(deps, [{ ...position, texts: list }]);
+    expect(run.summary.inputTokens).toBe(1000);
+    expect(run.summary.tokensEstimated).toBe(true);
+    expect(events.find((e) => e.event === 'candidate_verdict_summary')?.fields.tokensEstimated)
+      .toBe('true');
+  });
+});

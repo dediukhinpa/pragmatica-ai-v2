@@ -230,7 +230,63 @@ const MS_PER_DAY = 86_400_000;
 export const VERDICT_MEMORY_NAMESPACE = 'candidate-verdict.v1';
 const VERDICT_KEY_PREFIX = 'candidate-verdict:';
 /** Грубая оценка токенов по знакам: шлюз отдаёт их выше, этот слой видит только текст. */
-const CHARS_PER_TOKEN = 4;
+const CHARS_PER_TOKEN = 3;
+/** Предел знаков причины места в порядке (E17). */
+const ORDER_WHY_MAX_CHARS = 80;
+
+/** Место кандидата в порядке ответа модели (E17): пачка и номер внутри неё (0 - лучший). */
+export interface VerdictOrderMark {
+  batch: number;
+  order: number;
+  why?: string | undefined;
+}
+
+/**
+ * Порядок ответа по позициям пачки (E17): ключи только из входа этой позиции, повторы
+ * выбрасываются, пропущенные идут в конец в порядке входа. Негодная форма - `undefined`
+ * (запасной путь). Результат: ключ кандидата -> место.
+ */
+function checkOrder(
+  raw: unknown,
+  input: { positions: CandidateVerdictPosition[] },
+  batchNo: number,
+): Map<string, VerdictOrderMark> | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const marks = new Map<string, VerdictOrderMark>();
+  let any = false;
+  for (const position of input.positions) {
+    const allowed = position.candidates.map((candidate) => candidate.key);
+    const entry = (raw as unknown[]).find(
+      (item): item is { p: unknown; keys: unknown; why?: unknown } =>
+        typeof item === 'object' && item !== null && (item as { p?: unknown }).p === position.p,
+    );
+    const given = Array.isArray(entry?.keys) ? (entry.keys as unknown[]) : [];
+    const why =
+      typeof entry?.why === 'object' && entry.why !== null
+        ? (entry.why as Record<string, unknown>)
+        : {};
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    for (const key of given) {
+      if (typeof key !== 'string' || !allowed.includes(key) || seen.has(key)) continue;
+      seen.add(key);
+      ordered.push(key);
+      any = true;
+    }
+    for (const key of allowed) if (!seen.has(key)) ordered.push(key);
+    ordered.forEach((key, at) => {
+      const reason = why[key];
+      marks.set(key, {
+        batch: batchNo,
+        order: at,
+        ...(typeof reason === 'string' && reason.trim() !== ''
+          ? { why: reason.trim().slice(0, ORDER_WHY_MAX_CHARS) }
+          : {}),
+      });
+    });
+  }
+  return any ? marks : undefined;
+}
 
 /** Сводка оценки для журнала `candidate_verdict_summary` (Q2 п.7). */
 export interface CandidateVerdictSummary {
@@ -240,9 +296,13 @@ export interface CandidateVerdictSummary {
   siteVerdicts: number;
   unknownByFailure: number;
   foreign: number;
-  /** Оценка по знакам входа и ответа (около четырёх знаков на токен). */
+  /**
+   * Оценка по знакам всего тела запроса (подсказка и вход с ctx) и ответа: шлюз расход не
+   * отдаёт (около трёх знаков на токен), поэтому `tokensEstimated` всегда истинно.
+   */
   inputTokens: number;
   outputTokens: number;
+  tokensEstimated: true;
 }
 
 /** Позиция заявки на входе оценки: предмет, названные признаки, тексты кандидатов по порядку. */
@@ -275,6 +335,8 @@ export interface VerdictRun {
   verdicts: Array<Map<string, CandidateVerdict>>;
   /** По позиции: нормализованные тексты, не вошедшие в предел входа (не оценены, не показаны). */
   overflow: Array<Set<string>>;
+  /** По позиции: нормализованный текст -> место в порядке ответа модели (E17); нет - нет места. */
+  order: Array<Map<string, VerdictOrderMark>>;
   summary: CandidateVerdictSummary;
 }
 
@@ -311,6 +373,19 @@ const storedVerdictSchema = z.object({
 });
 const memoryRecordSchema = z.record(z.string(), storedVerdictSchema);
 type MemoryRecord = z.infer<typeof memoryRecordSchema>;
+
+/** Запись памяти из тела вердикта: признаки копируются в изменяемый массив схемы памяти. */
+function storedOf(
+  body: Omit<CandidateVerdict, 'source'>,
+  now: Date,
+): MemoryRecord[string] {
+  const { traits, ...rest } = body;
+  return {
+    ...rest,
+    ...(traits === undefined ? {} : { traits: [...traits] }),
+    at: now.toISOString(),
+  };
+}
 
 async function loadMemory(state: WorkflowStateStore, posHash: string): Promise<MemoryRecord> {
   try {
@@ -383,7 +458,7 @@ export async function rememberVerdict(
     state,
     positionHashOf(position.subject, position.traits, position.request),
     {},
-    new Map([[textHashOf(text), { ...body, at: now.toISOString() }]]),
+    new Map([[textHashOf(text), storedOf(body, now)]]),
     now,
   );
 }
@@ -460,7 +535,10 @@ export async function evaluateCandidates(
     foreign: 0,
     inputTokens: 0,
     outputTokens: 0,
+    tokensEstimated: true,
   };
+  const orderMarks = positions.map(() => new Map<string, VerdictOrderMark>());
+  let batchCounter = 0;
   const verdicts = positions.map(() => new Map<string, CandidateVerdict>());
   const overflow = positions.map(() => new Set<string>());
   const memories: MemoryRecord[] = [];
@@ -510,7 +588,10 @@ export async function evaluateCandidates(
     used += 1;
     summary.calls += 1;
     const { input, keys } = inputOf(batch, positions);
-    summary.inputTokens += Math.ceil(JSON.stringify(input).length / CHARS_PER_TOKEN);
+    const batchNo = batchCounter;
+    batchCounter += 1;
+    const chars = checker.requestChars?.(input) ?? JSON.stringify(input).length;
+    summary.inputTokens += Math.ceil(chars / CHARS_PER_TOKEN);
     let answer: CandidateVerdictAnswer | undefined;
     let code = 'bad_answer';
     try {
@@ -546,7 +627,12 @@ export async function evaluateCandidates(
     if (depth === 0 && used < VERDICT_MAX_CALLS) {
       for (const [key, item] of keys) if (!byKey.has(key)) missing.push(item);
     }
+    const marks = checkOrder(answer.order, input, batchNo);
     for (const [key, item] of keys) {
+      const mark = marks?.get(key);
+      if (mark !== undefined && !missing.includes(item)) {
+        orderMarks[item.position]?.set(normalizeVerdictText(item.text), mark);
+      }
       if (missing.includes(item)) continue;
       const source = positions[item.position];
       // Цитата сверяется с текстом, каким он ушёл модели (после очистки ПДн), E16.
@@ -556,7 +642,7 @@ export async function evaluateCandidates(
       verdicts[item.position]?.set(norm, verdict);
       if (verdict.source === 'failure') continue;
       const { source: _source, ...body } = verdict;
-      fresh[item.position]?.set(item.hash, { ...body, at: now.toISOString() });
+      fresh[item.position]?.set(item.hash, storedOf(body, now));
     }
     if (missing.length > 0) {
       deps.log?.('candidate_verdict_retry_missing', { candidates: missing.length });
@@ -589,8 +675,8 @@ export async function evaluateCandidates(
       if (verdict.verdict === 'foreign') summary.foreign += 1;
     }
   }
-  deps.log?.('candidate_verdict_summary', { ...summary });
-  return { verdicts, overflow, summary };
+  deps.log?.('candidate_verdict_summary', { ...summary, tokensEstimated: 'true' });
+  return { verdicts, overflow, order: orderMarks, summary };
 }
 
 /** Вход оценки по ключам кандидатов (офлайн-прогон Q6, E1): позиции с кандидатами. */
@@ -618,6 +704,8 @@ export interface KeyedVerdictRun {
   verdicts: Array<Map<string, CandidateVerdict>>;
   /** Ключи кандидатов сверх предела входа, по позиции (в вердикты не входят). */
   overflow: Array<Set<string>>;
+  /** По позиции: ключ кандидата -> место в порядке ответа модели (E17). */
+  order: Array<Map<string, VerdictOrderMark>>;
   summary: CandidateVerdictSummary;
 }
 
@@ -642,13 +730,16 @@ export async function evaluateKeyedCandidates(
   );
   const verdicts = input.positions.map(() => new Map<string, CandidateVerdict>());
   const overflow = input.positions.map(() => new Set<string>());
+  const order = input.positions.map(() => new Map<string, VerdictOrderMark>());
   input.positions.forEach((position, index) => {
     for (const candidate of position.candidates) {
       const norm = normalizeVerdictText(candidate.text);
       const verdict = run.verdicts[index]?.get(norm);
       if (verdict !== undefined) verdicts[index]?.set(candidate.key, verdict);
       else overflow[index]?.add(candidate.key);
+      const mark = run.order[index]?.get(norm);
+      if (mark !== undefined) order[index]?.set(candidate.key, mark);
     }
   });
-  return { verdicts, overflow, summary: run.summary };
+  return { verdicts, overflow, order, summary: run.summary };
 }

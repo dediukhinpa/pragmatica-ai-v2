@@ -33,7 +33,11 @@ import {
   wordStartShare,
 } from '../../kit/domain/product-search';
 import { type PriceItem, type PriceTier, type PurchaseRequest } from '../../kit/domain/models';
-import { formatPriceAmount, type MarketPriceSample } from '../../kit/domain/market-price';
+import {
+  PRICE_FILE_LABEL_MAX_CHARS,
+  formatPriceAmount,
+  type MarketPriceSample,
+} from '../../kit/domain/market-price';
 import { pickStockFields } from '../../kit/domain/price-stock';
 import { articleDescription, pickArticles } from '../../kit/domain/shortlist-articles';
 import { articleLinkOnSite, linkInPriceRow } from '../../kit/domain/article-link';
@@ -660,6 +664,13 @@ export function tierForQuantity(price: PriceItem, quantity: number | undefined):
   return found;
 }
 
+/** Имя файла прайса для контекста оценки: без каталога и расширения, не длиннее предела. */
+function priceFileOf(sourceFile: string | undefined): { priceFile?: string } {
+  const base = (sourceFile ?? '').split(/[\\/]/u).pop() ?? '';
+  const name = base.replace(/\.[A-Za-z0-9]{1,5}$/u, '').trim().slice(0, PRICE_FILE_LABEL_MAX_CHARS);
+  return name === '' ? {} : { priceFile: name };
+}
+
 /** Цена строки прайса в форме шорт-листа (общая для поиска и названных поставщиков). */
 export function priceSampleOf(
   item: string,
@@ -672,6 +683,7 @@ export function priceSampleOf(
     item,
     // Товар, как он назван в прайсе: показывается вместо позиции заявки
     offer: price.productName,
+    ...priceFileOf(price.sourceFile),
     // Цена ступени тиража заявки; без тиража или ниже первой ступени - основная цена строки.
     amount: tier?.price ?? price.price,
     currency: price.currency,
