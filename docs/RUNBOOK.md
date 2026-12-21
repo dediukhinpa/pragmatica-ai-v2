@@ -2179,6 +2179,11 @@ measure() {
     -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
     -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
     -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+    -v "$SRC/src/agents/order-calc/supplier-enrich.ts:/app/project/src/agents/order-calc/supplier-enrich.ts:ro" \
+    -v "$SRC/src/ask-guard.ts:/app/project/src/ask-guard.ts:ro" \
+    -v "$SRC/src/intake-verify-patch.ts:/app/project/src/intake-verify-patch.ts:ro" \
+    -v "$SRC/src/intake-verify-run.ts:/app/project/src/intake-verify-run.ts:ro" \
+    -v "$SRC/src/intake-verify.ts:/app/project/src/intake-verify.ts:ro" \
     -v "$SRC/src/candidate-verdict-recheck.ts:/app/project/src/candidate-verdict-recheck.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/supplier-semantic.ts:/app/project/src/kit/adapters/postgres/supplier-semantic.ts:ro" \
     -v "$SRC/src/kit/domain/company-context.ts:/app/project/src/kit/domain/company-context.ts:ro" \
@@ -2626,6 +2631,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
   -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+  -v "$SRC/src/candidate-verdict-recheck.ts:/app/project/src/candidate-verdict-recheck.ts:ro" \
   -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
   -v "$SRC/src/kit/adapters/postgres/supplier-semantic.ts:/app/project/src/kit/adapters/postgres/supplier-semantic.ts:ro" \
   -v "$SRC/src/kit/domain/semantic-suppliers.ts:/app/project/src/kit/domain/semantic-suppliers.ts:ro" \
@@ -2752,6 +2758,11 @@ measure() {
     -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
     -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
     -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+    -v "$SRC/src/agents/order-calc/supplier-enrich.ts:/app/project/src/agents/order-calc/supplier-enrich.ts:ro" \
+    -v "$SRC/src/ask-guard.ts:/app/project/src/ask-guard.ts:ro" \
+    -v "$SRC/src/intake-verify-patch.ts:/app/project/src/intake-verify-patch.ts:ro" \
+    -v "$SRC/src/intake-verify-run.ts:/app/project/src/intake-verify-run.ts:ro" \
+    -v "$SRC/src/intake-verify.ts:/app/project/src/intake-verify.ts:ro" \
     -v "$SRC/src/candidate-verdict-recheck.ts:/app/project/src/candidate-verdict-recheck.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/supplier-semantic.ts:/app/project/src/kit/adapters/postgres/supplier-semantic.ts:ro" \
     -v "$SRC/src/kit/domain/company-context.ts:/app/project/src/kit/domain/company-context.ts:ro" \
@@ -3271,6 +3282,11 @@ MOUNTS=(
   -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
   -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
   -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+  -v "$SRC/src/agents/order-calc/supplier-enrich.ts:/app/project/src/agents/order-calc/supplier-enrich.ts:ro" \
+  -v "$SRC/src/ask-guard.ts:/app/project/src/ask-guard.ts:ro" \
+  -v "$SRC/src/intake-verify-patch.ts:/app/project/src/intake-verify-patch.ts:ro" \
+  -v "$SRC/src/intake-verify-run.ts:/app/project/src/intake-verify-run.ts:ro" \
+  -v "$SRC/src/intake-verify.ts:/app/project/src/intake-verify.ts:ro" \
   -v "$SRC/src/candidate-verdict-recheck.ts:/app/project/src/candidate-verdict-recheck.ts:ro" \
   -v "$SRC/src/kit/adapters/postgres/supplier-semantic.ts:/app/project/src/kit/adapters/postgres/supplier-semantic.ts:ro" \
   -v "$SRC/src/kit/domain/company-context.ts:/app/project/src/kit/domain/company-context.ts:ro" \
