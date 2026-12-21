@@ -14,7 +14,6 @@ import { showMoreSuppliers } from '../../src/shortlist-paging';
 import {
   RECHECK_MAX_CALLS,
   RECHECK_REASONING_TOKENS,
-  RECHECK_SAME_BELOW,
   RECHECK_WEAK_AT_LEAST,
   recheckVerdicts,
 } from '../../src/candidate-verdict-recheck';
@@ -219,8 +218,7 @@ async function runScenario(options: {
 }
 
 describe('Q1: условие повтора', () => {
-  test('константы порога из F1', () => {
-    expect(RECHECK_SAME_BELOW).toBe(5);
+  test('константы порога (F27: порога по same нет)', () => {
     expect(RECHECK_WEAK_AT_LEAST).toBe(3);
     expect(RECHECK_MAX_CALLS).toBe(2);
   });
@@ -249,29 +247,32 @@ describe('Q1: условие повтора', () => {
     expect(ev?.fields.reason).toBe('no_setting');
   });
 
-  test('без «похожих» в десятке повтора нет', async () => {
+  test('F27: в десятке одни «тех же» - сильная модель их проверяет', async () => {
     const out = await runScenario({
       mainOf: () => 'same',
       strongOf: () => 'foreign',
       allLamps: true,
     });
-    expect(out.gateway.models).toEqual([]);
-    expect(out.ids.length).toBe(SHOWN);
+    expect(out.gateway.models).toEqual([STRONG_MODEL]);
   });
 
-  test('тех же 5 и больше - повтора нет', async () => {
+  test('F27: тех же 5 и больше - повтор тоже идёт', async () => {
     const out = await runScenario({
       mainOf: (text) => (/s0[1-5]\b/u.test(text) ? 'same' : 'similar'),
       strongOf: () => 'foreign',
       allLamps: true,
     });
-    expect(out.gateway.models).toEqual([]);
+    expect(out.gateway.models).toEqual([STRONG_MODEL]);
     expect(out.events.find((e) => e.event === 'candidate_verdict_recheck')?.fields.reason)
-      .toBe('enough_same');
+      .toBe('run');
   });
 
-  test('меньше трёх похожих в десятке - повтора нет', async () => {
-    const out = await runScenario({ strongOf: () => 'foreign', suppliers: 6 });
+  test('нет «тех же» и меньше трёх похожих в десятке - повтора нет', async () => {
+    const out = await runScenario({
+      mainOf: () => 'similar',
+      strongOf: () => 'foreign',
+      suppliers: 2,
+    });
     expect(out.gateway.models).toEqual([]);
     expect(out.events.find((e) => e.event === 'candidate_verdict_recheck')?.fields.reason)
       .toBe('few_weak');

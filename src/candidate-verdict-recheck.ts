@@ -18,9 +18,10 @@ import type { ShortlistEntry } from './kit/domain/shortlist';
  * обрыв по потолку и ключ без ответа оставляют вердикт основной. Слова и корни не участвуют.
  */
 
-/** Повтор нужен, если поставщиков с вердиктом `same` в первой десятке меньше этого. */
-export const RECHECK_SAME_BELOW = 5;
-/** ...и поставщиков с вердиктом `similar` или `unknown` в той же десятке не меньше этого. */
+/**
+ * Повтор нужен, если в первой десятке есть хотя бы один `same` (его проверяет сильная модель,
+ * F27) или поставщиков с вердиктом `similar` или `unknown` в десятке не меньше этого.
+ */
 export const RECHECK_WEAK_AT_LEAST = 3;
 /** Не больше вызовов сильной модели на подбор (свой счётчик, не из четырёх основных). */
 export const RECHECK_MAX_CALLS = 2;
@@ -32,7 +33,7 @@ export const RECHECK_REASONING_TOKENS = 4000;
 export const RECHECK_EVENT = 'candidate_verdict_recheck';
 
 /** Причина решения о повторе. */
-export type RecheckReason = 'no_setting' | 'enough_same' | 'few_weak' | 'run';
+export type RecheckReason = 'no_setting' | 'few_weak' | 'run';
 
 /**
  * Нужен ли повтор по первой десятке показа (после порядка модели и рамок кода, без названных
@@ -47,8 +48,7 @@ export function recheckNeedFor(shown: readonly ShortlistEntry[]): Exclude<
   const weak = top.filter(
     (entry) => entry.verdict?.verdict === 'similar' || entry.verdict?.verdict === 'unknown',
   ).length;
-  if (same >= RECHECK_SAME_BELOW) return 'enough_same';
-  if (weak < RECHECK_WEAK_AT_LEAST) return 'few_weak';
+  if (same === 0 && weak < RECHECK_WEAK_AT_LEAST) return 'few_weak';
   return 'run';
 }
 

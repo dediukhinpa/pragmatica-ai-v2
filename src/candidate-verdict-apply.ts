@@ -6,6 +6,7 @@ import {
   VERDICT_REQUEST_MAX_CHARS,
   VERDICT_RANK_FOREIGN,
   COLOR_TRAIT_SUFFIX,
+  MADE_TO_ORDER_TRAIT,
   VOLUME_TRAIT_SUFFIX,
   evaluateCandidates,
   normalizeVerdictText,
@@ -35,8 +36,6 @@ export const VERDICT_WIDE_POOL = 200;
 export const VERDICT_ROWS_PER_SUPPLIER = 8;
 /** Сколько признаков позиции передаётся модели. */
 const TRAITS_MAX = 12;
-/** Признак «под заказ» (названный сотрудником отказ от готового). */
-const MADE_TO_ORDER_TRAIT = 'под заказ';
 /** Разделители требований в отдельные признаки. */
 const REQUIREMENT_SEPARATORS = /[,;\n]+/u;
 
