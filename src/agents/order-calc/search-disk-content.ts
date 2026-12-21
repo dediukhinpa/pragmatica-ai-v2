@@ -197,8 +197,14 @@ async function snippetsOf(
     }
     const room = Math.min(SECTION_MAX_CHARS, SNIPPET_MAX_CHARS + extra);
     const text = sectionExcerpt(section, room, wantsPrice);
+    // Раздел рискован (даты, длинные числа, ссылки таблицы) - показываем прежний одиночный
+    // отрывок и проверяем его как раньше; скрыт он только если рискован и сам отрывок.
+    if (hasRisks(text)) {
+      result.push(snippetOf(snippet));
+      continue;
+    }
     extra -= Math.max(0, text.length - SNIPPET_MAX_CHARS);
-    result.push(hasRisks(text) ? SNIPPET_HIDDEN : text);
+    result.push(text);
   }
   return result;
 }

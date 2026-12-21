@@ -31,6 +31,19 @@ function firstLine(content: string): string {
   return content.split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
 }
 
+/** Самое короткое совпадение конца и начала соседних фрагментов, которое считается перекрытием. */
+const OVERLAP_MIN_CHARS = 20;
+
+/** Склейка соседних фрагментов: перекрытие (конец первого = начало второго) берётся один раз. */
+function joinOverlapping(head: string, tail: string): string {
+  if (head === '') return tail;
+  const longest = Math.min(head.length, tail.length);
+  for (let size = longest; size >= OVERLAP_MIN_CHARS; size -= 1) {
+    if (head.endsWith(tail.slice(0, size))) return head + tail.slice(size);
+  }
+  return `${head}\n${tail}`;
+}
+
 /**
  * Текст раздела найденного фрагмента: сам фрагмент и подряд идущие соседи с тем же заголовком
  * первой строки. Фрагмент без заголовка раздела не расширяется (вернёт undefined). Повторы
@@ -53,18 +66,18 @@ export function sectionText(
   let to = hitIndex;
   while (from - 1 >= hitIndex - SECTION_NEIGHBOR_WINDOW && same(from - 1)) from -= 1;
   while (to + 1 <= hitIndex + SECTION_NEIGHBOR_WINDOW && same(to + 1)) to += 1;
+  let body = '';
+  for (let index = from; index <= to; index += 1) {
+    const content = (byIndex.get(index) ?? '').trim();
+    const rest = content.startsWith(heading) ? content.slice(heading.length).trim() : content;
+    body = joinOverlapping(body, rest);
+  }
   const lines: string[] = [heading];
-  let closed = false;
-  for (let index = from; index <= to && !closed; index += 1) {
-    for (const raw of (byIndex.get(index) ?? '').split('\n')) {
-      const line = raw.trim();
-      if (line === heading || line === '') continue;
-      if (HEADING.test(line)) {
-        closed = true;
-        break;
-      }
-      lines.push(line);
-    }
+  for (const raw of body.split('\n')) {
+    const line = raw.trim();
+    if (line === heading || line === '') continue;
+    if (HEADING.test(line)) break;
+    lines.push(line);
   }
   return lines.join('\n').replace(IMAGE_MARK, '').replace(/\n{2,}/gu, '\n');
 }
