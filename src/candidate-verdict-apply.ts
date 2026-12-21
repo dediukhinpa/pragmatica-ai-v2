@@ -5,6 +5,8 @@ import {
   VERDICT_DIFFERS_MAX_CHARS,
   VERDICT_REQUEST_MAX_CHARS,
   VERDICT_RANK_FOREIGN,
+  COLOR_TRAIT_SUFFIX,
+  VOLUME_TRAIT_SUFFIX,
   evaluateCandidates,
   normalizeVerdictText,
   verdictKeyOf,
@@ -41,8 +43,12 @@ const REQUIREMENT_SEPARATORS = /[,;\n]+/u;
 /** Признаки позиции, названные сотрудником: цвет, объём, требования, «под заказ». */
 export function traitsOfItem(item: RequestItem): string[] {
   const traits: string[] = [];
-  for (const color of item.criteria?.colors ?? []) traits.push(`${color} цвет`);
-  for (const volume of item.criteria?.volumesMl ?? []) traits.push(`${volume} мл`);
+  for (const color of item.criteria?.colors ?? []) {
+    traits.push(`${color}${COLOR_TRAIT_SUFFIX}`);
+  }
+  for (const volume of item.criteria?.volumesMl ?? []) {
+    traits.push(`${volume}${VOLUME_TRAIT_SUFFIX}`);
+  }
   for (const part of (item.requirements ?? '').split(REQUIREMENT_SEPARATORS)) {
     const trimmed = part.trim();
     if (trimmed !== '') traits.push(trimmed);
