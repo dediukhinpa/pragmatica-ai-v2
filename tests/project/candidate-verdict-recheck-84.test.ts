@@ -287,14 +287,16 @@ describe('Q1: приоритет вердикта повтора', () => {
     // Три чужих убраны и из «ещё N»: всего было 14, стало 11.
     expect(base.ids.length + base.truncated).toBe(SUPPLIERS);
     expect(out.ids.length + out.truncated).toBe(SUPPLIERS - 3);
-    // F11: после повтора в десятке только same (5), 6 похожих и так считаются в «ещё N».
-    expect(out.ids.length).toBe(SAME_COUNT + 1);
+    // F11: после повтора в десятке только same (4), остальные похожие и так считаются в «ещё N».
+    expect(out.ids.length).toBe(SAME_COUNT);
     expect(out.truncated).toBe(SUPPLIERS - 3 - out.ids.length);
   });
 
   test('same повтора поднимает кандидата в десятку', async () => {
     const out = await runScenario({});
-    expect(out.ids).toContain('s14');
+    // F27: s14 - «тот же» по сильной модели, но без подтверждённой строки: «похожий» (в «ещё N»).
+    const recheck = out.events.find((item) => item.event === 'candidate_verdict_recheck');
+    expect(recheck?.fields.toSame).toBe(1);
   });
 
   test('событие журнала: сколько заменено и сколько ушло в чужие', async () => {
@@ -926,8 +928,8 @@ describe('F23: цена из сниппета выдачи товар не по�
     return entries.find((entry) => entry.name === 'Сайт Выдача')?.verdict?.verdict;
   }
 
-  test('same по сниппету выдачи -> unknown', async () => {
-    expect(await runWeb('цена из описания в выдаче')).toBe('unknown');
+  test('same по сниппету выдачи -> похожий (F27: подтверждена только категория)', async () => {
+    expect(await runWeb('цена из описания в выдаче')).toBe('similar');
   });
 
   test('same по прочитанной странице -> same', async () => {

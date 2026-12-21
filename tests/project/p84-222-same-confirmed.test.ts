@@ -194,7 +194,6 @@ describe('F26: правило в одном месте (checkVerdictItem)', () =
     expect(verdict.verdict).toBe('same');
   });
 });
-});
 
 describe('F26: несколько допустимых цветов и объёмов - подойдёт любой подтверждённый', () => {
   const blue = 'синий цвет';

@@ -34,6 +34,8 @@ import type { ShortlistEntry } from './kit/domain/shortlist';
 export const VERDICT_WIDE_POOL = 200;
 /** Сколько строк одного поставщика идёт в оценку по позиции (E14). */
 export const VERDICT_ROWS_PER_SUPPLIER = 8;
+/** Причина «похожего» для карточки базы без строки товара (F27). */
+export const CATEGORY_ONLY_DIFFERS = 'подтверждена категория, строки товара нет';
 /** Сколько признаков позиции передаётся модели. */
 const TRAITS_MAX = 12;
 /** Разделители требований в отдельные признаки. */
@@ -362,14 +364,15 @@ export function applyVerdictRun(
   entries.forEach((entry, entryIndex) => {
     const texts = perEntry[entryIndex] ?? [];
     const keepAll = exempt.has(entry.supplierId);
-    // F23: «тот же» подтверждён только строкой прайса, страницей или постом канала; по одной
-    // карточке базы (без цены и товара) он не стоит - вердикт становится unknown.
+    // F23/F27: «тот же» подтверждён только строкой прайса, страницей или постом канала; по одной
+    // карточке базы (без цены и товара) подтверждена лишь категория - вердикт «похожий» с
+    // причиной (а не «не определено»), чтобы карточка не уходила под интернет-«похожих».
     const hasPost = (entry.offerText ?? '').trim() !== '';
     let unconfirmedHere = false;
     const confirmedOnly = (verdict: CandidateVerdict, onRow: boolean): CandidateVerdict => {
       if (verdict.verdict !== 'same' || onRow || hasPost) return verdict;
       unconfirmedHere = true;
-      return { verdict: 'unknown', source: verdict.source };
+      return { ...verdict, verdict: 'similar', differs: CATEGORY_ONLY_DIFFERS };
     };
     // Вердикт строки по лучшей позиции; нет вердикта - не вошла в предел входа.
     const sampleVerdict = (sample: MarketPriceSample): CandidateVerdict | undefined => {
@@ -429,7 +432,7 @@ export function applyVerdictRun(
       else updated[kind] = samples;
     }
     updated.verdict = own ?? { verdict: 'unknown', source: 'failure' };
-    if (unconfirmedHere && own?.verdict === 'unknown') sameUnconfirmed += 1;
+    if (unconfirmedHere && own?.differs === CATEGORY_ONLY_DIFFERS) sameUnconfirmed += 1;
     // E17: место строки в порядке ответа модели - у лучшей по рангу из её оценённых строк.
     const wantedRank = verdictRankOf(updated);
     const marks = texts.flatMap((own, index) =>
