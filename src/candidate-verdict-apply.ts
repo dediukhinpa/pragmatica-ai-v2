@@ -111,9 +111,15 @@ function positionsOfSample(
   return exact >= 0 ? [exact] : all;
 }
 
+/** Сколько знаков поста канала идёт в текст кандидата для оценки. */
+const CARD_OFFER_MAX_CHARS = 400;
+
 /** Текст кандидата-карточки: название поставщика и специализация (категории, бренды). */
 function cardTextOf(entry: ShortlistEntry): string {
-  return [entry.name, entry.specialization].filter((part) => part !== undefined && part !== '')
+  // .84 (F15): у кандидата канала страницы нет, оценивается текст его поста (`offerText`).
+  const post = entry.offerText?.replace(/\s+/gu, ' ').trim().slice(0, CARD_OFFER_MAX_CHARS);
+  return [entry.name, entry.specialization, post]
+    .filter((part) => part !== undefined && part !== '')
     .join('. ');
 }
 
