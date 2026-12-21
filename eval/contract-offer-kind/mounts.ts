@@ -368,6 +368,18 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/portfolio-match.ts',
   'src/portfolio-select.ts',
   'src/supplier-kinds-backfill.ts',
+  'src/assembly/refine-rebuild.ts',
+  'src/card-edit-diff.ts',
+  'src/card-site-proof.ts',
+  'src/file-origin-note.ts',
+  'src/kit/adapters/litellm/web-candidate-model.ts',
+  'src/kit/domain/price-stock.ts',
+  'src/kit/domain/product-search.ts',
+  'src/knowledge-section.ts',
+  'src/price-file-supplier.ts',
+  'src/price-unit-evidence.ts',
+  'src/site-product-proof.ts',
+  'src/web-offer-fit.ts',
 ];
 
 /** Корень проекта в образе app. */
