@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { readState, writeState, type WorkflowStateStore } from '@business-ai/core';
 import { PRICE_RELEVANCE_TIMEOUT_MS } from './agents/order-calc/price-relevance';
+import { withTimeout } from './agents/order-calc/web-enrichment';
 import type {
   CandidateVerdictChecker,
   CandidateVerdictPosition,
@@ -235,11 +236,15 @@ export interface CandidateVerdictSummary {
 export interface VerdictRequestPosition {
   subject: string;
   traits: readonly string[];
+  /** Подлинная фраза сотрудника из заявки (до 300 знаков): задаёт смысл многозначного слова. */
+  request?: string | undefined;
   /** Тексты кандидатов в порядке отбора (первые идут в пачку при пределе). */
   texts: readonly string[];
 }
 
 export interface VerdictRunDeps {
+  /** Внешний сигнал хода: срабатывает, когда время хода вышло (как у проверки строк). */
+  signal?: AbortSignal | undefined;
   /** Нет - оценка выключена: все кандидаты `unknown` (Q3). */
   checker?: CandidateVerdictChecker | undefined;
   state: WorkflowStateStore;
@@ -259,10 +264,19 @@ export interface VerdictRun {
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 /** Хэш позиции: предмет и названные признаки, нормализованные (Q2 п.3). */
-export function positionHashOf(subject: string, traits: readonly string[]): string {
+export function positionHashOf(
+  subject: string,
+  traits: readonly string[],
+  request?: string | undefined,
+): string {
   const names = traits.map(normalizeVerdictText).filter((name) => name !== '').sort();
-  return sha256(`${normalizeVerdictText(subject)}|${names.join(';')}`);
+  // Фраза сотрудника входит в ключ (G7): то же слово в другой заявке значит другое.
+  const phrase = normalizeVerdictText((request ?? '').slice(0, VERDICT_REQUEST_MAX_CHARS));
+  return sha256(`${normalizeVerdictText(subject)}|${names.join(';')}|${phrase}`);
 }
+
+/** Длина фразы сотрудника, которая уходит модели (знаки). */
+export const VERDICT_REQUEST_MAX_CHARS = 300;
 
 /** Хэш текста кандидата. */
 export function textHashOf(text: string): string {
@@ -323,6 +337,9 @@ function inputOf(
         p: item.position + 1,
         subject: source?.subject ?? '',
         traits: [...(source?.traits ?? [])],
+        ...(source?.request === undefined || source.request.trim() === ''
+          ? {}
+          : { request: source.request.trim().slice(0, VERDICT_REQUEST_MAX_CHARS) }),
         candidates: [],
       };
       byPosition.set(item.position, entry);
@@ -332,19 +349,6 @@ function inputOf(
   return { input: { positions: [...byPosition.values()] }, keys };
 }
 
-/** Предел ожидания одного вызова: по таймауту запрос отменяется. */
-async function withDeadline<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(new Error('candidate_verdict_timeout')),
-    PRICE_RELEVANCE_TIMEOUT_MS,
-  );
-  try {
-    return await run(controller.signal);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /**
  * Оценить кандидатов позиций заявки (E1). Порядок: уникальные тексты позиции (регистр, ё, пробелы)
@@ -374,7 +378,7 @@ export async function evaluateCandidates(
   const fresh = positions.map(() => new Map<string, MemoryRecord[string]>());
   const pending: Pending[] = [];
   for (const [index, position] of positions.entries()) {
-    const posHash = positionHashOf(position.subject, position.traits);
+    const posHash = positionHashOf(position.subject, position.traits, position.request);
     posHashes.push(posHash);
     const memory = await loadMemory(deps.state, posHash);
     memories.push(memory);
@@ -420,7 +424,12 @@ export async function evaluateCandidates(
     let answer: CandidateVerdictAnswer | undefined;
     let code = 'bad_answer';
     try {
-      const raw = await withDeadline((signal) => checker.check(input, { signal }));
+      // Предел ожидания и сигнал хода - как у проверки строк прайсов.
+      const raw = await withTimeout(
+        (signal) => checker.check(input, { signal }),
+        deps.signal,
+        PRICE_RELEVANCE_TIMEOUT_MS,
+      );
       summary.outputTokens += Math.ceil(JSON.stringify(raw).length / CHARS_PER_TOKEN);
       const parsed = candidateVerdictAnswerSchema.safeParse(raw);
       if (parsed.success) answer = parsed.data;
@@ -463,8 +472,10 @@ export async function evaluateCandidates(
   // Память: только разобранные и проверенные вердикты (не сбой); просроченные чистятся.
   for (const [index, entries] of fresh.entries()) {
     if (entries.size === 0) continue;
+    // G6: слияние - перечитать запись перед записью, чужие свежие вердикты не затираются.
     const record: MemoryRecord = {};
-    for (const [hash, stored] of Object.entries(memories[index] ?? {})) {
+    const current = await loadMemory(deps.state, posHashes[index] ?? '');
+    for (const [hash, stored] of Object.entries({ ...(memories[index] ?? {}), ...current })) {
       if (isFresh(stored.at, now)) record[hash] = stored;
     }
     for (const [hash, stored] of entries) record[hash] = stored;
@@ -494,6 +505,8 @@ export interface KeyedVerdictInput {
   positions: ReadonlyArray<{
     subject: string;
     traits: readonly string[];
+    /** Подлинная фраза сотрудника из заявки (до 300 знаков). */
+    request?: string | undefined;
     candidates: ReadonlyArray<{ key: string; text: string; supplierId?: string | undefined }>;
   }>;
 }
@@ -520,6 +533,7 @@ export async function evaluateKeyedCandidates(
     input.positions.map((position) => ({
       subject: position.subject,
       traits: position.traits,
+      request: position.request,
       texts: position.candidates.map((candidate) => candidate.text),
     })),
   );
