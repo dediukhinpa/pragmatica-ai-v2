@@ -31,6 +31,7 @@ import {
   kindGroundedName,
   kindGroundedText,
 } from '../../request-intake-grounding';
+import { verifySavedRequest } from '../../intake-verify-run';
 import { setActiveRequest } from './active-request';
 import { loadCompleteness, saveCompleteness } from './state';
 import { guessRequestKind } from '../../kit/domain/request-forms';
@@ -571,6 +572,8 @@ async function clarifyRequest(
   const excluded = rejected.map((item) => item.name);
   await setActiveRequest(deps, context.threadId, requestId);
   await setAuthorRequest(deps, context, requestId);
+  // F21: проверяющий вызов по сохранённой заявке; ответ сотруднику ждёт его не дольше предела.
+  await verifySavedRequest(deps, context, requestId, 'clarify');
   return {
     requestId,
     title: (await titledRequest(deps, requestId))?.title ?? requestId,
@@ -735,6 +738,8 @@ export const saveIntakeRequest = defineTool<
     if (raw.source === 'text' && existing === null) {
       await presetRequestForm(deps, requestId, draft.items.map((item) => item.name));
     }
+    // F21: проверяющий вызов по сохранённой заявке; повтор той же заявки его не запускает.
+    if (existing === null) await verifySavedRequest(deps, context, requestId, 'new');
     return {
       requestId,
       title: (await titledRequest(deps, requestId))?.title ?? title,

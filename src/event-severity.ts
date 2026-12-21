@@ -73,6 +73,11 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   recheck_candidate_verdict_memory_failed: 'warning',
   recheck_candidate_verdict_split: 'info',
   recheck_candidate_verdict_retry_missing: 'info',
+  // .85 F21: проверяющий вызов после сохранения заявки; сбой заявку не меняет (деградация).
+  intake_verify_applied: 'info',
+  intake_verify_failed: 'warning',
+  intake_verify_skipped: 'info',
+  intake_verify_link_mismatch: 'info',
   // F12: «похожие» ушли в «ещё 10», в первой десятке только «те же».
   shortlist_similar_moved: 'info',
   // Главный склад не вошёл в предел входа оценки и не показан (находка D).
