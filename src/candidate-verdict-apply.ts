@@ -459,6 +459,12 @@ export async function judgeSiteProducts(
 
 /** Пометки строки по вердикту: `similar` и причина отличия (показ берёт их из строки). */
 function withVerdictMarks(sample: MarketPriceSample, verdict: CandidateVerdict): MarketPriceSample {
+  if (verdict.verdict === 'same') {
+    // .84 (Q4b): вердикт по самому товару первичен; пометки вердикта страницы (много моделей на
+    // странице) точную строку «похожей» не делают.
+    const { similar: _s, approximate: _a, gradeReason: _g, ...exact } = sample;
+    return exact;
+  }
   if (verdict.verdict !== 'similar') return sample;
   return {
     ...sample,
