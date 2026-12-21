@@ -25,6 +25,8 @@ export const READING_LINKS = [
   'action',
   'list_question',
   'other',
+  /** Связь с прежней заявкой неясна: агент спрашивает, а не пересобирает. */
+  'unclear',
 ] as const;
 export type ReadingLink = (typeof READING_LINKS)[number];
 /** Кого ищут. */
@@ -432,15 +434,11 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
   // Любая оговорка снижает «новую заявку» до уточнения: ложная смена хуже лишнего вопроса.
   let finalLink: ReadingLink = link;
   if (link === 'new') {
-    const currentStems = [
-      ...(context.otherAuthorsCurrent === true ? [] : (board.current?.subject.stems ?? [])),
-      ...(context.requestItems ?? []).flatMap((name) => subjectOfProduct(name).stems),
-    ];
-    const stems = product === null ? [] : subjectOfProduct(product).stems;
-    const sameAsCurrent = overlapCount(stems, currentStems) > 0;
-    if (product === null || sameAsCurrent) {
+    // F19: решает связь модели. Общее слово с текущей заявкой («металлические» в обеих) не
+    // делает предмет тем же: «new» понижается только когда предмет в реплике не назван.
+    if (product === null) {
       reject('new');
-      finalLink = board.current === null && product !== null ? 'new' : 'clarify';
+      finalLink = 'clarify';
     }
   }
   if (link === 'return' && answer['returnTo'] != null && returnTo === null) {
