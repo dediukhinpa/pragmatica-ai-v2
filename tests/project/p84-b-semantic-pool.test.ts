@@ -77,7 +77,11 @@ const readingOf = (patch: Record<string, unknown>): Record<string, unknown> => (
 });
 
 /** Реплика сотрудника через настоящий вход, затем заявка с одной позицией. */
-async function ask(text: string, item: string, patch: Record<string, unknown> = {}): Promise<string> {
+async function ask(
+  text: string,
+  item: string,
+  patch: Record<string, unknown> = {},
+): Promise<string> {
   reading = readingOf({ product: item, ...patch });
   setIncomingReader(scripted);
   const services: ChatIncomingServices = {
@@ -180,7 +184,10 @@ describe('Q3: регион из заявки - группа выше RRF, пул
         city: 'Екатеринбург',
       });
     }
-    await card('local', 'Локальная Я', { categories: ['интернет-магазин'], regions: ['Челябинск'] });
+    await card('local', 'Локальная Я', {
+      categories: ['интернет-магазин'],
+      regions: ['Челябинск'],
+    });
     const requestId = await ask('гравировка в челябинске', 'гравировка', { city: 'челябинске' });
     const found = await names(requestId);
     expect(found).toContain('Локальная Я');
@@ -194,7 +201,10 @@ describe('Q3: регион из заявки - группа выше RRF, пул
         categories: ['календарь'],
       });
     }
-    await card('sem', 'Смысловая Я', { categories: ['магниты'], note: 'рельефные афиши-календари' });
+    await card('sem', 'Смысловая Я', {
+      categories: ['магниты'],
+      note: 'рельефные афиши-календари',
+    });
     const requestId = await ask('нужен календарь', 'календарь');
     const found = await names(requestId);
     expect(found).toContain('Смысловая Я');
