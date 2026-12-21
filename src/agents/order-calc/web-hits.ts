@@ -19,7 +19,7 @@ import type { ToolContext } from '@business-ai/core';
 import { externalQueryProblem, requirementsForModel } from '@business-ai/core';
 import { industryDomainsOf, type OrderCalcDeps } from './deps';
 import { loadCompleteness } from './state';
-import { codeOf, withTimeout, type WebFound } from './web-enrichment';
+import { codeOf, planItemOf, withTimeout, type WebFound } from './web-enrichment';
 
 /**
  * Выдача веба -> компании. Хиты поиска - это страницы, а сотрудник выбирает поставщиков, поэтому
@@ -299,15 +299,7 @@ async function classifyDomains(
   if (classifier === undefined || groups.length === 0) return notCalled;
   const items = request.items
     .filter((item) => externalQueryProblem(item.name) === null)
-    .map((item) => {
-      const requirements = requirementsForModel(item.requirements);
-      return {
-        name: item.name,
-        ...(item.quantity === undefined ? {} : { quantity: item.quantity }),
-        unit: item.unit,
-        ...(requirements === undefined ? {} : { requirements }),
-      };
-    });
+    .map(planItemOf);
   if (items.length === 0) return notCalled;
   const sent = groups.slice(0, WEB_CLASSIFY_MAX_DOMAINS);
   // .84 (F22): сначала сводка сильной моделью; нет настройки или сбой - прежний классификатор.
