@@ -1,3 +1,4 @@
+import { assertNoPendingAsk } from '../../ask-guard';
 import { z } from 'zod';
 import { withClarifiedCriteria } from './request-criteria-update';
 import {
@@ -441,6 +442,8 @@ export const buildShortlist = defineTool<
       .optional(),
   }),
   async execute(input, deps, context) {
+    // Ждёт ответа вопрос «по прежней заявке или новая?»: подбор не собираем.
+    await assertNoPendingAsk(deps, context.threadId);
     await assertOrderOwner(deps, input.requestId, context);
     // Уточнения сотрудника хранятся отдельно от позиций: заявка не обновляется, а вид и
     // источник должны учитывать новые слова (жалоба order/60). Источник, названный словами

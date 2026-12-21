@@ -236,6 +236,8 @@ const OWNED_ROOT_FILES = [
   // patch-143 Z6: вид карточек без вида при составлении шорт-листа.
   'shortlist-supplier-kinds.ts',
   // .84 F21: проверяющий вызов сильной модели после сохранения заявки.
+  // F19: охрана вопроса «по прежней заявке или новая».
+  'ask-guard.ts',
   'intake-verify-patch.ts',
   'intake-verify-run.ts',
   'intake-verify.ts',

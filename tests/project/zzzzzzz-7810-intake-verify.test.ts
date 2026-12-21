@@ -5,6 +5,7 @@ import type { ChatEvent, ModelGateway } from '@business-ai/core';
 import type { ChatIncomingServices } from '@business-ai/core/compose';
 import { ORDER_CALC_AGENT_ID } from '../../src/agents/order-calc';
 import { saveIntakeRequest } from '../../src/agents/order-calc/save-intake-request';
+import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { withClarifiedCriteria } from '../../src/agents/order-calc/request-criteria-update';
 import { projectOnIncoming } from '../../src/chat-hooks';
 import { setIncomingReader } from '../../src/incoming-reading-model';
@@ -272,5 +273,41 @@ describe('сбои проверяющего оставляют заявку ка
       { ...input(), message: 'нужны кружки до 500' },
     );
     expect(patch).toEqual({});
+  });
+});
+
+describe('охрана вопроса «по прежней заявке или новая?»', () => {
+  const unclear = {
+    link: 'unclear',
+    product: null,
+    returnTo: null,
+    maker: 'none',
+    modes: KEEP,
+    city: null,
+    excludedCities: [],
+    budget: null,
+    budgetBasis: null,
+    quantity: null,
+  };
+
+  test('пока висит вопрос, сохранение без requestId и подбор отказывают', async () => {
+    await say('нужны термокружки');
+    const id = await save('термокружки');
+    setIncomingReader({ read: async () => unclear });
+    await say('а где это сделать?');
+    await expect(save('термокружки')).rejects.toThrow('по прежней заявке или это новая');
+    await expect(
+      buildShortlist.execute({ requestId: id } as never, deps, ctx),
+    ).rejects.toThrow('по прежней заявке или это новая');
+  });
+
+  test('ответ сотрудника снимает вопрос: сохранение снова работает', async () => {
+    await say('нужны термокружки');
+    await save('термокружки');
+    setIncomingReader({ read: async () => unclear });
+    await say('а где это сделать?');
+    setIncomingReader(undefined);
+    await say('это новая заявка, лазерная гравировка');
+    await expect(save('лазерная гравировка')).resolves.toBeTruthy();
   });
 });
