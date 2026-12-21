@@ -137,7 +137,9 @@ describe('проверяющий после сохранения заявки', 
 
   test('выдуманное нанесение снимается', async () => {
     await say('нужны ручки синие, нанесение не нужно');
-    deps.intakeVerifier = stubVerifier(verdict('new', { dropRequirements: ['нанесение логотипа'] }));
+    deps.intakeVerifier = stubVerifier(
+      verdict('new', { dropRequirements: ['нанесение логотипа'] }),
+    );
     const id = await save('ручки', { requirements: 'синие, нанесение логотипа' });
     const stored = await deps.requests.get(id);
     expect(stored?.items[0]?.requirements ?? '').toContain('нанесение');

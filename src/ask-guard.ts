@@ -18,6 +18,9 @@ export async function assertNoPendingAsk(
   deps: Pick<OrderCalcDeps, 'state' | 'clock'>,
   threadId: string,
 ): Promise<void> {
-  const pending = await freshPending(deps.state, threadId, deps.clock.now());
+  // Нет состояния или часов (урезанные зависимости): вопроса ждать неоткуда, ход не ломаем.
+  const { state, clock } = deps as Partial<Pick<OrderCalcDeps, 'state' | 'clock'>>;
+  if (state === undefined || clock === undefined) return;
+  const pending = await freshPending(state, threadId, clock.now());
   if (pending?.kind === 'ask') throw new DomainError('invalid_input', ASK_PENDING_REFUSAL);
 }
