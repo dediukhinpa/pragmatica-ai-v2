@@ -85,6 +85,19 @@ describe('описание компании в подсказках', () => {
     expect(ALL_COMPLAINT_WORDS.exec(ruleText)?.[0]).toBeUndefined();
   });
 
+  test('оценка: правило о торговых названиях и размере сразу после правила F13', async () => {
+    const system = await verdictSystemPrompt();
+    const f13 = 'другое изделие той же сферы - foreign.';
+    const rule = 'Разные торговые названия одного и того же предмета - тот же предмет.';
+    expect(system).toContain(`${f13}\n${rule} Размер и объём - признак из заявки`);
+    expect(system).toContain('(confirmed или contradicts в traits)');
+    const start = system.indexOf(rule);
+    const ruleText = system.slice(start, system.indexOf('\n', start));
+    expect(ALL_COMPLAINT_WORDS.exec(ruleText)?.[0]).toBeUndefined();
+    const others = [ORDER_CALC_PROMPT, ORDER_CALC_MAIL_PROMPT, INCOMING_READING_SYSTEM_PROMPT];
+    for (const other of others) expect(other).not.toContain(rule);
+  });
+
   test('разбор реплики сотрудника (товар заявки): текст есть', () => {
     expect(INCOMING_READING_SYSTEM_PROMPT).toContain(COMPANY_CONTEXT);
     const rest = INCOMING_READING_SYSTEM_PROMPT.replace(COMPANY_CONTEXT, '');
