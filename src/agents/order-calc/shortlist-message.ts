@@ -43,6 +43,7 @@ import {
   type RequestSupplyKind,
 } from '../../kit/domain/request-supply-kind';
 import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
+import { VERDICT_RANK_UNKNOWN, verdictRankOf } from '../../kit/domain/shortlist';
 import { matchesLocation } from '../../kit/domain/shortlist-location';
 import { SHORTLIST_ARTICLES_IN_CHAT, plainForeignText } from '../../kit/domain/shortlist-articles';
 import {
@@ -70,6 +71,7 @@ import {
   noPlaceMatchText,
   otherPlacesLine,
   placeVerdictLine,
+  suitableBySubject,
 } from '../../shortlist-place';
 
 /**
@@ -332,15 +334,35 @@ export function noMakerInPlaceLines(proposal: ShortlistProposal): string[] {
     return [];
   }
   if (decision.basis !== 'rule' && decision.basis !== 'form') return [];
+  // Только подходящие по предмету строки города (вердикт модели, ранг 0-3): у «не определено»
+  // вид ничего не значит; если подходящих нет, об этом говорит первая строка R16.
   const local = proposal.entries.filter(
-    (entry) => entry.locationGroup !== undefined && entry.namedByManager !== true,
+    (entry) =>
+      entry.locationGroup !== undefined &&
+      entry.namedByManager !== true &&
+      suitableBySubject(entry),
   );
   // Вид неизвестен хоть у одной - утверждать нечего: «не нашли» было бы догадкой.
   if (local.length === 0 || local.some((entry) => (entry.kinds ?? []).length === 0)) return [];
   const makes = (entry: Entry): boolean =>
     (entry.kinds ?? []).some((kind) => kind !== 'stock');
   if (local.some(makes)) return [];
-  return [`Изготовителей в ${where} не нашли: из подтверждённых в городе только склады.`];
+  // `where` уже с предлогом («в Екатеринбурге»): второе «в» давало «в в».
+  return [`Изготовителей ${where} не нашли: из подтверждённых в городе только склады.`];
+}
+
+/**
+ * Шапка при показанных строках без определённого вердикта (E9, слова владельца): они стоят в
+ * конце списка, и сказано прямо, что модель не смогла определить, тот ли это товар.
+ */
+export const UNKNOWN_VERDICT_HEAD_TEXT =
+  'По части строк модель не смогла определить, тот ли это товар - они в конце списка.';
+
+export function unknownVerdictLines(proposal: ShortlistProposal): string[] {
+  const shown = proposal.entries.filter(
+    (entry) => entry.namedByManager !== true && verdictRankOf(entry) === VERDICT_RANK_UNKNOWN,
+  );
+  return shown.length === 0 ? [] : [UNKNOWN_VERDICT_HEAD_TEXT];
 }
 
 function noPlaceMatchLines(proposal: ShortlistProposal): string[] {
@@ -443,6 +465,7 @@ export function shortlistHeaderLines(
     // .82: место требовали, а подтверждённых в нём нет - говорит код, не модель.
     ...noPlaceMatchLines(proposal),
     ...noMakerInPlaceLines(proposal),
+    ...unknownVerdictLines(proposal),
     ...orderRuleLines(proposal),
     // Скрытое по отказам сотрудника и итог поиска в интернете - тоже слова кода (R16, R29).
     ...hiddenLines(proposal),

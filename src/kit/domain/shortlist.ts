@@ -362,6 +362,8 @@ export interface SupplierCandidate extends SupplierDetails {
    * вернула: кандидата оценивает общая пачка. Код вердикт не меняет.
    */
   siteVerdict?: ShortlistVerdict | undefined;
+  /** Вердикт оценки модели по этому кандидату (.83, E1); при слиянии - лучший по рангу. */
+  verdict?: ShortlistVerdict | undefined;
   /**
    * Текст предложения для оценки пачкой, когда у кандидата нет страницы (пост канала): только
    * данные кандидата, не длиннее предела.
@@ -382,6 +384,7 @@ const supplierCandidateSchema: z.ZodType<SupplierCandidate, z.ZodTypeDef, unknow
     score: z.number().min(0).max(1),
     // Схема вердикта объявлена ниже в файле: ссылка откладывается до первого разбора.
     siteVerdict: z.lazy(() => shortlistVerdictSchema).optional(),
+    verdict: z.lazy(() => shortlistVerdictSchema).optional(),
     offerText: z.string().max(CANDIDATE_OFFER_TEXT_MAX_CHARS).optional(),
     ...supplierDetailsShape,
   });
@@ -951,6 +954,9 @@ interface Group {
   ratingRationale: string | undefined;
   noContacts: true | undefined;
   fileOrigin: FileOrigin | undefined;
+  /** Лучший по рангу вердикт кандидатов группы; чужой только если чужими были все (.83). */
+  verdict: ShortlistVerdict | undefined;
+  verdictRank: number;
   /** Поля, чьё значение взято у веб-кандидата (см. `webFields` строки). */
   webFields: Set<WebField>;
   /** Сайт и срок группы, взятые у карточки с пометкой «из интернета» (`cardWebMarks`). */
@@ -1078,6 +1084,8 @@ export function mergeCandidates(
         ratingRationale: undefined,
         noContacts: undefined,
         fileOrigin: undefined,
+        verdict: undefined,
+        verdictRank: Number.POSITIVE_INFINITY,
         webFields: new Set(),
         cardWebMarks: new Set(),
         telegramFields: new Set(),
@@ -1115,6 +1123,12 @@ export function mergeCandidates(
     }
     group.noContacts ??= candidate.noContacts;
     group.fileOrigin ??= candidate.fileOrigin;
+    // Кандидат без вердикта - ранг «не определено»: он не даёт группе стать «чужой».
+    const candidateRank = verdictRankOf(candidate);
+    if (candidateRank < group.verdictRank) {
+      group.verdict = candidate.verdict;
+      group.verdictRank = candidateRank;
+    }
     const hadLeadTime = group.leadTime !== undefined;
     adoptField(group, 'leadTime', candidate.leadTime, origin('leadTime'));
     // Пометка карточки идёт за значением: срок взят у этого кандидата - и пометка его.
@@ -1163,7 +1177,16 @@ export function mergeCandidates(
     }
   }
   const all = [...groups.values()];
-  const active = all.filter((group) => group.status !== 'inactive');
+  const notInactive = all.filter((group) => group.status !== 'inactive');
+  // .83, E1: `foreign` не показывается и не считается ни в пуле, ни в «ещё N».
+  // Чужой и по вердикту страницы сайта (строка целиком из интернета, общего вердикта нет).
+  const foreignBySite = (group: Group): boolean =>
+    group.verdict === undefined &&
+    !group.hasNonWebCandidate &&
+    group.siteVerdict?.verdict === 'foreign';
+  const active = notInactive.filter(
+    (group) => group.verdictRank !== VERDICT_RANK_FOREIGN && !foreignBySite(group),
+  );
   const entryOf = new Map(active.map((group) => [group.supplierId, toEntry(group)]));
   const accuracyKeyOfGroup = (group: Group): number => {
     // Ключ считается по строке показа, а не по группе: у группы источники - множество, а не список.
@@ -1219,7 +1242,9 @@ export function mergeCandidates(
     ...(pool.length === 0 ? {} : { pool }),
     truncated: ranked.length - kept.length,
     ...(options.screen === undefined ? {} : { hidden }),
-    ...(all.length > active.length ? { excludedInactive: all.length - active.length } : {}),
+    ...(all.length > notInactive.length
+      ? { excludedInactive: all.length - notInactive.length }
+      : {}),
   };
 }
 
@@ -1279,6 +1304,7 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.ratingRationale === undefined ? {} : { ratingRationale: group.ratingRationale }),
     ...(group.noContacts === undefined ? {} : { noContacts: group.noContacts }),
     ...(group.fileOrigin === undefined ? {} : { fileOrigin: group.fileOrigin }),
+    ...(group.verdict === undefined ? {} : { verdict: group.verdict }),
     ...(group.webFields.size === 0
       ? {}
       : { webFields: WEB_FIELDS.filter((field) => group.webFields.has(field)) }),

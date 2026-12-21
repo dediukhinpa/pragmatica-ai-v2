@@ -1,0 +1,11 @@
+--- tests/application/agents/order-calc-shortlist-details.test.ts
++++ tests/application/agents/order-calc-shortlist-details.test.ts
+@@ -150,7 +150,7 @@
+     // Причину собирает код: цен нет - где найден, с пометкой источника.
+     expect(web[at + 3]).toBe('   Вид: вид не указан');
+     expect(web[at + 4]).toBe(
+-      '   Почему в списке: Найден поиском по товару заявки (ИЗ ИНТЕРНЕТА).',
++      '   Почему в списке: Найден поиском (ИЗ ИНТЕРНЕТА). Модель не смогла определить, тот ли это товар.',
+     );
+     expect(web[at + 5]).toMatch(/Сайт: https?:\/\//u);
+   });

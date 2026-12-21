@@ -22,32 +22,28 @@ describe('S6.1: цена «похожий товар» не стоит в пол
     return { ...base, ...patch } as ShortlistEntry;
   }
 
-  test('база с одной «похожей» ценой - полоса 1, интернет с точной ценой - полоса 0', () => {
-    const analog = entry('analog', { prices: [price({ similar: true })] });
-    const web = entry('web', { sources: ['web'], webPrice: price() as never });
+  // .83: пометка цены «похожий» (слова, оценка правил) полосу не задаёт - её задаёт вердикт.
+  const same = { verdict: 'same', source: 'batch', traits: [] } as const;
+  const similar = { verdict: 'similar', source: 'batch', traits: [], differs: 'другой' } as const;
+
+  test('полоса по вердикту: «тот же» - 0, «похожий» - 1; пометка цены её не меняет', () => {
+    const analog = entry('analog', { prices: [price({ similar: true })], verdict: similar });
+    const web = entry('web', { sources: ['web'], webPrice: price() as never, verdict: same });
+    const flagged = entry('flagged', { prices: [price({ similar: true })], verdict: same });
     expect(precisionBandOf(analog)).toBe(1);
     expect(precisionBandOf(web)).toBe(0);
+    expect(precisionBandOf(flagged)).toBe(0);
   });
 
-  test('есть и точная цена - полоса точного', () => {
-    const mixed = entry('mixed', { prices: [price({ similar: true }), price()] });
-    expect(precisionBandOf(mixed)).toBe(0);
-  });
-
-  test('порядок: интернет-точное выше базы с похожей ценой', () => {
+  test('порядок: «тот же» из интернета выше «похожего» из базы', () => {
     const pool = [
-      entry('analog-a', { prices: [price({ similar: true })] }),
-      entry('analog-b', { prices: [price({ similar: true })] }),
-      entry('web-exact', { sources: ['web'], webPrice: price() as never }),
-      entry('web-analog', {
-        sources: ['web'],
-        webPrice: price({ similar: true, approximate: true }) as never,
-      }),
+      entry('analog-a', { prices: [price()], verdict: similar }),
+      entry('analog-b', { prices: [price()], verdict: similar }),
+      entry('web-exact', { sources: ['web'], webPrice: price() as never, verdict: same }),
     ];
     const plan = planShortlist(pool, 10, [], undefined, 'contract');
     const order = arrangeShortlist(plan, pool, 10, []).map((e) => e.supplierId);
     expect(order[0]).toBe('web-exact');
-    expect(order.indexOf('analog-a')).toBeLessThan(order.indexOf('web-analog'));
   });
 });
 

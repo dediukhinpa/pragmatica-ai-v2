@@ -57,12 +57,20 @@ describe('D22: siteProof', () => {
     expect(merged.entries[0]?.siteProof).toBeUndefined();
   });
 
-  test('exact - полоса 0, similar - не ниже полосы 1; в причине ссылка на сайт', () => {
+  test('вердикт сайта: тот же - полоса 0, похожий - 1; в причине ссылка на сайт', () => {
     const [exact, similar] = mergeCandidates(
       [
         source([
-          card('e', { siteProof: 'exact', website: 'https://e.test' }),
-          card('s', { siteProof: 'similar', website: 'https://s.test' }),
+          card('e', {
+            siteProof: 'exact',
+            website: 'https://e.test',
+            verdict: { verdict: 'same', source: 'site', traits: [] },
+          }),
+          card('s', {
+            siteProof: 'similar',
+            website: 'https://s.test',
+            verdict: { verdict: 'similar', source: 'site', traits: [], differs: 'другой объём' },
+          }),
         ]),
       ],
       OPTIONS,
@@ -77,9 +85,15 @@ describe('D22: siteProof', () => {
     expect(shortlistReasonText(similar, true)).toContain('есть похожий товар');
   });
 
-  test('exact выше непроверенной карточки', () => {
+  test('«тот же» по вердикту выше карточки без вердикта', () => {
     expect(
-      idsOf([card('plain', { cardGroup: 'группа' }), card('proved', { siteProof: 'exact' })]),
+      idsOf([
+        card('plain', { cardGroup: 'группа' }),
+        card('proved', {
+          siteProof: 'exact',
+          verdict: { verdict: 'same', source: 'site', traits: [] },
+        }),
+      ]),
     ).toEqual(['proved', 'plain']);
   });
 });

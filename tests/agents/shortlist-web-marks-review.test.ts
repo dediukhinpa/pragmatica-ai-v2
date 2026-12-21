@@ -75,7 +75,8 @@ describe('п.1: «Почему в списке» - фраза модели ра�
         cardValue(target, 'Почему в списке'),
       ]) {
         expect(value).not.toContain(REASON);
-        expect(value).toContain('по товару заявки');
+        // .83: у строки нет вердикта - причина говорит об этом словами владельца (E9).
+        expect(value.toLowerCase()).toContain('модель не смогла определить');
       }
     });
   }

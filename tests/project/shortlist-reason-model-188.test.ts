@@ -36,12 +36,15 @@ const rub = (amount: number, extra: Partial<MarketPriceSample> = {}): MarketPric
   ...extra,
 });
 
+// .83: у строки есть вердикт модели «тот же» (без вердикта строка - «не определено», E10).
+const SAME = { verdict: 'same', source: 'batch', traits: [] } as const;
 const entry = (id: string, extra: Partial<ShortlistEntry> = {}): ShortlistEntry => ({
   supplierId: id,
   name: `Фирма ${id}`,
   sources: ['knowledge'],
   score: 1,
   references: [],
+  verdict: SAME,
   ...extra,
 });
 
@@ -78,7 +81,7 @@ describe('факты и запасной текст кода', () => {
 
   test('пустая строка: только где найден, без перечня отсутствующего', () => {
     expect(shortlistReasonText(entry('c', { kinds: ['stock', 'contract'] }), true)).toBe(
-      'Найден в базе по товару заявки.',
+      'Найден в базе, цены нет - уточните цену.',
     );
   });
 

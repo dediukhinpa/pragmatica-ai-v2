@@ -107,15 +107,25 @@ describe('B: первая строка, когда в городе только 
     } as never).join('\n');
   const SIMILAR_LINE = 'В Екатеринбурге подходящих не нашли: ниже похожее, проверьте товар.';
 
-  test('в городе только найденное по группе - строка есть', () => {
-    expect(header([entry({ cardGroup: 'брелоки' })])).toContain(SIMILAR_LINE);
+  // .83: «похожий» и «тот же» - вердикт модели (записанный ответ), а не слова и категории.
+  const similar = { verdict: 'similar', source: 'batch', traits: [], differs: 'другой объём' };
+  const same = { verdict: 'same', source: 'batch', traits: [] };
+  const unknown = { verdict: 'unknown', source: 'failure' };
+
+  test('в городе только «похожий» по вердикту - строка есть', () => {
+    expect(header([entry({ verdict: similar })])).toContain(SIMILAR_LINE);
   });
-  test('данных о товаре нет - бот не называет запись похожей: строки нет', () => {
-    expect(header([entry({})])).not.toContain('подходящих не нашли');
-    expect(header([entry({ cardGroup: 'брелоки' }), entry({})])).not.toContain('проверьте товар');
+  test('в городе только «не определено» - подходящих нет', () => {
+    const text = header([entry({ verdict: unknown })]);
+    expect(text).toContain('В Екатеринбурге подходящих не нашли');
+    expect(text).not.toContain('проверьте товар');
+  });
+  test('есть «тот же» среди «похожих» - строки нет', () => {
+    const text = header([entry({ verdict: similar }), entry({ verdict: same })]);
+    expect(text).not.toContain('подходящих не нашли');
   });
   test('точный товар в городе есть - строки нет', () => {
-    const text = header([entry({ categoryConfirmed: true })]);
+    const text = header([entry({ verdict: same })]);
     expect(text).not.toContain('подходящих не нашли');
   });
   test('в городе никого - прежний текст', () => {

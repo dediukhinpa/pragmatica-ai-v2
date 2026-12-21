@@ -107,8 +107,12 @@ describe('приоритет локации в порядке', () => {
 
   test('разная точность: подтверждённый предмет из другого города выше непроверенного местного', () => {
     // У московской строки предмет не подтверждён (ни цены, ни категории): полоса точности ниже.
+    // .83: «подтверждён» - вердикт модели «тот же»; у московской строки вердикта нет.
+    const same = { verdict: 'same' as const, source: 'batch' as const, traits: [] };
     const pool = [
-      ...Array.from({ length: 3 }, (_, i) => entry(`o${i}`, { city: 'Тверь', prices: price(1) })),
+      ...Array.from({ length: 3 }, (_, i) =>
+        entry(`o${i}`, { city: 'Тверь', prices: price(1), verdict: same }),
+      ),
       entry('m', { city: 'Москва' }),
     ];
     expect(ids(orderShortlistByRule(pool, 2, ['Москва']))).not.toContain('m');
@@ -173,7 +177,16 @@ describe('топ-10 из базы, интернет только добирае�
       status: 'ok',
       candidates: [{ name: 'Без цены', supplierId: 'np', score: 0.5 }],
     };
-    const outcome = mergeCandidates([noPrice, webCandidates(3)], options);
+    // .83: у интернет-кандидатов вердикт «тот же», у базы без цен и категории вердикта нет.
+    const web = webCandidates(3);
+    const checked: SourceResult = {
+      ...web,
+      candidates: web.candidates.map((item) => ({
+        ...item,
+        verdict: { verdict: 'same' as const, source: 'batch' as const, traits: [] },
+      })),
+    };
+    const outcome = mergeCandidates([noPrice, checked], options);
     expect(outcome.entries[0]?.supplierId).not.toBe('np');
     expect(ids(outcome.entries)).toContain('np');
   });

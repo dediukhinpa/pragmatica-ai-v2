@@ -53,23 +53,31 @@ describe('D30: порядок - точный, затем «критерий не
       offer: 'Термокружка Фолнер, сталь, 500 мл (черный)',
       approximate: true as const,
     };
+    // .83: порядок задаёт вердикт модели (записанный ответ), а не слова заголовка.
+    const same = { verdict: 'same', source: 'site', traits: [{ trait: 'цвет', state: 'confirmed' }] } as const;
+    const contradicts = {
+      verdict: 'same',
+      source: 'site',
+      traits: [{ trait: 'цвет', state: 'contradicts' }],
+    } as const;
     const list = entries([
-      web('yellow', { webPrices: [yellow], accuracy: 2, accuracyGap: 0 }),
-      web('small', { webPrices: [small], accuracy: 2, accuracyGap: 0.28 }),
-      web('unknown', { accuracy: 1 }),
-      web('omni', { accuracy: 1, siteProof: 'exact', siteProofNote: 'в заголовке страницы' }),
-      web('priced', { webPrices: [exactOffer], accuracy: 0 }),
+      web('yellow', { webPrices: [yellow], verdict: contradicts }),
+      web('small', { webPrices: [small], verdict: contradicts }),
+      web('unknown', { verdict: { verdict: 'unknown', source: 'failure' } }),
+      web('omni', { verdict: same, siteProofNote: 'в заголовке страницы' }),
+      web('priced', { webPrices: [exactOffer], verdict: same }),
     ]);
     const names = list
       .slice()
       .sort((a, b) => accuracyKeyOf(a) - accuracyKeyOf(b))
       .map((entry) => entry.name);
     expect(names.slice(0, 2).sort()).toEqual(['omni', 'priced']);
-    expect(names[2]).toBe('unknown');
-    expect(names.slice(3).sort()).toEqual(['small', 'yellow']);
+    expect(names.slice(2, 4).sort()).toEqual(['small', 'yellow']);
+    // «Не определено» - ниже даже известного противоречия признаку.
+    expect(names[4]).toBe('unknown');
     const bands = Object.fromEntries(list.map((entry) => [entry.name, precisionBandOf(entry)]));
     expect(bands['omni']).toBe(0);
-    expect(bands['unknown']).toBeLessThan(bands['yellow'] as number);
+    expect(bands['yellow'] as number).toBeLessThan(bands['unknown'] as number);
   });
 
   test('siteProof веб-кандидата доходит до строки, сливаясь с карточкой базы', () => {

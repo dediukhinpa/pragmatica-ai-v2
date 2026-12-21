@@ -95,12 +95,13 @@ describe('order/2466: товар по фразе и обязательный г�
     );
     const ids = entries.map((entry) => entry.supplierId);
     expect(ids).not.toContain('c-candle');
-    // .82: город сортирует среди подходящих по товару. Пермский упаковщик подтверждает
-    // определение «для упаковки», у «Упаковки без города» только общая категория - он ниже.
-    expect(ids).toEqual(['c-ekb', 'c-perm', 'c-none']);
-    expect(entries[1]?.placeNote).toBe('другой город: Пермь');
-    expect(entries[2]?.placeNote).toBe('город не подтверждён');
-    expect(built.placeCheck).toMatchObject({ where: 'в Екатеринбурге', confirmed: 1, shown: 3 });
+    // .83: у строк пока нет вердикта модели (оценку подключает поток A) - все «не определено»
+    // (E10), «тот же/похожий» в городе не подтверждён никто. Порядок: город местный, затем
+    // город не подтверждён, затем другой город. Вердикт-версию теста пишет поток A.
+    expect(ids).toEqual(['c-ekb', 'c-none', 'c-perm']);
+    expect(entries[1]?.placeNote).toBe('город не подтверждён');
+    expect(entries[2]?.placeNote).toBe('другой город: Пермь');
+    expect(built.placeCheck).toMatchObject({ where: 'в Екатеринбурге', confirmed: 0, shown: 3 });
   });
 
   test('другой товар и формулировка: «только из Казани» в названии позиции', async () => {
@@ -124,7 +125,8 @@ describe('order/2466: товар по фразе и обязательный г�
     );
     expect(entries.map((entry) => entry.supplierId)).toEqual(['k-kzn', 'k-msk']);
     expect(entries[1]?.placeNote).toBe('другой город: Москва');
-    expect(built.placeCheck?.confirmed).toBe(1);
+    // .83: без вердикта модели (оценку подключает поток A) «тот же/похожий» в городе нет.
+    expect(built.placeCheck?.confirmed).toBe(0);
   });
 
   test('без требования места шорт-лист без пометок и без placeCheck', async () => {
