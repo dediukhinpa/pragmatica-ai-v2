@@ -276,6 +276,8 @@ type PlaceEntry = EntryPlaceFacts & {
   locationGroup?: string | undefined;
   /** Вердикт модели (.83): город сортирует только внутри одного ранга вердикта. */
   verdict?: ShortlistVerdict | undefined;
+  /** Сквозное место по порядку модели (E17): оно действует внутри группы «город / не город». */
+  modelPlace?: number | undefined;
   /** Файл-раздел без известного поставщика (R18): после города, вида и источника. */
   fileOrigin?: ShortlistEntry['fileOrigin'] | undefined;
   kinds?: readonly SupplierKind[] | undefined;
@@ -357,6 +359,9 @@ export function arrangeByRequiredPlace<T extends PlaceEntry>(
   required: RequiredPlace,
   wish?: PlaceKindWish | undefined,
 ): Array<WithPlaceNote<T>> {
+  // E17: есть порядок модели - город сотрудника жёсткое правило и идёт первым ключом, порядок
+  // модели действует внутри двух групп. Нет порядка модели - прежний запасной путь: ранг, город.
+  const modelOrdered = entries.some((entry) => entry.modelPlace !== undefined);
   const marked = entries.map((entry, index) => {
     const verdict = entryPlaceVerdict(entry, required.target);
     // R16: город «подтверждён» только для подходящих по предмету (вердикт `same`/`similar`);
@@ -373,11 +378,16 @@ export function arrangeByRequiredPlace<T extends PlaceEntry>(
       entry: withNote,
       // E1: первый ключ - ранг вердикта (тот же, похожий, противоречие, не определено); город
       // (R16) и вид - следующие. Противоречие и «не определено» ранги 3-4 и так последние.
-      band: [
-        ...placeBandOf(entry),
-        // R16: при равном ранге сначала подходящие по предмету из названного города.
-        verdict.status === 'local' && suitableBySubject(entry) ? 0 : 1,
-      ],
+      band: modelOrdered
+        ? [
+            verdict.status === 'local' && suitableBySubject(entry) ? 0 : 1,
+            ...placeBandOf(entry),
+          ]
+        : [
+            ...placeBandOf(entry),
+            // R16: при равном ранге сначала подходящие по предмету из названного города.
+            verdict.status === 'local' && suitableBySubject(entry) ? 0 : 1,
+          ],
       // Вид решён словами сотрудника: сначала подошедшие и по виду, и по городу, затем вид,
       // затем город. Вид по умолчанию или от модели: город важнее вида.
       keys: kindSaidByEmployee(wish)

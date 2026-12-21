@@ -1227,7 +1227,11 @@ export function mergeCandidates(
     (group) => group.verdictRank !== VERDICT_RANK_FOREIGN && !foreignBySite(group),
   );
   // E17: места по порядку модели считаются по всему набору групп: пул и показ видят один порядок.
-  const stamped = stampModelPlaces(active.map((group) => toEntry(group)));
+  const namedLocations = options.locations ?? [];
+  const stamped = stampModelPlaces(
+    active.map((group) => toEntry(group)),
+    namedLocations.length === 0 ? undefined : (entry) => locationIndexOf(entry, namedLocations),
+  );
   const entryOf = new Map(active.map((group, at) => [group.supplierId, stamped[at] as ShortlistEntry]));
   const accuracyKeyOfGroup = (group: Group): number => {
     // Ключ считается по строке показа, а не по группе: у группы источники - множество, а не список.
