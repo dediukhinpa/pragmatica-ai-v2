@@ -24,6 +24,7 @@ import {
   siteTermsParts,
 } from './shortlist-message';
 import {
+  comparedCountOf,
   contactsText,
   leadTimeText,
   siteOf,
@@ -175,8 +176,8 @@ export function buildShortlistSheets(
     ['Заявка', textCell(label)],
     ['Дата', dateText(proposal.createdAt)],
     ['Поставщиков в списке', shown],
-    ...(proposal.compared !== undefined && proposal.compared !== shown
-      ? [['Сравнено кандидатов', proposal.compared]]
+    ...(comparedCountOf(proposal) !== undefined && comparedCountOf(proposal) !== shown
+      ? [['Сравнено кандидатов', comparedCountOf(proposal) ?? shown]]
       : []),
   ];
   // Столбец найденного на сайтах есть, только когда есть что показать: функция с ним по

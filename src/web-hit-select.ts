@@ -31,6 +31,8 @@ const TRAIT_STOP_WORDS: ReadonlySet<string> = new Set(['цвет', 'под', 'з
 const TRAIT_WORD_MIN_CHARS = 3;
 /** Длина основы слова признака: «чёрный» и «чёрная» сходятся по «черн». */
 const TRAIT_STEM_CHARS = 4;
+/** Длина основы слова города: «Екатеринбург» и «Екатеринбурге» сходятся по «екатер». */
+const CITY_STEM_CHARS = 6;
 /** Миллилитров в литре: «700 мл» ищется и как «0,7 л». */
 const ML_PER_LITER = 1000;
 /** Вес цены в оценке «товарности» относительно совпавшего признака (1). */
@@ -60,6 +62,22 @@ function traitMatchers(trait: string): RegExp[] {
     matchers.push(new RegExp(`(?<![\\p{L}])${word.slice(0, TRAIT_STEM_CHARS)}`, 'u'));
   }
   return matchers;
+}
+
+/**
+ * Город заявки -> проверка хита: все слова названия по основе (как у признаков) встречаются в
+ * заголовке, фрагменте или адресе. Города нет - `undefined`.
+ */
+function cityMatcher(city: string | undefined): ((found: WebFound) => boolean) | undefined {
+  const stems = flat(city ?? '')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word.length >= TRAIT_WORD_MIN_CHARS)
+    .map((word) => new RegExp(`(?<![\\p{L}])${word.slice(0, CITY_STEM_CHARS)}`, 'u'));
+  if (stems.length === 0) return undefined;
+  return ({ hit }) => {
+    const text = flat(`${hit.title} ${hit.snippet} ${hit.url}`);
+    return stems.every((regex) => regex.test(text));
+  };
 }
 
 /** «Товарность» хита: число совпавших признаков заявки плюс цена; 0 - признаков нет. */
@@ -128,10 +146,13 @@ function pickFromDomain(
  *
  * @param found Хиты плановых запросов после отсева площадок; `candidate.score` - место в выдаче.
  * @param traits Признаки заявки (`planItemOf(...).traits`): цвет, объём, требования.
+ * @param city Город заявки: при отсечении по пределу хиты с городом в заголовке, фрагменте или
+ *   адресе идут раньше прочих; порядок внутри группы прежний. Нет города - поведение прежнее.
  */
 export function selectWebHits(
   found: readonly WebFound[],
   traits: readonly string[],
+  city?: string,
 ): WebFound[] {
   if (found.length <= WEB_SELECT_LEGACY_MAX_HITS) return [...found];
   const matchers = traits.map(traitMatchers).filter((group) => group.length > 0);
@@ -149,7 +170,16 @@ export function selectWebHits(
   }
   const selected = [...byDomain.values()].flatMap((hits) => pickFromDomain(hits, matchers));
   // Array.sort устойчив: при равной оценке сохраняется порядок прихода.
-  return selected
-    .sort((a, b) => b.candidate.score - a.candidate.score)
-    .slice(0, WEB_SUMMARY_MAX_HITS);
+  const ranked = selected.sort((a, b) => b.candidate.score - a.candidate.score);
+  const mentionsCity = cityMatcher(city);
+  if (mentionsCity === undefined || ranked.length <= WEB_SUMMARY_MAX_HITS) {
+    return ranked.slice(0, WEB_SUMMARY_MAX_HITS);
+  }
+  // Предел режет по группам: сначала хиты с городом, потом прочие. Порядок выдачи сводке
+  // остаётся прежним (по оценке): меняется только состав того, что прошло предел.
+  const kept = new Set<WebFound>([
+    ...ranked.filter(mentionsCity),
+    ...ranked.filter((item) => !mentionsCity(item)),
+  ].slice(0, WEB_SUMMARY_MAX_HITS));
+  return ranked.filter((item) => kept.has(item));
 }

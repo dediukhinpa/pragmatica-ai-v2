@@ -283,6 +283,17 @@ export function webPriceText(price: MarketPriceSample, currency: string): string
 }
 
 /**
+ * Сколько показанных строк оценила модель (F27): вердикт есть и он не из-за сбоя, любой источник
+ * (база, интернет, канал). Ни у одной строки вердикта нет - прежний счёт сравнения подбора.
+ */
+export function comparedCountOf(proposal: ShortlistProposal): number | undefined {
+  const judged = proposal.entries.filter(
+    (entry) => entry.verdict !== undefined && entry.verdict.source !== 'failure',
+  ).length;
+  return judged > 0 ? judged : proposal.compared;
+}
+
+/**
  * Строка о числе сравнённых кандидатов; нет данных или счёт совпал - пусто.
  * Сравниваются только кандидаты базы (`shortlist-compare.ts`), а в шорт-лист после сравнения
  * добавляются кандидаты Telegram-канала (`channel` - они есть в списке), интернет-кандидаты и
@@ -461,7 +472,7 @@ export function shortlistHeaderLines(
   label: string = DEFAULT_REQUEST_LABEL,
 ): string[] {
   const compared = comparedLine(
-    proposal.compared,
+    comparedCountOf(proposal),
     proposal.entries.length,
     proposal.entries.some(isChannelEntry),
   );

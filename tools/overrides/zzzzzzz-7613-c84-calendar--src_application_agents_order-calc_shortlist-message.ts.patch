@@ -1,0 +1,29 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -244,6 +244,17 @@
+ }
+ 
+ /**
++ * Сколько показанных строк оценила модель (F27): вердикт есть и он не из-за сбоя, любой источник
++ * (база, интернет, канал). Ни у одной строки вердикта нет - прежний счёт сравнения подбора.
++ */
++export function comparedCountOf(proposal: ShortlistProposal): number | undefined {
++  const judged = proposal.entries.filter(
++    (entry) => entry.verdict !== undefined && entry.verdict.source !== 'failure',
++  ).length;
++  return judged > 0 ? judged : proposal.compared;
++}
++
++/**
+  * Строка о числе сравнённых кандидатов; нет данных или счёт совпал - пусто.
+  * Сравниваются только кандидаты базы (`shortlist-compare.ts`), а в шорт-лист после сравнения
+  * добавляются кандидаты Telegram-канала (`channel` - они есть в списке), интернет-кандидаты и
+@@ -422,7 +433,7 @@
+   label: string = DEFAULT_REQUEST_LABEL,
+ ): string[] {
+   const compared = comparedLine(
+-    proposal.compared,
++    comparedCountOf(proposal),
+     proposal.entries.length,
+     proposal.entries.some(isChannelEntry),
+   );

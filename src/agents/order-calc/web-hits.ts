@@ -427,7 +427,9 @@ export async function refineWebHits(
   // .84 (E): выдача по плановым запросам до 100 хитов - с домена не больше двух (товарный и
   // каталог), на входе сводки не больше 150 хитов; признаки заявки - те же, что видит планировщик.
   const traits = request.items.flatMap((item) => planItemOf(item).traits ?? []);
-  const usable = selectWebHits(allowed, traits);
+  // .84 (H): город заявки - хиты с городом в заголовке, сниппете или адресе идут первыми.
+  const city = request.items.map((item) => item.criteria?.city).find((c) => c !== undefined);
+  const usable = selectWebHits(allowed, traits, city);
   const groups = groupByDomain(usable);
   const { verdicts, failed: checkFailed } = await classifyDomains(deps, context, request, groups);
   const primary: WebFound[] = [];

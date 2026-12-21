@@ -162,7 +162,7 @@ describe('searchWeb: обогащение кандидатов', () => {
     expect(lines[empty + 3]).toContain('Вид: вид не указан');
     expect(lines[empty + 4]).toContain('Почему в списке: Найден поиском');
     expect(lines[empty + 5]).toContain('Сайт: https://empty.test (ИЗ ИНТЕРНЕТА)');
-    expect(lines[at + 5]).toContain('Почему в списке: Есть тот же товар, что в заявке');
+    expect(lines[at + 5]).toContain('Почему в списке: Есть цена, товар не сверен');
     expect(lines[at + 6]).toContain('Сайт: https://armatura.test (ИЗ ИНТЕРНЕТА)');
   });
 

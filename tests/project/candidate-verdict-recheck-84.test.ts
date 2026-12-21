@@ -14,7 +14,6 @@ import { showMoreSuppliers } from '../../src/shortlist-paging';
 import {
   RECHECK_MAX_CALLS,
   RECHECK_REASONING_TOKENS,
-  RECHECK_SAME_BELOW,
   RECHECK_WEAK_AT_LEAST,
   recheckVerdicts,
 } from '../../src/candidate-verdict-recheck';
@@ -35,6 +34,7 @@ import type { PurchaseRequest } from '../../src/kit/domain/models';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import { CTX } from '../agents/support';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
+import { CATEGORY_ONLY_DIFFERS } from '../../src/candidate-verdict-apply';
 import { StubCandidateVerdictChecker } from './candidate-verdict-stub';
 
 /** Повтор полного подбора сильной моделью (.84, F1). Данные вымышленные, слова общие. */
@@ -219,8 +219,7 @@ async function runScenario(options: {
 }
 
 describe('Q1: условие повтора', () => {
-  test('константы порога из F1', () => {
-    expect(RECHECK_SAME_BELOW).toBe(5);
+  test('константы порога (F27: порога по same нет)', () => {
     expect(RECHECK_WEAK_AT_LEAST).toBe(3);
     expect(RECHECK_MAX_CALLS).toBe(2);
   });
@@ -249,29 +248,32 @@ describe('Q1: условие повтора', () => {
     expect(ev?.fields.reason).toBe('no_setting');
   });
 
-  test('без «похожих» в десятке повтора нет', async () => {
+  test('F27: в десятке одни «тех же» - сильная модель их проверяет', async () => {
     const out = await runScenario({
       mainOf: () => 'same',
       strongOf: () => 'foreign',
       allLamps: true,
     });
-    expect(out.gateway.models).toEqual([]);
-    expect(out.ids.length).toBe(SHOWN);
+    expect(out.gateway.models).toEqual([STRONG_MODEL]);
   });
 
-  test('тех же 5 и больше - повтора нет', async () => {
+  test('F27: тех же 5 и больше - повтор тоже идёт', async () => {
     const out = await runScenario({
       mainOf: (text) => (/s0[1-5]\b/u.test(text) ? 'same' : 'similar'),
       strongOf: () => 'foreign',
       allLamps: true,
     });
-    expect(out.gateway.models).toEqual([]);
+    expect(out.gateway.models).toEqual([STRONG_MODEL]);
     expect(out.events.find((e) => e.event === 'candidate_verdict_recheck')?.fields.reason)
-      .toBe('enough_same');
+      .toBe('run');
   });
 
-  test('меньше трёх похожих в десятке - повтора нет', async () => {
-    const out = await runScenario({ strongOf: () => 'foreign', suppliers: 6 });
+  test('нет «тех же» и меньше трёх похожих в десятке - повтора нет', async () => {
+    const out = await runScenario({
+      mainOf: () => 'similar',
+      strongOf: () => 'foreign',
+      suppliers: 2,
+    });
     expect(out.gateway.models).toEqual([]);
     expect(out.events.find((e) => e.event === 'candidate_verdict_recheck')?.fields.reason)
       .toBe('few_weak');
@@ -286,14 +288,16 @@ describe('Q1: приоритет вердикта повтора', () => {
     // Три чужих убраны и из «ещё N»: всего было 14, стало 11.
     expect(base.ids.length + base.truncated).toBe(SUPPLIERS);
     expect(out.ids.length + out.truncated).toBe(SUPPLIERS - 3);
-    // F11: после повтора в десятке только same (5), 6 похожих и так считаются в «ещё N».
+    // F11: после повтора в десятке same (4) и s14 (категория), остальные в «ещё N».
     expect(out.ids.length).toBe(SAME_COUNT + 1);
     expect(out.truncated).toBe(SUPPLIERS - 3 - out.ids.length);
   });
 
   test('same повтора поднимает кандидата в десятку', async () => {
     const out = await runScenario({});
-    expect(out.ids).toContain('s14');
+    // F27: s14 - «тот же» по сильной модели, но без подтверждённой строки: «похожий» (в «ещё N»).
+    const recheck = out.events.find((item) => item.event === 'candidate_verdict_recheck');
+    expect(recheck?.fields.toSame).toBe(1);
   });
 
   test('событие журнала: сколько заменено и сколько ушло в чужие', async () => {
@@ -714,7 +718,7 @@ describe('F15: город в заявке - в основном списке т�
   });
 });
 
-describe('F17: нет same и нет web-похожих - похожие базы перед unknown', () => {
+describe('F17: нет same и нет web-похожих - похожие базы и категорийные карточки в десятке', () => {
   test('0 same, 2 unknown, 2 похожих из базы: шапка есть, похожие первыми', async () => {
     const request: PurchaseRequest = {
       ...ORDER_REQUEST,
@@ -745,7 +749,13 @@ describe('F17: нет same и нет web-похожих - похожие баз�
     const proposal = await loadProposal(deps, REQUEST_ID);
     const shown = (proposal?.entries ?? []).map((entry) => entry.name);
     expect(shown.length).toBe(4);
-    expect(shown.slice(0, 2).every((name) => name.startsWith('Светильник'))).toBe(true);
+    // F27 (d): «не определено» по карточке базы без строк цен - «похожий» с причиной «категория»,
+    // а не unknown: все четыре в десятке, отличить их можно по причине.
+    const reasons = new Map(
+      (proposal?.entries ?? []).map((entry) => [entry.name, entry.verdict?.differs]),
+    );
+    expect(reasons.get('Неясно один')).toBe(CATEGORY_ONLY_DIFFERS);
+    expect(reasons.get('Светильник один')).not.toBe(CATEGORY_ONLY_DIFFERS);
     expect(shortlistHeaderLines(proposal!).join('\n')).toContain('Тех же нет');
     expect(built.sameShown).toBe(0);
   });
@@ -925,8 +935,8 @@ describe('F23: цена из сниппета выдачи товар не по�
     return entries.find((entry) => entry.name === 'Сайт Выдача')?.verdict?.verdict;
   }
 
-  test('same по сниппету выдачи -> unknown', async () => {
-    expect(await runWeb('цена из описания в выдаче')).toBe('unknown');
+  test('same по сниппету выдачи -> похожий (F27: подтверждена только категория)', async () => {
+    expect(await runWeb('цена из описания в выдаче')).toBe('similar');
   });
 
   test('same по прочитанной странице -> same', async () => {

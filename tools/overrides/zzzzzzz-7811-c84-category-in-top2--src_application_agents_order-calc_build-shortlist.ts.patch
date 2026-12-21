@@ -1,0 +1,15 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -658,8 +658,11 @@
+     // (перед unknown), чтобы под шапкой «Тех же нет» было ближайшее, а не одни unknown.
+     const before = staged.judgedPool.length;
+     const narrowed = stage(judged, true);
++    // Категорийные карточки базы (.84d) в десятке остаются, но «похожими из интернета» не
++    // считаются: иначе настоящие похожие базы уходили бы в «ещё 10» без основания.
+     const narrowedHasSimilar = narrowed.judgedKept.some(
+-      (entry) => entry.verdict?.verdict === 'similar',
++      (entry) =>
++        entry.verdict?.verdict === 'similar' && entry.verdict.differs !== CATEGORY_ONLY_DIFFERS,
+     );
+     if (hasSame || narrowedHasSimilar) {
+       staged = narrowed;

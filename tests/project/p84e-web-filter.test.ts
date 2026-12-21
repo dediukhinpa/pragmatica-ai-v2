@@ -208,6 +208,35 @@ describe('снимок выдачи Яндекса S2 (6 запросов по 1
     );
   }
 
+  test('H: город заявки - хиты с городом в сниппете проходят предел 150 раньше прочих', () => {
+    const total = 413;
+    const cityCount = 30;
+    const hits = (from: number, count: number, snippet: string): WebSearchHit[] =>
+      Array.from({ length: count }, (_, i) => ({
+        title: `Сайт ${from + i}`,
+        url: `https://site${from + i}.test/`,
+        snippet,
+      }));
+    // Хиты с городом - в хвосте выдачи, за пределом 150.
+    const list = found([
+      ...hits(0, total - cityCount, 'Подарки оптом'),
+      ...hits(total - cityCount, cityCount, 'Сувениры в Екатеринбурге на заказ'),
+    ]);
+    const withCity = (picked: readonly WebFound[]): number =>
+      picked.filter(({ hit }) => hit.snippet.includes('Екатеринбурге')).length;
+    const before = selectWebHits(list, TRAITS);
+    expect(withCity(before)).toBe(0);
+    const picked = selectWebHits(list, TRAITS, 'Екатеринбург');
+    expect(picked).toHaveLength(WEB_SUMMARY_MAX_HITS);
+    expect(withCity(picked)).toBe(cityCount);
+    // Порядок выдачи сводке прежний: по оценке места.
+    const scores = picked.map(({ candidate }) => candidate.score);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    // Город в заголовке и в адресе тоже считается; без города поведение прежнее.
+    expect(selectWebHits(list, TRAITS, undefined)).toEqual(before);
+    expect(selectWebHits(list, TRAITS, '')).toEqual(before);
+  });
+
   test('мусор отсечён, с домена до двух хитов, товар Русарктики на месте, не больше 150', () => {
     const all = Array.from({ length: FIXTURE_QUERIES }, (_, i) => fixtureFound(i + 1)).flat();
     const usable = all.filter(({ hit }) => !isMarketplaceSite(new URL(hit.url).hostname));
