@@ -560,7 +560,7 @@ export const buildShortlist = defineTool<
     // (E7: список - настройка состояния; нет записи - главных нет, поведение прежнее).
     const mainIdsAll =
       wantsMainWarehouses(supplyKind.kind) && request !== undefined
-        ? await loadMainWarehouseIds(deps.state)
+        ? await loadMainWarehouseIds(deps.state, deps.log)
         : new Set<string>();
     const inPoolIds = new Set([
       ...namedIds,

@@ -93,6 +93,29 @@ describe('R14: факт строки главного склада', () => {
     expect((await loadMainWarehouseIds(undefined)).size).toBe(0);
   });
 
+  test('E7: нет настройки или она пуста - одно событие; есть список или сбой - нет', async () => {
+    const events: string[] = [];
+    const log = (event: string): void => {
+      events.push(event);
+    };
+    const storeOf = (value: unknown) => ({ get: async (): Promise<unknown> => value });
+    await loadMainWarehouseIds(storeOf(undefined), log);
+    await loadMainWarehouseIds(storeOf({ ids: [] }), log);
+    expect(events).toEqual(['main_stock_suppliers_missing', 'main_stock_suppliers_missing']);
+    events.length = 0;
+    await loadMainWarehouseIds(storeOf({ ids: [MAIN_ID] }), log);
+    await loadMainWarehouseIds(undefined, log);
+    await loadMainWarehouseIds(
+      {
+        get: async (): Promise<unknown> => {
+          throw new Error('state down');
+        },
+      },
+      log,
+    );
+    expect(events).toEqual([]);
+  });
+
   test('недостающие главные: показанные и отклонённые не добавляются', () => {
     const main = new Set([MAIN_ID, OTHER_MAIN_ID, 'sup-synthetic-main-3']);
     const missing = missingMainWarehouseIds(main, new Set([MAIN_ID]), new Set([OTHER_MAIN_ID]));

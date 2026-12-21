@@ -3878,6 +3878,30 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
   журнал: `SELECT value FROM workflow_state WHERE namespace='prices:disk-sync' AND
   key='source-state'`.
 
+## 5ь. .83: запись главных складов (установка)
+
+Главные складские поставщики (E7) - настройка в `workflow_state`, код никого не называет.
+
+- Пространство `order-calc:main-stock-suppliers`, ключ `list`, значение `{"ids":[...]}`
+  (id карточек поставщиков, до 20 штук).
+- Список: Gifts.ru, Оазис, Океан, Happy Gifts. Id в документ не вписаны: при установке их
+  ищут в боевой базе по имени, дубли и однофамильцев сверяют вручную.
+- Нет записи или она пуста: подбор идёт как прежде, в журнал пишется одно событие
+  `main_stock_suppliers_missing` (info) за подбор - так на бою видно, что настройку не записали.
+
+Порядок (бой - только по согласованию, перед записью копия):
+
+1. Сухой прогон, только чтение: найти id по имени (`SELECT id, name FROM suppliers WHERE
+   name ILIKE ...` для каждого из четырёх) и посмотреть текущее значение: `SELECT value FROM
+   workflow_state WHERE namespace='order-calc:main-stock-suppliers' AND key='list'`.
+2. Копия строки (если она есть): сохранить результат шага 1 в файл вне репозитория.
+3. Запись: `INSERT ... ON CONFLICT (namespace, key) DO UPDATE` значением `{"ids":[...]}`.
+4. Проверка: повторный `SELECT` из шага 1; в журнале нового подбора на складской запрос нет
+   `main_stock_suppliers_missing`.
+5. Откат: если строки раньше не было - `DELETE FROM workflow_state WHERE
+   namespace='order-calc:main-stock-suppliers' AND key='list'`; иначе записать прежнее значение
+   из копии.
+
 ## 6. Известные хвосты
 
 - `pragmatika-cert-expiry.service` падает с `203/EXEC` с начала ноября: у
