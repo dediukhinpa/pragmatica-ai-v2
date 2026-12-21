@@ -140,7 +140,9 @@ RUNBOOK_WORDS=(printenv env-before-patch221 --rollback CHAT_DRAFT_STREAMING
 # передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. Бой - после
 # patch-220; у .84 то же одно имя, что у .83: SITE_FILES_FIRST_ENABLED (src/config.ts, умолч. true;
 # в описании окружения боя оно уже есть).
-ENV_EXAMPLE_DOC_ONLY=(SITE_FILES_FIRST_ENABLED)
+# .84b: YANDEX_SEARCH_GROUPS (src/wide-web-search.ts, умолч. 100) - тоже только описание:
+# compose app его не передаёт, откат 100 -> 10 на бою - pragmatika-deploy rollback 221.
+ENV_EXAMPLE_DOC_ONLY=(SITE_FILES_FIRST_ENABLED YANDEX_SEARCH_GROUPS)
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
 # ДОЛЖНЫ совпадать с одноимёнными списками patch.sh (сравниваются построчно, с комментариями).
 # У .84 строк .env и новых переменных app нет (флаги .83 и info@ только проверяются).
