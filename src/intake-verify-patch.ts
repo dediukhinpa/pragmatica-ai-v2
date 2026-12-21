@@ -53,23 +53,31 @@ export function mergePatch(base: IntakePatch | undefined, next: IntakePatch): In
   };
 }
 
-/** Требования без снятых фрагментов (фрагменты - по `;`, `,` и переводу строки). */
+/** Фрагмент для сравнения: регистр и пробелы приведены. */
+export function normalizedFragment(part: string): string {
+  return part.toLowerCase().replaceAll('ё', 'е').replace(/\s+/gu, ' ').trim();
+}
+
+/** Фрагменты требований: по `;`, `,` и переводу строки. */
+export function requirementFragments(text: string | undefined): string[] {
+  return (text ?? '')
+    .split(/[;,\n]/u)
+    .map(normalizedFragment)
+    .filter((part) => part !== '');
+}
+
+/** Требования без снятых фрагментов: снимается только фрагмент, равный снимаемому целиком. */
 function requirementsWithout(
   text: string | undefined,
   drop: readonly string[],
 ): string | undefined {
   if (text === undefined) return undefined;
-  const dropped = drop.map((part) => part.trim().toLowerCase()).filter((part) => part !== '');
+  const dropped = new Set(drop.map(normalizedFragment));
   const kept = text
-    .split(/(?<=[;,\n])/u)
-    .filter((part) => {
-      const lower = part.toLowerCase();
-      return !dropped.some((word) => lower.includes(word));
-    })
-    .join('')
-    .replace(/[;,\s]+$/u, '')
-    .trim();
-  return kept === '' ? undefined : kept;
+    .split(/[;,\n]/u)
+    .map((part) => part.trim())
+    .filter((part) => part !== '' && !dropped.has(normalizedFragment(part)));
+  return kept.length === 0 ? undefined : kept.join(', ');
 }
 
 /** Позиция с правками. Количество меняется только у единственной позиции заявки. */

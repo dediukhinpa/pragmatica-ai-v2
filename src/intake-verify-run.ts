@@ -12,6 +12,7 @@ import { loadClarifications, saveIntakePatch } from './agents/order-calc/request
 import { withClarifiedCriteria } from './agents/order-calc/request-criteria-update';
 import {
   INTAKE_VERIFY_APPLIED_EVENT,
+  INTAKE_VERIFY_DROP_IGNORED_EVENT,
   INTAKE_VERIFY_FAILED_EVENT,
   INTAKE_VERIFY_MISMATCH_EVENT,
   INTAKE_VERIFY_SKIPPED_EVENT,
@@ -72,6 +73,10 @@ export async function verifySavedRequest(
     }
     const { verdict } = result;
     const patch = groundedPatch(verdict, input);
+    // Признаки заявки проверяющий не снимает: просьбу снять код игнорирует и пишет в журнал.
+    if (verdict.patch.dropFlags.length > 0) {
+      log?.(INTAKE_VERIFY_DROP_IGNORED_EVENT, { flags: verdict.patch.dropFlags.length });
+    }
     const edits = patchSize(patch);
     if (edits > 0) await saveIntakePatch(deps, requestId, patch);
     log?.(INTAKE_VERIFY_APPLIED_EVENT, {

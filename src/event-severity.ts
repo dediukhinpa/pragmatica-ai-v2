@@ -78,6 +78,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   intake_verify_failed: 'warning',
   intake_verify_skipped: 'info',
   intake_verify_link_mismatch: 'info',
+  intake_verify_drop_ignored: 'info',
   // F12: «похожие» ушли в «ещё 10», в первой десятке только «те же».
   shortlist_similar_moved: 'info',
   // Главный склад не вошёл в предел входа оценки и не показан (находка D).

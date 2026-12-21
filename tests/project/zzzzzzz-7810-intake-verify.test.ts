@@ -137,7 +137,7 @@ describe('проверяющий после сохранения заявки', 
 
   test('выдуманное нанесение снимается', async () => {
     await say('нужны ручки синие, нанесение не нужно');
-    deps.intakeVerifier = stubVerifier(verdict('new', { dropRequirements: ['нанесение'] }));
+    deps.intakeVerifier = stubVerifier(verdict('new', { dropRequirements: ['нанесение логотипа'] }));
     const id = await save('ручки', { requirements: 'синие, нанесение логотипа' });
     const stored = await deps.requests.get(id);
     expect(stored?.items[0]?.requirements ?? '').toContain('нанесение');
@@ -309,5 +309,58 @@ describe('охрана вопроса «по прежней заявке или 
     setIncomingReader(undefined);
     await say('это новая заявка, лазерная гравировка');
     await expect(save('лазерная гравировка')).resolves.toBeTruthy();
+  });
+});
+
+describe('ревью F21: признаки не снимаются, фрагменты только целиком и несказанные', () => {
+  const request = {
+    id: 'r',
+    dealRef: 'd',
+    createdAt: '',
+    items: [
+      {
+        name: 'кружки',
+        unit: 'шт',
+        requirements: 'чёрные, с логотипом, только в Челябинске, матовые, нанесение',
+        criteria: { cityOnly: true, city: 'Челябинск', madeToOrderOnly: true },
+        makerAsk: true as const,
+      },
+    ],
+  };
+  const said: IntakeVerifyInput = {
+    message: 'нужны чёрные кружки с логотипом, только в Челябинске, под заказ',
+    earlier: [],
+    request,
+    clarifications: [],
+    saved: 'new',
+  };
+
+  test('dropFlags игнорируются, событие пишется', async () => {
+    const answer = verdict('new', { dropFlags: ['cityOnly', 'madeToOrderOnly', 'makerAsk'] });
+    expect(groundedPatch(answer, said).dropFlags).toBeUndefined();
+    deps.intakeVerifier = stubVerifier(answer);
+    await say('нужны кружки');
+    const id = await save('кружки');
+    expect(names()).toContain('intake_verify_drop_ignored');
+    expect((await seen(id)).items[0]?.makerAsk).toBeUndefined();
+  });
+
+  test('«а» и сказанное «чёрные» не снимаются', () => {
+    expect(groundedPatch(verdict('new', { dropRequirements: ['а'] }), said).dropRequirements)
+      .toBeUndefined();
+    expect(
+      groundedPatch(verdict('new', { dropRequirements: ['чёрные'] }), said).dropRequirements,
+    ).toBeUndefined();
+  });
+
+  test('целый несказанный фрагмент снимается, регистр и пробелы не важны', () => {
+    const patch = groundedPatch(verdict('new', { dropRequirements: [' Нанесение '] }), said);
+    expect(patch.dropRequirements).toEqual([' Нанесение ']);
+  });
+
+  test('часть фрагмента не снимается', () => {
+    expect(
+      groundedPatch(verdict('new', { dropRequirements: ['нанес'] }), said).dropRequirements,
+    ).toBeUndefined();
   });
 });
