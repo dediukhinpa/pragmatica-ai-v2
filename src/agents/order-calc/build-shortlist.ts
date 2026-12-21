@@ -202,6 +202,8 @@ interface BuildShortlistOutput {
   webAllRejected?: true | undefined;
   /** Проверка найденных сайтов не сработала: сказать «повторите запрос». */
   webCheckFailed?: true | undefined;
+  /** F12: число «тех же» среди показанных (без названных сотрудником). */
+  sameShown: number;
 }
 
 /** Правка карточки по найденному в интернете (форма входа `prepareSupplierCardEdit`). */
@@ -407,6 +409,8 @@ export const buildShortlist = defineTool<
     hiddenReady: z.number().int().nonnegative().optional(),
     webAllRejected: z.literal(true).optional(),
     webCheckFailed: z.literal(true).optional(),
+    /** F12: число «тех же» в показанном списке: по нему решается добор из интернета. */
+    sameShown: z.number().int().nonnegative(),
     placeCheck: z
       .object({
         where: z.string(),
@@ -599,7 +603,9 @@ export const buildShortlist = defineTool<
       // Общий счёт вызовов на подбор: основная пачка и карточки сайта - не больше четырёх.
       budget: { used: 0 },
     };
-    const rawEntries = [...(namedRaw?.entries ?? []), ...(wide.pool ?? []), ...mainEntries];
+    // Порядок входа оценки: названные, главные склады, пул. В оценку идут первые 40 текстов
+    // позиции: главные склады не должны вытесняться пулом за предел (находка D на бою).
+    const rawEntries = [...(namedRaw?.entries ?? []), ...mainEntries, ...(wide.pool ?? [])];
     const recheckPort = deps.candidateVerdictRecheck;
     const recheckBase = { state: deps.state, clock: deps.clock, log: deps.log };
     // .84 (F1): вердикты повтора из памяти (уточнение того же подбора) берутся без вызова модели.
@@ -657,18 +663,19 @@ export const buildShortlist = defineTool<
           run: again.run,
         };
         staged = stage(judged);
-        // F11: повтор состоялся - в первую десятку идут same, затем unknown; «похожие» сильной
-        // модели уходят в «ещё 10» (страницы читают их из памяти повтора). Нет ни одного same -
-        // похожие остаются в десятке с подписью, как в .83: ответ не бывает пустым.
-        const hasSame = staged.judgedPool.some((entry) => entry.verdict?.verdict === 'same');
-        if (again.stats.replaced > 0 && hasSame) {
-          const before = staged.judgedPool.length;
-          staged = stage(judged, true);
-          deps.log?.('candidate_verdict_recheck_similar_moved', {
-            moved: before - staged.judgedPool.length,
-          });
-        }
       }
+    }
+    // F12 (F11 для всех подборов): первая десятка - только «те же» (порядок модели), затем
+    // unknown; «похожие» уходят в «ещё 10» с причиной. Нет ни одного same - показываются
+    // ближайшие похожие с шапкой «Тех же нет...»: ответ не бывает пустым и не вопросом.
+    const hasSame = staged.judgedPool.some((entry) => entry.verdict?.verdict === 'same');
+    let noSameShown = false;
+    if (hasSame) {
+      const before = staged.judgedPool.length;
+      staged = stage(judged, true);
+      deps.log?.('shortlist_similar_moved', { moved: before - staged.judgedPool.length });
+    } else {
+      noSameShown = staged.judgedKept.some((entry) => entry.verdict?.verdict === 'similar');
     }
     const { named, judgedPool, judgedKept } = staged;
     // Чужие в «ещё N» не считаются; не вошедшие в предел входа оценки - считаются, не показаны.
@@ -724,7 +731,11 @@ export const buildShortlist = defineTool<
     const judgedById = new Map(judged.entries.map((entry) => [entry.supplierId, entry]));
     const mainExtra = mainMissing.flatMap((id) => {
       const entry = judgedById.get(id);
-      if (entry === undefined) return [];
+      if (entry === undefined) {
+        // Главный склад без вердикта (сверх предела входа оценки) молча не пропадает.
+        deps.log?.('main_stock_not_evaluated', { supplierId: id });
+        return [];
+      }
       const { namedByManager: _named, namedInactive: _inactive, ...rest } = entry;
       return [rest];
     });
@@ -850,6 +861,7 @@ export const buildShortlist = defineTool<
       ...(found.some((result) => result.source === 'web' && result.webCheckFailed === true)
         ? { webCheckFailed: true as const }
         : {}),
+      ...(noSameShown ? { noSame: true as const } : {}),
       ...(rejectedList.length === 0
         ? {}
         : {
@@ -894,6 +906,9 @@ export const buildShortlist = defineTool<
       ...(proposal.hiddenReady === undefined ? {} : { hiddenReady: proposal.hiddenReady }),
       ...(proposal.webAllRejected === true ? { webAllRejected: true as const } : {}),
       ...(proposal.webCheckFailed === true ? { webCheckFailed: true as const } : {}),
+      sameShown: proposal.entries.filter(
+        (entry) => entry.namedByManager !== true && entry.verdict?.verdict === 'same',
+      ).length,
       ...onlySourceFields(deps, onlySource, statuses),
     };
   },

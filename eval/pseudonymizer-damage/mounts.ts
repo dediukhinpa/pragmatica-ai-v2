@@ -47,6 +47,9 @@ export const PSEUDO_MEASURE_FILES: readonly string[] = [
   'src/candidate-verdict.ts',
   'src/kit/domain/candidate-verdict-answer.ts',
   'src/kit/domain/web-candidate.ts',
+  'src/web-search-turn.ts',
+  'src/kit/adapters/postgres/supplier-semantic.ts',
+  'src/kit/domain/semantic-suppliers.ts',
 ];
 
 /** Корень проекта в образе app. */
