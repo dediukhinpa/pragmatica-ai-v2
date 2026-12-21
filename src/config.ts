@@ -25,6 +25,7 @@ import {
   WEB_SEARCH_PER_TURN_WITH_ENRICH,
 } from './agents/order-calc/web-enrichment';
 import { PRICE_RELEVANCE_MAX_NAMES } from './agents/order-calc/price-relevance';
+import { WEB_SEARCH_GROUPS_DEFAULT, WEB_SEARCH_GROUPS_MAX } from './wide-web-search';
 import { DIRECT_ROUTE_THREADS, isDirectRouteThread } from './assembly/direct-route-threads';
 import {
   TELEGRAM_SEARCH_MAX_POSTS_DEFAULT,
@@ -286,6 +287,13 @@ export const pragmatikaConfigSchema = z.object({
   WEB_SEARCH_MODEL_ENABLED: flagOn(),
   /** Классификация хитов веб-выдачи одним вызовом модели. */
   WEB_HIT_CLASSIFY_ENABLED: flagOn(),
+  /**
+   * Сколько результатов просим у Яндекса по плановому веб-запросу (F25; предел API - 100).
+   * Не больше 10 - прежнее поведение без широкой выдачи. Откат без пакета: YANDEX_SEARCH_GROUPS=10.
+   */
+  YANDEX_SEARCH_GROUPS: emptyAsUnset(
+    z.coerce.number().int().min(1).max(WEB_SEARCH_GROUPS_MAX).default(WEB_SEARCH_GROUPS_DEFAULT),
+  ),
   /** Выбор сайта поставщика и страниц моделью. */
   SUPPLIER_SITE_MODEL_ENABLED: flagOn(),
   /** Проверка строк прайсов моделью. */

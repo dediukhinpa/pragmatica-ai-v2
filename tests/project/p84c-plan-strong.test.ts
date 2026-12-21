@@ -9,7 +9,17 @@ import { planWebQueries } from '../../src/agents/order-calc/web-enrichment';
 import {
   ModelCandidateVerdictChecker,
 } from '../../src/kit/adapters/litellm/candidate-verdict-model';
-import { ModelWebQueryPlanner } from '../../src/kit/adapters/litellm/web-candidate-model';
+import {
+  AGGREGATE_SYSTEM_PROMPT,
+  CLASSIFY_SYSTEM_PROMPT,
+  DIGEST_SYSTEM_PROMPT,
+  ENRICH_SYSTEM_PROMPT,
+  ModelWebQueryPlanner,
+  SEARCH_SYNONYMS_FROM_OWNER,
+} from '../../src/kit/adapters/litellm/web-candidate-model';
+import {
+  SYSTEM_PROMPT as VERDICT_SYSTEM_PROMPT,
+} from '../../src/kit/adapters/litellm/candidate-verdict-model';
 import type { PurchaseRequest } from '../../src/kit/domain/models';
 import { PROJECT_EVENT_SEVERITY } from '../../src/event-severity';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
@@ -110,7 +120,9 @@ describe('F20: составитель запросов на сильной мо�
     const { requests } = await run({ setting: true });
     const system = requests[0]?.messages[0]?.content ?? '';
     expect(system).toContain('миллилитры');
-    expect(system).not.toMatch(/термокруж|кружк|gifts|арктика/iu);
+    // F24: единственное исключение - строка синонимов владельца (SEARCH_SYNONYMS_FROM_OWNER).
+    const withoutOwnerLine = system.replace(SEARCH_SYNONYMS_FROM_OWNER, '');
+    expect(withoutOwnerLine).not.toMatch(/термокруж|кружк|gifts|арктика/iu);
     // Чисел из жалоб в подсказке нет.
     expect(system).not.toMatch(/0,7|700|708/u);
   });
@@ -151,5 +163,34 @@ describe('F20: составитель запросов на сильной мо�
     expect(sentBare).not.toMatch(/мл|цвет|traits/u);
     // Подсказка запрещает домысливать признаки, которых во входе нет.
     expect(none.requests[0]?.messages[0]?.content).toContain('ТОЛЬКО из входа');
+  });
+
+  test('подсказка требует синонимы класса изделия и признаки в каждом запросе', async () => {
+    const { requests } = await run({ setting: true });
+    const system = (requests[0]?.messages[0]?.content ?? '').replace(/\s+/gu, ' ');
+    expect(system).toContain('не меньше двух запросов из шести');
+    expect(system).toContain('синонимы класса изделия');
+    expect(system).toContain('сохраняй в каждом запросе');
+    // Признаки по-прежнему только из входа.
+    expect(system).toContain('ТОЛЬКО из входа');
+    // Список слов в подсказку не вшит.
+    expect(system.replace(SEARCH_SYNONYMS_FROM_OWNER, '')).not.toMatch(/термос|термобутылк/iu);
+  });
+
+  test('F24: слова владельца есть в подсказке планировщика и нет в других подсказках', async () => {
+    const { requests } = await run({ setting: true });
+    expect(requests[0]?.messages[0]?.content).toContain(SEARCH_SYNONYMS_FROM_OWNER);
+    // Основной (прежний) путь планировщика и прочие подсказки адаптера строки не содержат.
+    for (const prompt of [
+      CLASSIFY_SYSTEM_PROMPT,
+      VERDICT_SYSTEM_PROMPT,
+      AGGREGATE_SYSTEM_PROMPT,
+      ENRICH_SYSTEM_PROMPT,
+      DIGEST_SYSTEM_PROMPT,
+    ]) {
+      expect(prompt).not.toContain(SEARCH_SYNONYMS_FROM_OWNER);
+    }
+    const main = await run({ setting: false });
+    expect(main.requests[0]?.messages[0]?.content).not.toContain(SEARCH_SYNONYMS_FROM_OWNER);
   });
 });

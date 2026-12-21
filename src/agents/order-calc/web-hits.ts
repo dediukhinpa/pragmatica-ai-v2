@@ -9,7 +9,8 @@ import {
 import { isMarketplaceSite } from '../../kit/domain/marketplace-sites';
 import { type PurchaseRequest } from '../../kit/domain/models';
 import { titleSubjectOf } from '../../product-phrase';
-import { type SupplierCandidate } from '../../kit/domain/shortlist';
+import { selectWebHits } from '../../web-hit-select';
+import { CANDIDATE_OFFER_TEXT_MAX_CHARS, type SupplierCandidate } from '../../kit/domain/shortlist';
 import type {
   WebAggregateDomain,
   WebHitDigest,
@@ -72,6 +73,11 @@ interface WebHitVerdict {
   relevant: boolean;
   type: WebHitType;
   company?: string | undefined;
+  /**
+   * Страница и цитата, которые назвала сводка (.84, F22): ссылка из выдачи этого сайта и цитата,
+   * найденная в его фрагментах. Нет проверки - подсказки нет.
+   */
+  hint?: { url: string; quote: string } | undefined;
 }
 
 const verdictSchema = z.object({
@@ -224,6 +230,25 @@ function quoteInHits(quote: string, domain: WebAggregateDomain): boolean {
   return domain.hits.some((hit) => flat(`${hit.title} ${hit.snippet}`).includes(needle));
 }
 
+/** Адрес без регистра хоста, схемы и хвостового слеша: ссылка сводки сверяется с выдачей. */
+function sameUrl(a: string, b: string): boolean {
+  const flat = (url: string): string => url.trim().replace(/^https?:\/\//iu, '').replace(/\/+$/u, '');
+  return flat(a).toLowerCase() === flat(b).toLowerCase();
+}
+
+/**
+ * Страница и цитата сводки для кандидата: ссылка должна быть среди хитов этого сайта, цитата -
+ * в их заголовках и фрагментах. Иначе подсказки нет (модель могла назвать чужое).
+ */
+function hintOf(
+  candidate: { url: string; quote: string },
+  domain: WebAggregateDomain,
+): { url: string; quote: string } | undefined {
+  const hit = domain.hits.find((item) => sameUrl(item.url, candidate.url));
+  if (hit === undefined || !quoteInHits(candidate.quote, domain)) return undefined;
+  return { url: hit.url, quote: candidate.quote.trim() };
+}
+
 /**
  * Сводка выдачи сильной моделью (.84, F22): один вызов на позицию, во вход - все хиты сайтов.
  * Вердикты складываются в ту же карту, что даёт классификатор (`foreign` - отказ), дальше идёт
@@ -263,10 +288,12 @@ async function aggregateDomains(
         if ((rank.get(domain) ?? Number.POSITIVE_INFINITY) <= power) continue;
         rank.set(domain, power);
         const company = cleanCompanyName(candidate.name);
+        const hint = hintOf(candidate, known);
         verdicts.set(domain, {
           relevant: verdict !== 'foreign',
           type: candidate.type,
           ...(company === undefined ? {} : { company }),
+          ...(hint === undefined ? {} : { hint }),
         });
       }
     }
@@ -390,13 +417,17 @@ export async function refineWebHits(
   const industryDomains = industryDomainsOf(deps);
   // Зарубежные зоны режем, только если заявка не про импорт: иначе «из Китая» дал бы пустоту.
   const allowForeign = requestMentionsImport(await requestTexts(deps, request));
-  const usable = found.filter(({ hit }) => {
-    // Площадку определяем по полному хосту: `market.yandex.ru` - маркетплейс, `yandex.ru` - нет.
+  const allowed = found.filter(({ hit }) => {
+    // Площадку определяем по полному хосту: `market.yandex.ru` и весь `yandex.ru` - площадки (.84, E).
     const host = hostOfUrl(hit.url);
     if (host === '' || isMarketplaceSite(host)) return false;
     if (industryDomains.includes(registrableDomain(host))) return false;
     return allowForeign || !isForeignHost(host);
   });
+  // .84 (E): выдача по плановым запросам до 100 хитов - с домена не больше двух (товарный и
+  // каталог), на входе сводки не больше 150 хитов; признаки заявки - те же, что видит планировщик.
+  const traits = request.items.flatMap((item) => planItemOf(item).traits ?? []);
+  const usable = selectWebHits(allowed, traits);
   const groups = groupByDomain(usable);
   const { verdicts, failed: checkFailed } = await classifyDomains(deps, context, request, groups);
   const primary: WebFound[] = [];
@@ -440,16 +471,27 @@ export async function refineWebHits(
       subject !== 'adjective' &&
       subject !== 'close' &&
       !(makerAsk && verdict.type === 'магазин');
+    // .84 (F22): страница - та, что назвала сводка (не первая по выдаче); её название и цитата
+    // идут в оценку как текст кандидата без страницы (`offerText`).
+    const named = verdict?.hint;
+    const pick =
+      (named === undefined ? undefined : group.all.find((item) => item.hit.url === named.url)) ??
+      group.best;
+    const offerText =
+      named === undefined || pick.hit.url !== named.url
+        ? undefined
+        : digestText(`${pick.hit.title}. ${named.quote}`, CANDIDATE_OFFER_TEXT_MAX_CHARS);
     primary.push({
       candidate: {
         name,
-        reference: group.best.hit.url,
+        reference: pick.hit.url,
         score,
+        ...(offerText === undefined ? {} : { offerText }),
         ...(confirmed ? { categoryConfirmed: true as const } : {}),
       },
-      hit: group.best.hit,
+      hit: pick.hit,
     });
-    for (const url of group.urls.slice(1)) {
+    for (const url of group.urls.filter((item) => item !== pick.hit.url)) {
       extras.push({
         name,
         reference: url,
@@ -461,7 +503,8 @@ export async function refineWebHits(
   if (makerAsk) primary.sort((a, b) => b.candidate.score - a.candidate.score);
   deps.log?.('web_hits_refined', {
     hits: found.length,
-    marketplaceOrForeign: found.length - usable.length,
+    marketplaceOrForeign: found.length - allowed.length,
+    selected: usable.length,
     domains: groups.length,
     droppedByModel: dropped,
     unconfirmed,

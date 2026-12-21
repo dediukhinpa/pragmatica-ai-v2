@@ -8,6 +8,7 @@ import {
   StaffEmployeeIdentity,
   HttpTemplateWorkbook,
   turnScope,
+  YandexWebSearch,
 } from '@business-ai/adapters';
 import {
   DomainError,
@@ -27,6 +28,7 @@ import type { OrderCalcDeps } from '../agents/order-calc';
 import { createDocumentsAgent } from '../agents/documents/declaration';
 import { parseContractRegistryPath } from '../agents/documents/contract-registry';
 import { guardOutgoingFiles } from '../outgoing-guard';
+import { WEB_SEARCH_CORE_LIMIT, WideWebSearch, searchGroupsOf } from '../wide-web-search';
 import {
   closeFilesForSupplierSearch,
   closeKnowledgeForSupplierSearch,
@@ -1054,6 +1056,12 @@ function wireWebAndMail(
     host.webSearchAudit = services.audit;
     host.webSearchLog = services.log;
   }
+  // F25: плановые запросы заказа ищут широкой выдачей; остальные агенты и узкий поиск прежние.
+  // Обёртка только над Яндексом: другой сервис поиска широкой выдачи не умеет. 10 и меньше - выкл.
+  const groups = searchGroupsOf(project.YANDEX_SEARCH_GROUPS);
+  const wide = services.webSearch instanceof YandexWebSearch && groups > WEB_SEARCH_CORE_LIMIT;
+  if (wide) orderCalc.web = new WideWebSearch(services.webSearch, groups);
+  services.log('wide_web_search', { enabled: wide, groups });
   orderCalc.log = services.log;
   prices.log = services.log;
   documents.log = services.log;

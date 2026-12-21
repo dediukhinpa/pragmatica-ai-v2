@@ -1,0 +1,36 @@
+{
+ "source": "Yandex Search API v2 /web/search через посредника, 21.12.2026, region 225, GROUP_MODE_DEEP, groupsOnPage 100, docsInGroup 1, SEARCH_TYPE_RU, FORMAT_XML, page 0",
+ "format": "каждый qN.json - ответ API как есть: {\"rawData\": base64 XML}",
+ "queries": [
+  {
+   "file": "q1.json",
+   "query": "термокружка металлическая чёрная 700 мл оптом",
+   "results": 99
+  },
+  {
+   "file": "q2.json",
+   "query": "термокружка черная 0,7 л с логотипом нанесение",
+   "results": 100
+  },
+  {
+   "file": "q3.json",
+   "query": "термос металлический чёрный 700 мл корпоративные подарки",
+   "results": 100
+  },
+  {
+   "file": "q4.json",
+   "query": "термобутылка чёрная 0,7 л оптом каталог",
+   "results": 98
+  },
+  {
+   "file": "q5.json",
+   "query": "термос 700 мл чёрный под заказ с логотипом",
+   "results": 100
+  },
+  {
+   "file": "q6.json",
+   "query": "металлическая термокружка чёрная 700 мл производство",
+   "results": 97
+  }
+ ]
+}

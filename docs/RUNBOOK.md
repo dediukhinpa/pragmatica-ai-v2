@@ -2177,6 +2177,8 @@ measure() {
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
     -v "$SRC/src/web-budget.ts:/app/project/src/web-budget.ts:ro" \
     -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
+    -v "$SRC/src/web-hit-select.ts:/app/project/src/web-hit-select.ts:ro" \
+    -v "$SRC/src/wide-web-search.ts:/app/project/src/wide-web-search.ts:ro" \
     -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
     -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
     -v "$SRC/src/agents/order-calc/supplier-enrich.ts:/app/project/src/agents/order-calc/supplier-enrich.ts:ro" \
@@ -2654,6 +2656,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/turn-captions.ts:/app/project/src/turn-captions.ts:ro" \
   -v "$SRC/src/candidate-verdict-recheck.ts:/app/project/src/candidate-verdict-recheck.ts:ro" \
   -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
+  -v "$SRC/src/wide-web-search.ts:/app/project/src/wide-web-search.ts:ro" \
   -v "$SRC/src/kit/adapters/postgres/supplier-semantic.ts:/app/project/src/kit/adapters/postgres/supplier-semantic.ts:ro" \
   -v "$SRC/src/kit/domain/semantic-suppliers.ts:/app/project/src/kit/domain/semantic-suppliers.ts:ro" \
   -v "$SRC/src/kit/domain/candidate-verdict-answer.ts:/app/project/src/kit/domain/candidate-verdict-answer.ts:ro" \
@@ -2777,6 +2780,8 @@ measure() {
     -v "$SRC/eval/contract-offer-kind:/app/project/eval/contract-offer-kind:ro" \
     -v "$SRC/src/web-budget.ts:/app/project/src/web-budget.ts:ro" \
     -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
+    -v "$SRC/src/web-hit-select.ts:/app/project/src/web-hit-select.ts:ro" \
+    -v "$SRC/src/wide-web-search.ts:/app/project/src/wide-web-search.ts:ro" \
     -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
     -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
     -v "$SRC/src/agents/order-calc/supplier-enrich.ts:/app/project/src/agents/order-calc/supplier-enrich.ts:ro" \
@@ -3301,6 +3306,8 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
   -v "$SRC/src/web-budget.ts:/app/project/src/web-budget.ts:ro" \
   -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
+  -v "$SRC/src/web-hit-select.ts:/app/project/src/web-hit-select.ts:ro" \
+  -v "$SRC/src/wide-web-search.ts:/app/project/src/wide-web-search.ts:ro" \
   -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
   -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
   -v "$SRC/src/agents/order-calc/supplier-enrich.ts:/app/project/src/agents/order-calc/supplier-enrich.ts:ro" \
