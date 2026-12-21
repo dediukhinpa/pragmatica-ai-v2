@@ -41,13 +41,16 @@ async function verdictSystemPrompt(): Promise<string> {
 
 describe('описание компании в подсказках', () => {
   test('константа: текст владельца дословно, без чужих слов', () => {
-    expect(COMPANY_CONTEXT.startsWith('Ты работаешь в компании «Прагматика»')).toBe(true);
-    expect(COMPANY_CONTEXT).toContain('сувенирную и подарочную продукцию, мерч и корпоративные');
-    expect(COMPANY_CONTEXT).toContain('по умолчанию понимай значение из сувенирной и подарочной');
-    expect(COMPANY_CONTEXT).toContain('если сотрудник прямо не написал обратное.');
-    // Дословность: sha256 текста из PLAN-84.md (решение владельца 21.12);
-    // правка - только по его слову.
-    expect(createHash('sha256').update(COMPANY_CONTEXT, 'utf8').digest('hex')).toBe(
+    // Переводы строк в константе - только перенос до 100 знаков, слова те же.
+    const flat = COMPANY_CONTEXT.replaceAll('\n', ' ');
+    for (const line of COMPANY_CONTEXT.split('\n')) expect(line.length).toBeLessThanOrEqual(100);
+    expect(flat.startsWith('Ты работаешь в компании «Прагматика»')).toBe(true);
+    expect(flat).toContain('сувенирную и подарочную продукцию, мерч и корпоративные');
+    expect(flat).toContain('по умолчанию понимай значение из сувенирной и подарочной');
+    expect(flat).toContain('если сотрудник прямо не написал обратное.');
+    // Дословность: sha256 текста из PLAN-84.md (решение владельца 21.12) с пробелами вместо
+    // переводов строк; сам текст отличается от записанного прежде только переносами строк.
+    expect(createHash('sha256').update(flat, 'utf8').digest('hex')).toBe(
       'eab4f953451636dd88b6f2d031698e663262db60ed98fea445a941b10bd4f400',
     );
     expect(OTHER_COMPLAINT_WORDS.exec(COMPANY_CONTEXT)?.[0]).toBeUndefined();
@@ -66,6 +69,20 @@ describe('описание компании в подсказках', () => {
     expect(system.split(COMPANY_CONTEXT)).toHaveLength(2);
     expect(system).not.toContain('Закупки идут для рекламно-сувенирной продукции');
     expect(ALL_COMPLAINT_WORDS.exec(system.replace(COMPANY_CONTEXT, ''))?.[0]).toBeUndefined();
+  });
+
+  test('оценка: правило «описание не делает разные изделия похожими» после описания', async () => {
+    const system = await verdictSystemPrompt();
+    const rule = 'Описание компании задаёт только, в каком смысле понимать слова заявки';
+    expect(system).toContain(`${COMPANY_CONTEXT}\n${rule}`);
+    expect(system).toContain('другое изделие той же сферы - foreign.');
+    // В агенте и разборе реплики правила нет: оно только для оценки.
+    const others = [ORDER_CALC_PROMPT, ORDER_CALC_MAIL_PROMPT, INCOMING_READING_SYSTEM_PROMPT];
+    for (const other of others) expect(other).not.toContain(rule);
+    // Слов жалоб в самом правиле нет.
+    const start = system.indexOf(rule);
+    const ruleText = system.slice(start, system.indexOf('\n', start));
+    expect(ALL_COMPLAINT_WORDS.exec(ruleText)?.[0]).toBeUndefined();
   });
 
   test('разбор реплики сотрудника (товар заявки): текст есть', () => {

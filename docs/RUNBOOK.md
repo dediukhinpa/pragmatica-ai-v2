@@ -2179,6 +2179,10 @@ measure() {
     -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
     -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
     -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+    -v "$SRC/src/candidate-verdict-recheck.ts:/app/project/src/candidate-verdict-recheck.ts:ro" \
+    -v "$SRC/src/kit/adapters/postgres/supplier-semantic.ts:/app/project/src/kit/adapters/postgres/supplier-semantic.ts:ro" \
+    -v "$SRC/src/kit/domain/company-context.ts:/app/project/src/kit/domain/company-context.ts:ro" \
+    -v "$SRC/src/kit/domain/semantic-suppliers.ts:/app/project/src/kit/domain/semantic-suppliers.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-compare.ts:/app/project/src/agents/order-calc/shortlist-compare.ts:ro" \
     -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro" \
@@ -2622,6 +2626,9 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
   -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+  -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
+  -v "$SRC/src/kit/adapters/postgres/supplier-semantic.ts:/app/project/src/kit/adapters/postgres/supplier-semantic.ts:ro" \
+  -v "$SRC/src/kit/domain/semantic-suppliers.ts:/app/project/src/kit/domain/semantic-suppliers.ts:ro" \
   -v "$SRC/src/kit/domain/candidate-verdict-answer.ts:/app/project/src/kit/domain/candidate-verdict-answer.ts:ro" \
   -v "$SRC/src/candidate-verdict.ts:/app/project/src/candidate-verdict.ts:ro" \
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
@@ -2745,6 +2752,10 @@ measure() {
     -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
     -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
     -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+    -v "$SRC/src/candidate-verdict-recheck.ts:/app/project/src/candidate-verdict-recheck.ts:ro" \
+    -v "$SRC/src/kit/adapters/postgres/supplier-semantic.ts:/app/project/src/kit/adapters/postgres/supplier-semantic.ts:ro" \
+    -v "$SRC/src/kit/domain/company-context.ts:/app/project/src/kit/domain/company-context.ts:ro" \
+    -v "$SRC/src/kit/domain/semantic-suppliers.ts:/app/project/src/kit/domain/semantic-suppliers.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-compare.ts:/app/project/src/agents/order-calc/shortlist-compare.ts:ro" \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
@@ -3260,6 +3271,10 @@ MOUNTS=(
   -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
   -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
   -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+  -v "$SRC/src/candidate-verdict-recheck.ts:/app/project/src/candidate-verdict-recheck.ts:ro" \
+  -v "$SRC/src/kit/adapters/postgres/supplier-semantic.ts:/app/project/src/kit/adapters/postgres/supplier-semantic.ts:ro" \
+  -v "$SRC/src/kit/domain/company-context.ts:/app/project/src/kit/domain/company-context.ts:ro" \
+  -v "$SRC/src/kit/domain/semantic-suppliers.ts:/app/project/src/kit/domain/semantic-suppliers.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
   -v "$SRC/src/agents/order-calc/shortlist-compare.ts:/app/project/src/agents/order-calc/shortlist-compare.ts:ro" \
   -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
