@@ -196,7 +196,11 @@ async function retryRejectedWebSearch(
     if (isAborted(context)) return null;
     let hits: Awaited<ReturnType<typeof runAuditedWebSearch>>['hits'];
     try {
-      ({ hits } = await runTurnWebSearch(deps, context, query, { limit: SOURCE_RESULT_LIMIT }));
+      // F25: плановый запрос повтора просит широкую выдачу.
+      ({ hits } = await runTurnWebSearch(deps, context, query, {
+        limit: SOURCE_RESULT_LIMIT,
+        wide: true,
+      }));
     } catch (error) {
       // Лимит или сбой посреди повтора: что набрано - проверяется, дальше не ищем.
       deps.log?.('web_retry_search_stopped', { code: webSearchLimitReason(error) ?? 'error' });
@@ -2407,8 +2411,10 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
           let hits: Awaited<ReturnType<typeof runAuditedWebSearch>>['hits'];
           try {
             // Лимитер и аудит платного поиска - общие с searchInternet.
+            // F25: плановые запросы F20 просят широкую выдачу (`wide`), прочие поиски узкие.
             ({ hits } = await runTurnWebSearch(deps, context, query, {
               limit: SOURCE_RESULT_LIMIT,
+              wide: true,
             }));
           } catch (error) {
             const limitReason = webSearchLimitReason(error);

@@ -54,6 +54,7 @@ const OWNED_ROOT_FILES = [
   'main-warehouses.ts',
   'web-budget.ts',
   'web-search-turn.ts',
+  'wide-web-search.ts',
   'document-places.ts',
   'docx-pages-client.ts',
   'docx-pages-prompt.ts',

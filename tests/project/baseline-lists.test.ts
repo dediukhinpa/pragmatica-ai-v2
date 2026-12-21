@@ -56,6 +56,7 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['SHORTLIST_ATTACH_ENABLED', 'true'],
   ['SHORTLIST_XLSX_ENABLED', 'true'],
   ['WEB_SEARCH_MODEL_ENABLED', 'true'],
+  ['YANDEX_SEARCH_GROUPS', 100],
   ['WEB_HIT_CLASSIFY_ENABLED', 'true'],
   ['SUPPLIER_SITE_MODEL_ENABLED', 'true'],
   ['PRICE_RELEVANCE_ENABLED', 'true'],
