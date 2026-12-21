@@ -369,8 +369,15 @@ export function applyVerdictRun(
     // причиной (а не «не определено»), чтобы карточка не уходила под интернет-«похожих».
     const hasPost = (entry.offerText ?? '').trim() !== '';
     let unconfirmedHere = false;
+    // Карточка базы дошла до оценки по категории (поиск по базе и проверка соответствия), поэтому
+    // ответ модели «тот же» или «не определено» (не сбой) без строки товара - это категория.
+    const fromBase = entry.sources.includes('knowledge');
     const confirmedOnly = (verdict: CandidateVerdict, onRow: boolean): CandidateVerdict => {
-      if (verdict.verdict !== 'same' || onRow || hasPost) return verdict;
+      if (onRow || hasPost) return verdict;
+      const categoryOnly =
+        verdict.verdict === 'same' ||
+        (verdict.verdict === 'unknown' && verdict.source !== 'failure' && fromBase);
+      if (!categoryOnly) return verdict;
       unconfirmedHere = true;
       return { ...verdict, verdict: 'similar', differs: CATEGORY_ONLY_DIFFERS };
     };
