@@ -1054,8 +1054,8 @@ export function domainEvidenceMissing(
   // В названии строки - члены группы и слова области; в окружающем тексте (страница, раздел) -
   // только слова области: «ключевые» на любой странице не признак.
   return !(
-    hasStem(wordsIn(rowText), [...members, ...PROMO_DOMAIN_STEMS]) ||
-    hasStem(wordsIn(context), PROMO_DOMAIN_STEMS)
+    startsWithAny(wordsIn(rowText), [...members, ...PROMO_DOMAIN_STEMS]) ||
+    startsWithAny(wordsIn(context), PROMO_DOMAIN_STEMS)
   );
 }
 
@@ -1076,7 +1076,7 @@ function wordsIn(text: string): string[] {
   return text.toLowerCase().replaceAll('ё', 'е').match(/[\p{L}\p{N}]+/gu) ?? [];
 }
 
-function hasStem(words: readonly string[], stems: readonly string[]): boolean {
+function startsWithAny(words: readonly string[], stems: readonly string[]): boolean {
   return words.some((word) => stems.some((stem) => word.startsWith(stem)));
 }
 
@@ -1087,5 +1087,5 @@ function hasStem(words: readonly string[], stems: readonly string[]): boolean {
  */
 export function categoriesNameGroup(position: string, categories: readonly string[]): boolean {
   const members = groupMemberStems(position);
-  return members !== undefined && hasStem(wordsIn(categories.join(' ')), members);
+  return members !== undefined && startsWithAny(wordsIn(categories.join(' ')), members);
 }

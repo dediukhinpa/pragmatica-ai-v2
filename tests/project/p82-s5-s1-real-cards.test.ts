@@ -92,7 +92,9 @@ describe('R11: точная категория без критериев тов�
   test('цвет назван: категория без цвета не обгоняет подтверждённую строку', async () => {
     const { entries, nameOf } = await run({ colors: ['красный'] });
     const order = entries.map((entry) => nameOf(entry.supplierId));
-    const confirmed = order.indexOf('Ярославская Керамическая мануфактура');
+    // D35: керамические подвесы без признака области больше не «тот же товар»; подтверждённая
+    // строка с цветом - «Брелок-обвес ... красный» у Топкаталога.
+    const confirmed = order.indexOf('Топкаталог');
     expect(confirmed).toBeGreaterThanOrEqual(0);
     const hardwick = entries.findIndex((entry) => entry.supplierId === HARDWICK);
     if (hardwick >= 0) expect(hardwick).toBeGreaterThan(confirmed);
