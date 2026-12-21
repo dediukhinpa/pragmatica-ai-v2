@@ -389,6 +389,37 @@ export const sourceResultSchema: z.ZodType<SourceResult, z.ZodTypeDef, unknown> 
   candidates: z.array(supplierCandidateSchema),
 });
 
+/** Значения вердикта оценки кандидата моделью. */
+export const SHORTLIST_VERDICTS = ['same', 'similar', 'foreign', 'unknown'] as const;
+/** Состояния названного сотрудником признака в вердикте. */
+export const SHORTLIST_TRAIT_STATES = ['confirmed', 'contradicts', 'absent'] as const;
+/** Самая длинная строка поля вердикта (знаки). */
+const SHORTLIST_VERDICT_TEXT_MAX_CHARS = 400;
+/** Сколько признаков хранится в вердикте. */
+const SHORTLIST_VERDICT_MAX_TRAITS = 20;
+
+/** Вердикт модели по кандидату, проверенный кодом (`src/candidate-verdict.ts`). */
+export interface ShortlistVerdict {
+  verdict: (typeof SHORTLIST_VERDICTS)[number];
+  /** Чем отличается (для `similar`). */
+  differs?: string | undefined;
+  traits?: Array<{ trait: string; state: (typeof SHORTLIST_TRAIT_STATES)[number] }> | undefined;
+  /** Цитата из данных кандидата, найденная во входе буквально. */
+  quote?: string | undefined;
+  /** Откуда вердикт: пачка оценки, страница сайта, память, сбой. */
+  source: 'batch' | 'site' | 'memory' | 'failure';
+}
+const shortlistVerdictSchema: z.ZodType<ShortlistVerdict, z.ZodTypeDef, unknown> = z.object({
+  verdict: z.enum(SHORTLIST_VERDICTS),
+  differs: z.string().max(SHORTLIST_VERDICT_TEXT_MAX_CHARS).optional(),
+  traits: z.array(z.object({
+    trait: z.string().min(1).max(SHORTLIST_VERDICT_TEXT_MAX_CHARS),
+    state: z.enum(SHORTLIST_TRAIT_STATES),
+  })).max(SHORTLIST_VERDICT_MAX_TRAITS).optional(),
+  quote: z.string().max(SHORTLIST_VERDICT_TEXT_MAX_CHARS).optional(),
+  source: z.enum(['batch', 'site', 'memory', 'failure']),
+});
+
 /** Строка шорт-листа: поставщик, источники, по которым он найден, и оценка. */
 export interface ShortlistEntry extends SupplierDetails {
   supplierId: string;
@@ -427,6 +458,11 @@ export interface ShortlistEntry extends SupplierDetails {
   reason?: string | undefined;
   /** Проверка сайта перед показом (`checkShownSites`): открывается ли ссылка. */
   siteCheck?: SiteCheck | undefined;
+  /**
+   * Вердикт модели «тот же / похожий / чужой» для строки (.83, E1). Ставит оценка кандидатов
+   * перед показом; нет поля - строку не оценивали. Код вердикт не меняет.
+   */
+  verdict?: ShortlistVerdict | undefined;
   /**
    * Виды поставщика из карточки (п.9, 01.12.2026). Пусто - карточки нет или вид в ней не
    * указан, в показе «вид не указан»; поля нет - карточку не прочитали (сбой, прежняя запись).
@@ -508,6 +544,7 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   rankReason: z.string().min(1).max(SHORTLIST_REASON_MAX_CHARS).optional(),
   reason: z.string().min(1).max(SHORTLIST_CODE_REASON_MAX_CHARS).optional(),
   siteCheck: siteCheckSchema.optional(),
+  verdict: shortlistVerdictSchema.optional(),
   kinds: z.array(z.enum(SUPPLIER_KINDS)).optional(),
   kindUndetermined: z.literal(true).optional(),
   bitrixCompanyId: z.string().regex(/^[0-9]+$/u).optional(),
