@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Тест deploy/patch-219/patch.sh (патч 219, пакет .82 = 1.3.3-pragmatika.82 поверх patch-218;
+# Тест deploy/patch-219/patch.sh (патч 219, пакет .83 = 1.3.3-pragmatika.83 поверх patch-218;
 # меняются образ app и images.lock; compose.project.yml, строк .env и миграций нет)
 # без настоящего Docker: вместо docker - заглушка с памятью о контейнерах, их образах,
 # окружении, состоянии и времени старта. Списки пакета (ENV_LINES, ENV_EXPECT_DEFAULT,
-# PROJECT_APP_*, ENV_EXPECT_NONEMPTY) тест берёт из patch.sh (у .82: строк .env нет,
+# PROJECT_APP_*, ENV_EXPECT_NONEMPTY) тест берёт из patch.sh (у .83: строк .env нет,
 # флаги .81 и info@ как опоры и четыре непустые опоры). Бой «после
 # patch-218» - синтетика: lock
 # пакета 145 с выдуманными образами app (.81) и pseudonymizer (.11) и настоящей основой
 # app-base 1.3.4; стенд вписывает в копию патча сумму своего lock (закреплённую сумму настоящего
-# lock-218 проверяет группа style). Lock пакета меняет только app (app .82 собран на той же
+# lock-218 проверяет группа style). Lock пакета меняет только app (app .83 собран на той же
 # основе 1.3.4; смена app-base - отказ), пересоздаётся только app.
 # compose.project.yml боя - переменные patch-135..145 и новые переменные patch-147, .env -
 # строки .9 и .10, копия платформы 1.3.4. Проверяются: отказы по пакету и
@@ -37,7 +37,7 @@ EXIT_USAGE=2
 EXIT_REFUSED=3
 EXIT_STUCK=4
 VER_FROM="1.3.3-pragmatika.81"
-VER_TO="1.3.3-pragmatika.82"
+VER_TO="1.3.3-pragmatika.83"
 VER_146="1.3.3-pragmatika.11"
 VER_147="1.3.3-pragmatika.10"
 VER_145="1.3.3-pragmatika.9"
@@ -54,7 +54,7 @@ VER_G10A="1.1.13-pragmatika.3"
 hex() { printf "%064d" 0 | tr 0 "$1"; }
 # Lock боя после patch-218 (синтетика): images.lock пакета 145 с выдуманными app (.81) и
 # pseudonymizer (.11) и настоящей основой app-base 1.3.4 (тег v1.3.4 55aba56: на ней собраны и
-# .81, и .82). Сумма строк BAI_* - KNOWN_LOCK_SUM_218 копии патча стенда.
+# .81, и .83). Сумма строк BAI_* - KNOWN_LOCK_SUM_218 копии патча стенда.
 REG="cr.yandex/crp47obpdt7rmbio2e8h"
 LOCK145=(
   "ALLOY alloy 427c2579a5e8dc8b9b63a5b22a1f60954c055561907b5dbfe527147da3fc5062"
@@ -87,7 +87,7 @@ OLD_PSEUDO="$(ref145 PSEUDONYMIZER)"
 OLD_MASK="$(ref145 MASK)"
 H_NEW_APP="$(hex 2)"
 NEW_APP="$REG/pragmatika-app@sha256:$H_NEW_APP"
-# Другая основа app: app .82 собран на основе .81, смена app-base в lock пакета - отказ.
+# Другая основа app: app .83 собран на основе .81, смена app-base в lock пакета - отказ.
 NEW_BASE="$REG/bai-app-base@sha256:$(hex 3)"
 # Выдуманные секреты и слово-исключение: ни в журнале, ни в архиве, ни в выводе их быть не должно.
 SECRET_KEY="stub-fernet-key-0123456789abcdef"
@@ -594,12 +594,12 @@ done
     done
     [[ -n "$name" && " ${DROP_NAMES[*]} " == *" $name "* ]] || printf '%s\n' "$line"
   done <"$GOLDEN/compose.project.yml"
-  # Прочие строки патча (у .82 - ожидание остановки app).
+  # Прочие строки патча (у .83 - ожидание остановки app).
   for line in "${EXTRA_LINES[@]}"; do printf '%s\n' "$line"; done
   echo "      # новые переменные app (202)"
   for pair in "${NEW_PAIRS[@]}"; do compose_line "$pair"; done
 } >"$PKGG/compose.project.yml"
-# Заменяется ли compose.project.yml (списки PROJECT_APP_* не пусты); у .82 - да.
+# Заменяется ли compose.project.yml (списки PROJECT_APP_* не пусты); у .83 - да.
 PROJ_REPLACE=0
 ((${#NEW_PAIRS[@]} + ${#NEWDEF_PAIRS[@]} + ${#DROP_NAMES[@]} + ${#EXTRA_LINES[@]} == 0)) \
   || PROJ_REPLACE=1
@@ -962,7 +962,7 @@ if [[ -f "$BUILDER" ]]; then
   assert "сумма lock 201 у патча и сборщика одна (или обе - заглушки)" \
     "grep -qxF '  \"$VER_FROM=$KNOWN\"' '$BUILDER'"
 fi
-assert "у .82 строк .env и новых переменных app нет; шесть опор и четыре непустые" \
+assert "у .83 строк .env и новых переменных app нет; шесть опор и четыре непустые" \
   "[[ -z '${ENV_PAIRS[*]}${NEW_PAIRS[*]}${NEWDEF_PAIRS[*]}${DROP_NAMES[*]}' \
    && '${EXPECT_PAIRS[*]}' == 'DISK_FILE_BUTTONS_ENABLED=true PORTFOLIO_DISK_SYNC_ENABLED=true \
 SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true SUPPLIER_MAIL_PROPOSALS_ENABLED=true \
@@ -1030,7 +1030,7 @@ pkg_refuse sigfail "подписи result=FAIL" "result не OK" \
 pkg_refuse sigstale "подписи от другого lock" "sha256 images.lock" \
   'echo "# x" >>"$PKG/images.lock"; seal'
 # compose.project.yml пакета: только переменные app PROJECT_APP_* (иначе отказ до изменений);
-# списки пусты (.82) - его в пакете быть не должно.
+# списки пусты (.83) - его в пакете быть не должно.
 if ((PROJ_REPLACE == 0)); then
   pkg_refuse proj-stray "в пакете compose.project.yml при пустых списках" \
     "в пакете есть compose.project.yml, а списки PROJECT_APP_* патча пусты" \
@@ -1076,7 +1076,7 @@ pkg_refuse wrongver "версия пакета не $VER_TO" "$VER_TO" \
   "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.81|'"
 pkg_refuse same-APP "lock не меняет app" "не меняет BAI_IMAGE_APP" \
   "pkg_lock_edit 's|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$OLD_APP|'"
-# app .82 собран на той же основе, что .81: другая основа в lock пакета - отказ.
+# app .83 собран на той же основе, что .81: другая основа в lock пакета - отказ.
 pkg_refuse new-BASE "lock меняет app-base" "меняет BAI_IMAGE_APP_BASE" \
   "pkg_lock_edit 's|^BAI_IMAGE_APP_BASE=.*|BAI_IMAGE_APP_BASE=$NEW_BASE|'"
 pkg_refuse tag-APP "app по тегу" "формате" \
@@ -1582,7 +1582,7 @@ if [[ -n "$A1" ]]; then
   printf '%s\n' "${A1%%=*}=x" >>"$LIVE/.env"
   # Владелец вписал ключ до патча и app с тех пор пересоздавался: у запущенного app то же x
   # (иначе откат по копии .env честно даст app значение, которого у него до патча не было).
-  # Новую переменную compose.project.yml (.82) прежний app из .env не получает: в него не пишем.
+  # Новую переменную compose.project.yml (.83) прежний app из .env не получает: в него не пишем.
   if [[ " ${NEW_PAIRS[*]%%=*} " != *" ${A1%%=*} "* ]]; then
     { grep -v "^${A1%%=*}=" "$STUB/env/p-app-1" || true; echo "${A1%%=*}=x"; } >"$TMP/app-env.n"
     mv "$TMP/app-env.n" "$STUB/env/p-app-1"
@@ -1612,7 +1612,7 @@ if [[ -n "$E1" ]]; then
 fi
 # Опоры строк (ENV_EXPECT_DEFAULT) у app до патча не те или их нет: отказ до изменений, ключ и
 # значение названы (флаги, не секреты). Опора, которая сама - новая переменная compose.project.yml
-# (PROJECT_APP_NEW_VARS, у .82 - SUPPLIER_LIST_FILL_ENABLED), до патча не сверяется (как в
+# (PROJECT_APP_NEW_VARS, у .83 - SUPPLIER_LIST_FILL_ENABLED), до патча не сверяется (как в
 # patch.sh): её проверяют примерка и printenv после замены - случаи пропускаются.
 for pair in "${EXPECT_PAIRS[@]}"; do
   key="${pair%%=*}"

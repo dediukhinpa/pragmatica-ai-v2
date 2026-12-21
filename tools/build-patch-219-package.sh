@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Сборка патч-пакета 219, пакет .82 (критерии сотрудника, точный товар и город в подборе;
+# Сборка патч-пакета 219, пакет .83 (критерии сотрудника, точный товар и город в подборе;
 # контроль паузы ботов перед пересозданием app; см. OWNER-RUNBOOK.md, раздел 1; в lock меняется
 # только образ app - его основа app-base 1.3.4 та же, что у .81; пересоздаётся один сервис -
-# app, образ проекта 1.3.3-pragmatika.82; из файлов дерева patch.sh заменяет только images.lock
+# app, образ проекта 1.3.3-pragmatika.83; из файлов дерева patch.sh заменяет только images.lock
 # (compose.project.yml и строк .env нет; миграций нет, миграции 031 и 032 уже в учёте боя):
 # каталог, который переносят на боевой хост и запускают там `bash patch.sh` (см.
 # OWNER-RUNBOOK.md).
@@ -14,7 +14,7 @@
 # Использование:
 #   bash tools/build-patch-219-package.sh --out КАТАЛОГ --lock ФАЙЛ --prev-lock ФАЙЛ
 #        [--signatures ФАЙЛ] [--cosign-pub ФАЙЛ] [--battle-rev РЕВИЗИЯ] [--tgz ФАЙЛ] [--help]
-#   --lock           images.lock пакета (BAI_VERSION=1.3.3-pragmatika.82, образы по digest):
+#   --lock           images.lock пакета (BAI_VERSION=1.3.3-pragmatika.83, образы по digest):
 #                    lock 201 с новым образом app (сборка из HEAD)
 #   --prev-lock      lock боя после patch-218 (BAI_VERSION=1.3.3-pragmatika.81): images.lock
 #                    пакета 218 или снятый с боя. Ровно один раз. Обязан совпасть (ключи BAI_*
@@ -45,7 +45,7 @@
 # записью манифеста.
 #
 # Проверки сборки: закреплённые значения (сумма lock, ревизия боя, суммы эталонов) не внесены -
-# отказ сразу. lock - BAI_VERSION=1.3.3-pragmatika.82, app и app-base по digest; от lock
+# отказ сразу. lock - BAI_VERSION=1.3.3-pragmatika.83, app и app-base по digest; от lock
 # patch-218 отличается ТОЛЬКО ключами BAI_VERSION и BAI_IMAGE_APP, и образ app сменился (app-base,
 # documents, pseudonymizer, основа documents и прочие образы - как в lock 201); подтверждение
 # подписей (если дано) относится к ЭТОМУ lock, этому ключу и покрывает все его образы. Эталоны
@@ -53,14 +53,14 @@
 # пакеты @business-ai/* в package.json - 1.3.4; файлы REFERENCE_FILES (compose.yml, compat.env,
 # копия платформы с PLATFORM-VERSION 1.3.4) равны ревизии боя - патч их не заменяет;
 # compose.project.yml отличается от эталона боя только строками PROJECT_APP_* и
-# PROJECT_EXTRA_LINES (та же project_diff, что в patch.sh; у .82
+# PROJECT_EXTRA_LINES (та же project_diff, что в patch.sh; у .83
 # списки пусты, файла в пакете нет); новые имена в deploy/.env.example - только новые
 # переменные app (их нет); db/, deploy/platform/ и services/ после ревизии боя не менялись;
 # в HEAD:routes.tsv есть маршрут documents POST /docx/signature-block (его пробует check-routes
 # после замены); контроль паузы ботов (lib/bots-idle-gate.sh, tools/check-bots-idle.sh) берётся
 # из HEAD и кладётся в пакет (миграций нет, платформа остаётся от patch-146). Списки ENV_LINES,
 # PROJECT_APP_* и PROJECT_EXTRA_LINES patch.sh равны спискам сборщика. OWNER-RUNBOOK.md называет
-# printenv, копию .env, откат патча и живую проверку .82 (RUNBOOK_WORDS).
+# printenv, копию .env, откат патча и живую проверку .83 (RUNBOOK_WORDS).
 #
 # OWNER-RUNBOOK.md без пометок «уточнить по итоговой ветке» (места под итоговый код
 # заполнены); названные в нём файлы src/*.ts есть в HEAD, а подкоманды
@@ -110,7 +110,7 @@ REFERENCE_SHA256=(
 KNOWN_LOCK_SUMS=(
   "1.3.3-pragmatika.81=950f4f05f901c56a790adcd766aa7ba6718dfbe1680a1e8a80491724e471148f"
 )
-# app .82 собран на той же основе app-base 1.3.4, что .81: меняется только app, основа обязана
+# app .83 собран на той же основе app-base 1.3.4, что .81: меняется только app, основа обязана
 # остаться прежней. ДОЛЖНЫ совпадать с PATCH_LOCK_KEYS и REQUIRED_LOCK_KEYS patch.sh.
 ALLOWED_LOCK_DIFF="BAI_VERSION BAI_IMAGE_APP"
 REQUIRED_LOCK_DIFF="BAI_IMAGE_APP"
@@ -118,8 +118,8 @@ LOCK_IMAGE_KEYS="BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS"
 PLATFORM_VERSION_FILE="platform/PLATFORM-VERSION"
 PLATFORM_VERSION="1.3.4"
 PLATFORM_PACKAGES_SCOPE="@business-ai/"
-# Пакет .82 ставится поверх lock пакета 218 (.81).
-TARGET_LOCK_VERSION="1.3.3-pragmatika.82"
+# Пакет .83 ставится поверх lock пакета 218 (.81).
+TARGET_LOCK_VERSION="1.3.3-pragmatika.83"
 PREV_LOCK_VERSION="1.3.3-pragmatika.81"
 # Пометка незаполненной ссылки в OWNER-RUNBOOK.md: с ней пакет не собирается.
 PENDING_MARK="уточнить по итоговой ветке"
@@ -137,12 +137,12 @@ RUNBOOK_WORDS=(printenv env-before-patch219 --rollback CHAT_DRAFT_STREAMING
   SUPPLIER_CARD_FIT_MODEL_ENABLED "Критерии сотрудника" "Точный товар")
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
 # передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. Бой - после
-# patch-218; у .82 то же одно имя, что у .81: SITE_FILES_FIRST_ENABLED (src/config.ts, умолч. true;
+# patch-218; у .83 то же одно имя, что у .81: SITE_FILES_FIRST_ENABLED (src/config.ts, умолч. true;
 # в описании окружения боя оно уже есть).
 ENV_EXAMPLE_DOC_ONLY=(SITE_FILES_FIRST_ENABLED)
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
 # ДОЛЖНЫ совпадать с одноимёнными списками patch.sh (сравниваются построчно, с комментариями).
-# У .82 строк .env и новых переменных app нет (флаги .81 и info@ только проверяются).
+# У .83 строк .env и новых переменных app нет (флаги .81 и info@ только проверяются).
 ENV_LINES=()
 ENV_LINES_PAST_ALLOWED=()
 ENV_EXPECT_DEFAULT=(DISK_FILE_BUTTONS_ENABLED=true PORTFOLIO_DISK_SYNC_ENABLED=true
@@ -443,7 +443,7 @@ for list in ENV_LINES ENV_LINES_PAST_ALLOWED ENV_EXPECT_DEFAULT ENV_EXPECT_NONEM
     && "$(array_block "$list" "$OUT/patch.sh")" == "$(array_block "$list" "$SELF")" ]] \
     || fail "$list в HEAD:$PATCH_DIR/patch.sh не тот, что у сборщика"
 done
-# Runbook называет проверки, копию .env, откат и живую проверку .82.
+# Runbook называет проверки, копию .env, откат и живую проверку .83.
 for word in "${RUNBOOK_WORDS[@]}"; do
   grep -qF -- "$word" "$OUT/OWNER-RUNBOOK.md" \
     || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$word» (проверки, живая проверка, откат)"
@@ -459,12 +459,12 @@ for pair in "${ENV_EXPECT_DEFAULT[@]}"; do
     || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md нет «$pair» (значение у app после патча)"
 done
 
-# Образ .82 обязан собираться с патчем пакета @business-ai/adapters (кнопки файлов `dfile:`): без
+# Образ .83 обязан собираться с патчем пакета @business-ai/adapters (кнопки файлов `dfile:`): без
 # него app с DISK_FILE_BUTTONS_ENABLED=true не стартует. Dockerfile проекта вызывает скрипт, скрипт
 # и сам Dockerfile пропущены в контекст сборки, патч принимает сборку базы `1.3.4-dev.<хэш>`.
 for f in deploy/docker/apply-adapters-patch.ts deploy/docker/project-app.Dockerfile \
   deploy/docker/project-app.Dockerfile.dockerignore; do
-  git -C "$ROOT" cat-file -e "HEAD:$f" 2>/dev/null || fail "в HEAD нет $f (патч платформы .82)"
+  git -C "$ROOT" cat-file -e "HEAD:$f" 2>/dev/null || fail "в HEAD нет $f (патч платформы .83)"
 done
 git -C "$ROOT" show HEAD:deploy/docker/project-app.Dockerfile \
   | grep -qE 'RUN bun run /tmp/apply-adapters-patch\.ts /app/node_modules/@business-ai/adapters' \

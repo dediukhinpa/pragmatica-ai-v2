@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Патч 219, пакет .82 (правки кода app) -
-# образ app 1.3.3-pragmatika.82 поверх patch-218 (.81). КРАСНАЯ ЗОНА:
+# Патч 219, пакет .83 (правки кода app) -
+# образ app 1.3.3-pragmatika.83 поверх patch-218 (.81). КРАСНАЯ ЗОНА:
 # запускает только владелец на боевом хосте. Платформа не меняется (копия 1.3.4 от patch-146). В
 # lock меняется только образ app (основа app-base 1.3.4 та же); пересоздаётся ОДИН сервис - app;
 # documents (образ patch-200), pseudonymizer (от patch-146), mask и прочие образы остаются из lock
@@ -9,7 +9,7 @@
 # PORTFOLIO_DISK_SYNC_ENABLED=true, SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true,
 # SUPPLIER_FILES_ENABLED=true, BITRIX24_LARGE_UPLOAD_MODE=link, заданы BITRIX24_WEBHOOK_URL,
 # BITRIX24_LARGE_UPLOAD_FOLDER_ID, CRM_SUPPLIERS_REPORT_THREAD_ID, INFO_MAILBOX_ENRICH_ADDRESS
-# (непустые, значения не печатаются). Миграций .82 нет: 031 и 032 уже применены патчем 216, к
+# (непустые, значения не печатаются). Миграций .83 нет: 031 и 032 уже применены патчем 216, к
 # базе патч не обращается (сборщик проверяет, что db/ после ревизии боя не менялась). Перед
 # пересозданием app патч
 # запускает контроль паузы ботов (tools/check-bots-idle.sh, только чтение): занято - ждёт и
@@ -24,7 +24,7 @@
 # меняет. Миграций нет, база не меняется.
 # Прежнее состояние боя - ТОЛЬКО после patch-218 (lock 1.3.3-pragmatika.81, сумма
 # закреплена); иначе отказ «сначала patch-218». Шлюз не меняется. Откат - только пока поверх
-# .82 ничего не ставили.
+# .83 ничего не ставили.
 #
 # Использование:
 #   bash patch.sh [--preflight-only] [--signatures-verified ФАЙЛ] [--images-tar ФАЙЛ]
@@ -120,9 +120,9 @@ PLATFORM_VERSION_KEY="PLATFORM_PACKAGES_VERSION"
 # Платформа не меняется: копия 1.3.4 (её поставил patch-146) до и после патча.
 PLATFORM_VERSION="1.3.4"
 # Версии lock: прежнее состояние - только бой после patch-218 (lock пакета 218, .81), пакет
-# - .82.
+# - .83.
 LOCK_VERSION_FROM="1.3.3-pragmatika.81"
-LOCK_VERSION_TO="1.3.3-pragmatika.82"
+LOCK_VERSION_TO="1.3.3-pragmatika.83"
 # Известный lock боя после patch-218: sha256 строк BAI_* (LC_ALL=C sort, по строке на ключ;
 # порядок и комментарии не в счёт). Тот же lock, что в пакете 218 (images.lock); ДОЛЖНА
 # совпадать с KNOWN_LOCK_SUMS в tools/build-patch-219-package.sh (~/reports/pragmatika-p139/
@@ -232,24 +232,24 @@ PAST_APP_KEYS=("${PATCH141_APP_KEYS[@]}" "${PATCH144_APP_KEYS[@]}" "${PATCH145_A
 # Явное разрешение: ключи прошлых патчей, которые ENV_LINES вправе сменить (ИМЯ=значение у app
 # до патча). Ключ из этого списка в ENV_LINES: до патча у app ровно это значение (иначе отказ),
 # после - значение строки ENV_LINES (printenv); сверка «прежнее значение» для него не идёт;
-# откат возвращает строку из копии .env. В .82 прошлые ключи не меняются - список пуст.
+# откат возвращает строку из копии .env. В .83 прошлые ключи не меняются - список пуст.
 ENV_LINES_PAST_ALLOWED=()
 # Строки .env патча (ИМЯ=значение): каждая - заменить, если ключ есть, иначе дописать в конец;
 # одна копия .env до правок (делается и при пустом списке). Имена обязан передавать app compose
 # (compose.base.yml платформы или compose.project.yml). Значение - целиком до конца строки.
-# Пакет .82: строк .env нет (флаги .81 и info@ остаются как есть и проверяются как опоры).
+# Пакет .83: строк .env нет (флаги .81 и info@ остаются как есть и проверяются как опоры).
 # ДОЛЖЕН совпадать с ENV_LINES tools/build-patch-219-package.sh.
 ENV_LINES=()
 # Переменные app, которые патч НЕ пишет в .env, но значение которых обязано быть таким: до
 # патча у запущенного app ровно оно (иначе отказ с причиной: на них опираются строки ENV_LINES),
 # после замены - то же (примерка и printenv). Переменной из ENV_LINES здесь быть не должно
-# (иначе отказ). У .82 - флаги, включённые прошлыми патчами: они обязаны остаться.
+# (иначе отказ). У .83 - флаги, включённые прошлыми патчами: они обязаны остаться.
 ENV_EXPECT_DEFAULT=(DISK_FILE_BUTTONS_ENABLED=true PORTFOLIO_DISK_SYNC_ENABLED=true
   SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true SUPPLIER_MAIL_PROPOSALS_ENABLED=true
   SUPPLIER_FILES_ENABLED=true BITRIX24_LARGE_UPLOAD_MODE=link)
 # Переменные app, которые патч НЕ пишет, но которые обязаны быть заданы (непустые): до патча у
 # запущенного app и после замены. Значения (идентификатор треда, адрес ящика) не печатаются -
-# только имена. Переменной из ENV_LINES здесь быть не должно. У .82 - зависимости флагов .81
+# только имена. Переменной из ENV_LINES здесь быть не должно. У .83 - зависимости флагов .81
 # и info@ (без них старт app упал бы с ошибкой).
 ENV_EXPECT_NONEMPTY=(BITRIX24_WEBHOOK_URL BITRIX24_LARGE_UPLOAD_FOLDER_ID
   CRM_SUPPLIERS_REPORT_THREAD_ID INFO_MAILBOX_ENRICH_ADDRESS)
@@ -263,7 +263,7 @@ PROJECT_APP_NEW_VARS=()
 PROJECT_APP_NEW_DEFAULTS=()
 PROJECT_APP_DROPPED_VARS=()
 # Прочие значимые строки compose.project.yml, которые патч добавляет (не переменные app; каждая -
-# ровно один раз, отступ как в файле): у .82 нет (stop_grace_period 60s уже на бою с .81;
+# ровно один раз, отступ как в файле): у .83 нет (stop_grace_period 60s уже на бою с .81;
 # патч только проверяет его у нового контейнера). ДОЛЖЕН совпадать с
 # PROJECT_EXTRA_LINES сборщика.
 PROJECT_EXTRA_LINES=()

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Тест tools/build-patch-219-package.sh (пакет .82, 1.3.3-pragmatika.82): состав пакета 219
+# Тест tools/build-patch-219-package.sh (пакет .83, 1.3.3-pragmatika.83): состав пакета 219
 # (каталогов deploy/, migration/ и db/ нет; compose.project.yml в пакет не кладётся - новых
 # переменных app нет; эталон боя после patch-218 в reference/1.3.3-pragmatika.81/ - lock как дан
 # в --prev-lock, пять файлов боя из ревизии боя), копии из HEAD, манифест, права и архив;
-# проверки lock (версия .82, образы по digest), сравнение с lock patch-218 (меняется только app и
+# проверки lock (версия .83, образы по digest), сравнение с lock patch-218 (меняется только app и
 # обязан смениться; смена app-base - отказ), --prev-lock ровно один раз и только lock patch-218
 # (lock после patch-146, 147, 145, ..., G10a не принимается), подтверждение подписей,
 # закреплённые суммы эталонов, HEAD
@@ -17,7 +17,7 @@
 # состава и подписей в самом patch.sh.
 # Закреплённые значения (сумма lock .81, ревизия боя, суммы эталонов) сверяются с настоящими
 # (lock-218.lock, если он читается, и файлы ревизии боя); настоящий сборщик собирает пакет из
-# HEAD на настоящем lock .81 (lock пакета - настоящий lock-219, если он есть). Код .82 сборщик
+# HEAD на настоящем lock .81 (lock пакета - настоящий lock-219, если он есть). Код .83 сборщик
 # не сверяет: runbook не зовёт новых команд. Прочие случаи идут
 # на копии сборщика, где сумма lock - синтетики стенда: lock 145 с выдуманными образами app
 # (.81) и pseudonymizer (.11) и настоящей основой app-base 1.3.4.
@@ -36,7 +36,7 @@ EXIT_FAILED=1
 EXIT_USAGE=2
 EXIT_REFUSED=3
 VER_FROM="1.3.3-pragmatika.81"
-VER_TO="1.3.3-pragmatika.82"
+VER_TO="1.3.3-pragmatika.83"
 VER_146="1.3.3-pragmatika.11"
 VER_147="1.3.3-pragmatika.10"
 VER_145="1.3.3-pragmatika.9"
@@ -48,7 +48,7 @@ VER_133="1.3.2-pragmatika.1"
 VER_G10A="1.1.13-pragmatika.3"
 REFS=(compose.yml compat.env compose.project.yml platform/compose.base.yml
   platform/PLATFORM-VERSION)
-# Выдуманная новая переменная app (не из списков .82): для случаев «списки не те».
+# Выдуманная новая переменная app (не из списков .83): для случаев «списки не те».
 NEW_KEY="SUPPLIER_FORM_NEW_ROWS"
 # Списки пакета - из patch.sh (их пишет tools/release-patch-219.sh по входу сборки).
 # src_list <ИМЯ>: объявление массива ИМЯ из patch.sh (с комментариями внутри) - в текущую среду.
@@ -141,7 +141,7 @@ LOCK145=(
   "SPEECH bai-speech 7e535f3eb4c9ed2cb975d2ee7263c63d032ae78d24943540abfb35e47b2b9c0c"
 )
 NEW_APP="$REG/pragmatika-app@sha256:$(hex a)"
-# Другая основа app (выдумана): app .82 собран на основе .81 (1.3.4), смена ключа - отказ. Образ
+# Другая основа app (выдумана): app .83 собран на основе .81 (1.3.4), смена ключа - отказ. Образ
 # app - выдуман (lock-219 ещё не собран).
 NEW_BASE="$REG/bai-app-base@sha256:$(hex 3)"
 # write_lock <файл> <версия> [КЛЮЧ=ссылка...]: lock .81 с другой версией и заменами образов.
@@ -238,13 +238,13 @@ done
 cp "$HERE/transfer-images-219.sh" "$HERE/check-bots-idle.sh" "$REPO/tools/"
 mkdir -p "$REPO/deploy/lib"
 cp "$HERE/../deploy/lib/bots-idle-gate.sh" "$REPO/deploy/lib/"
-# Образ .82 собирается с шагом патча adapters (настоящие файлы проекта).
+# Образ .83 собирается с шагом патча adapters (настоящие файлы проекта).
 mkdir -p "$REPO/deploy/docker"
 for f in apply-adapters-patch.ts project-app.Dockerfile project-app.Dockerfile.dockerignore; do
   cp "$HERE/../deploy/docker/$f" "$REPO/deploy/docker/$f"
 done
 # compose.project.yml и .env.example prod - файлы боя со списками patch.sh: смены умолчаний,
-# убранные переменные, новые переменные app (у .82 - SUPPLIER_LIST_FILL_ENABLED; строки - после
+# убранные переменные, новые переменные app (у .83 - SUPPLIER_LIST_FILL_ENABLED; строки - после
 # списка тредов patch-145, описания - в конце .env.example).
 for pair in "${NEWDEF_PAIRS[@]}"; do
   name="${pair%%=*}"
@@ -254,7 +254,7 @@ done
 for name in "${DROP_NAMES[@]}"; do
   sed -i "/^      $name: /d" "$REPO/deploy/compose.project.yml"
 done
-# Прочие строки патча (у .82 - stop_grace_period у app, перед окружением app).
+# Прочие строки патча (у .83 - stop_grace_period у app, перед окружением app).
 for line in "${EXTRA_LINES[@]}"; do
   sed -i "0,/^    environment:/s//$line\n    environment:/" "$REPO/deploy/compose.project.yml"
 done
@@ -383,7 +383,7 @@ for cmd in $({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' <<<"$REA
   git -C "$ROOT" grep -qE "['\"]$cmd['\"]" HEAD -- 'src/*.ts' || REAL_MISSING+=" $cmd"
 done
 # Настоящая сборка: прежнее состояние - настоящий lock .81 (копия во временном каталоге), lock
-# пакета - настоящий lock-219 (.82), если он уже есть, иначе lock .81 с версией .82 и выдуманным
+# пакета - настоящий lock-219 (.83), если он уже есть, иначе lock .81 с версией .83 и выдуманным
 # app (app-base прежний); без --signatures. Нет доступа к lock-218 - синтетика, и сборка обязана
 # отказать на сумме.
 REAL_LOCK="$HOME/reports/pragmatika-p139/lock-219.lock"
@@ -494,7 +494,7 @@ PKG_WANT+="tools/route-flags.tsv "
 PKG_WANT+="transfer-images-219.sh verify-signatures.sh "
 assert "состав пакета - ровно ожидаемые файлы (нет deploy, migration, db, package.json)" \
   "[[ '$PKG_LIST' == '$PKG_WANT' ]]"
-# compose.project.yml - в пакете, только если он заменяется (у .82 - да).
+# compose.project.yml - в пакете, только если он заменяется (у .83 - да).
 COPIES=("patch.sh|deploy/patch-219/patch.sh")
 ((PROJ_REPLACE == 0)) || COPIES+=("compose.project.yml|deploy/compose.project.yml")
 for pair in "${COPIES[@]}" \
@@ -645,7 +645,7 @@ lock_case images.lock "\$a BAI_IMAGE_NEWSVC=$REG/n@sha256:$(hex e)" "lock доб
 old_app="$(grep "^BAI_IMAGE_APP=" "$TMP/prev.good")"
 lock_case images.lock "s|^BAI_IMAGE_APP=.*|$old_app|" "lock не меняет app" \
   "не меняет BAI_IMAGE_APP относительно lock patch-218"
-# app .82 собран на той же основе 1.3.4, что .81: другая основа в lock пакета - отказ.
+# app .83 собран на той же основе 1.3.4, что .81: другая основа в lock пакета - отказ.
 lock_case images.lock "s|^BAI_IMAGE_APP_BASE=.*|BAI_IMAGE_APP_BASE=$NEW_BASE|" \
   "lock меняет app-base" "по BAI_IMAGE_APP_BASE"
 restore_locks
