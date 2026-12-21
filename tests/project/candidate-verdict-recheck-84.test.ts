@@ -887,3 +887,49 @@ describe('F23: same только при подтверждённом товар�
     expect(out.sameShown).toBe(1);
   });
 });
+
+describe('F23: цена из сниппета выдачи товар не подтверждает', () => {
+  const ITEM = 'лампа настольная';
+  const OFFER = 'Лампа настольная Stilo чёрная 700 мл';
+
+  async function runWeb(note: string | undefined): Promise<string | undefined> {
+    const request: PurchaseRequest = {
+      ...ORDER_REQUEST,
+      items: [{ name: ITEM, unit: 'не указана' }],
+    };
+    const deps = await buildOrderDeps({ request });
+    deps.candidateVerdict = new StubCandidateVerdictChecker(() => 'same');
+    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const facts = {
+      prices: [{ item: ITEM, amount: 10590, currency: 'RUB', unit: 'шт', offer: OFFER }],
+      verdicts: [{ item: ITEM, verdict: 'same', differs: '', traits: [], quote: OFFER }],
+    };
+    const verdicts = pageVerdictsOf(facts as never, [ITEM], [OFFER]);
+    const fields = webPricesFields(facts as never, [ITEM], verdicts, [OFFER]);
+    await saveSourceResult(deps, REQUEST_ID, {
+      source: 'web',
+      status: 'ok',
+      candidates: [{
+        name: 'Сайт Выдача',
+        reference: 'https://gifts.example/catalog/',
+        score: 0.9,
+        ...fields,
+        webPrices: (fields.webPrices ?? []).map((price) => ({
+          ...price,
+          ...(note === undefined ? {} : { note, approximate: true as const }),
+        })),
+      }],
+    });
+    await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const entries = (await loadProposal(deps, REQUEST_ID))?.entries ?? [];
+    return entries.find((entry) => entry.name === 'Сайт Выдача')?.verdict?.verdict;
+  }
+
+  test('same по сниппету выдачи -> unknown', async () => {
+    expect(await runWeb('цена из описания в выдаче')).toBe('unknown');
+  });
+
+  test('same по прочитанной странице -> same', async () => {
+    expect(await runWeb(undefined)).toBe('same');
+  });
+});
