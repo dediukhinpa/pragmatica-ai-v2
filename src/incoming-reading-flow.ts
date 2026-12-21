@@ -77,6 +77,9 @@ export async function readIncoming(
       requestItems: items,
       otherAuthorsCurrent: otherAuthors,
       listShown,
+      // R16: город уже назван в текущей заявке (чужая заявка не в счёт).
+      requestHasCity:
+        !otherAuthors && (request?.items ?? []).some((item) => item.criteria?.city !== undefined),
     });
     if (reading === null) return { fallback: true };
     log(INCOMING_READING_CHECK_EVENT, { link: reading.link, rejected: reading.rejected.length });

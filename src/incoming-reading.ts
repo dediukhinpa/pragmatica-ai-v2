@@ -8,7 +8,7 @@
 import { z } from 'zod';
 import type { ReadingDirective } from './reading-directive';
 import { parsePlaceRequest } from './ru-places';
-import { hasCityOnlyTrace, hasMadeToOrderTrace } from './search-mode';
+import { hasCityOnlyTrace, hasMadeToOrderTrace, hasResaleRefusal } from './search-mode';
 import { overlapCount, subjectOfProduct, type TaskBoard } from './task-switch';
 
 /** Связь реплики с заявкой. */
@@ -67,6 +67,8 @@ export interface ReadingContext {
   otherAuthorsCurrent?: boolean;
   /** По заявке уже показан список поставщиков (есть сохранённый шорт-лист). */
   listShown?: boolean;
+  /** В текущей заявке уже назван город: «другие города не показывай» относится к нему. */
+  requestHasCity?: boolean;
 }
 
 /** Слова «город нужен» в уточнении существующей заявки: «мне нужно в…», «надо в…». */
@@ -422,7 +424,9 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
   if (talks) {
     for (const key of READING_MODES) modes[key] = settingOf(modesIn[key]);
   }
-  if (modes.cityOnly === 'on' && city === null) {
+  // R16: города в самой реплике нет, но он уже назван в текущей заявке («другие города не
+  // показывай») - отказ от других мест относится к нему; нет города нигде - поле отбрасывается.
+  if (modes.cityOnly === 'on' && city === null && context.requestHasCity !== true) {
     reject('cityOnly');
     modes.cityOnly = 'keep';
   }
@@ -446,7 +450,10 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
     const traced = MODE_TRACE[key].test(flat(text));
     // «Найти производителей» - вид поставщика, а не отказ от готового: отсев только со следом.
     const madeOn = key === 'madeToOrderOnly' && modes[key] === 'on';
-    const denied = madeOn && (!hasMadeToOrderTrace(text) || negatedNear(text));
+    // «Перепродавцы не интересуют»: отрицание у перепродавцов, а не у изготовления.
+    const denied =
+      madeOn &&
+      (!hasMadeToOrderTrace(text) || (negatedNear(text) && !hasResaleRefusal(text)));
     if (!traced || denied) {
       reject(key);
       modes[key] = 'keep';
