@@ -382,6 +382,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/kit/domain/web-candidate.ts',
   'src/main-warehouses.ts',
   'src/web-budget.ts',
+  'src/web-search-turn.ts',
 ];
 
 /** Корень проекта в образе app. */

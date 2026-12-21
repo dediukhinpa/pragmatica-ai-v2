@@ -206,11 +206,12 @@ describe('поиск и чтение отраслевых сайтов', () => {
     expect(world.searches).toHaveLength(3);
     expect(first.budget.searchesLeft).toBe(7);
     expect(world.reader.urlCalls).toHaveLength(1);
+    // .84 (Q4c): тот же запрос в ходе берётся из кэша хода, но остаток вызова списывается.
     const second = await read(world, 1);
-    expect(world.searches).toHaveLength(4);
+    expect(world.searches).toHaveLength(3);
     expect(second.budget.searchesLeft).toBe(0);
     await read(world, 0);
-    expect(world.searches).toHaveLength(4);
+    expect(world.searches).toHaveLength(3);
   });
 
   test('параллельные поставщики не превышают остаток вызова', async () => {
@@ -218,7 +219,8 @@ describe('поиск и чтение отраслевых сайтов', () => {
     const budget = { searchesLeft: 4 };
     const run = () => readIndustryPages(world.deps, employeeContext(), TARGET, budget);
     await Promise.all([run(), run(), run()]);
-    expect(world.searches).toHaveLength(4);
+    // .84 (Q4c): два домена - два платных поиска, остальные берутся из кэша хода.
+    expect(world.searches).toHaveLength(2);
     expect(budget.searchesLeft).toBe(0);
   });
 

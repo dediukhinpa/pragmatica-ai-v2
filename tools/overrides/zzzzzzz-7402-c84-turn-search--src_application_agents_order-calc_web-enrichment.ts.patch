@@ -1,0 +1,19 @@
+--- src/application/agents/order-calc/web-enrichment.ts
++++ src/application/agents/order-calc/web-enrichment.ts
+@@ -7,6 +7,7 @@
+ import { ModelAnswerError, modelAnswerLogFields } from '../../../domain/model-answer';
+ import type { WebSearchHit } from '@business-ai/core';
+ import type { ToolContext } from '@business-ai/core';
++import { runTurnWebSearch } from '../../web-search-turn';
+ import { externalQueryProblem, requirementsForModel, siteScopedQueryProblem, isWebSearchLimited, isDomainError, mapPool, runAuditedWebSearch } from '@business-ai/core';
+ import {
+   UNKNOWN_VERDICT_TEXT,
+@@ -652,7 +653,7 @@
+       // Счётчик списывается до await: параллельные кандидаты не превысят бюджет заявки.
+       queriesLeft -= 1;
+       try {
+-        const outcome = await runAuditedWebSearch(deps, context, search.query, {
++        const outcome = await runTurnWebSearch(deps, context, search.query, {
+           limit: ENRICH_HITS_LIMIT,
+           siteDomain: search.domain,
+         });
