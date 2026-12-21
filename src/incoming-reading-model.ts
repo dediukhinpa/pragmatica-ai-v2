@@ -83,6 +83,43 @@ export const INCOMING_READING_SYSTEM_PROMPT = [
   'action. Ничего не выдумывай: нет в реплике - null или keep.',
 ].join('\n');
 
+/** Ошибка предела: нижний вызов не вернулся в срок и не слушает отмену. */
+class ReadingDeadlineError extends Error {
+  constructor() {
+    super('incoming_reading_deadline');
+    this.name = 'ReadingDeadlineError';
+  }
+}
+
+/**
+ * Гонка вызова с таймером (D24): отмена доходит до шлюза через сигнал, но обёртка
+ * псевдонимизации ждёт свой ответ до 300 с и сигнала не слушает. Реплика сотрудника не должна
+ * стоять за ней, поэтому по пределу (или отмене хода) возвращаем ошибку, не дожидаясь вызова;
+ * его поздний результат или сбой гасится.
+ */
+async function untilDeadline<T>(
+  call: Promise<T>,
+  outer: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onOuter: (() => void) | undefined;
+  const stop = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new ReadingDeadlineError()), timeoutMs);
+    onOuter = () => reject(outer?.reason ?? new ReadingDeadlineError());
+    if (outer?.aborted === true) onOuter();
+    else outer?.addEventListener('abort', onOuter, { once: true });
+  });
+  call.catch(() => undefined);
+  try {
+    return await Promise.race([call, stop]);
+  } finally {
+    clearTimeout(timer);
+    if (onOuter !== undefined) outer?.removeEventListener('abort', onOuter);
+    stop.catch(() => undefined);
+  }
+}
+
 /** Читатель реплик через шлюз модели с псевдонимизацией. */
 export class ModelIncomingReader implements IncomingReader {
   constructor(
@@ -133,7 +170,7 @@ export class ModelIncomingReader implements IncomingReader {
     let failure: string | undefined;
     let answer: unknown | null = null;
     try {
-      answer = await withTimeout(
+      const call = withTimeout(
         (limited) =>
           completeWithSchema(
             metered,
@@ -153,6 +190,7 @@ export class ModelIncomingReader implements IncomingReader {
         signal,
         this.timeoutMs,
       );
+      answer = await untilDeadline(call, signal, this.timeoutMs);
     } catch (error) {
       failure = codeOf(error);
     }
