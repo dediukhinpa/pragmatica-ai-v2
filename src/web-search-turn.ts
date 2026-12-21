@@ -4,6 +4,8 @@ import {
   type AuditedWebSearchOutcome,
 } from '@business-ai/core';
 
+import { isWideWebSearch, runWideSearch } from './wide-web-search';
+
 /**
  * Платный поиск на ход (.84, Q4c): кэш по (запрос, домен) и предел числа поисков на ход.
  * В .83 одна реплика давала ~27 поисков: план, `site:`-обогащение, проверка сайтов строк, повтор
@@ -22,8 +24,11 @@ const TURNS_KEPT = 8;
 type SearchHost = Parameters<typeof runAuditedWebSearch>[0];
 type SearchContext = Parameters<typeof runAuditedWebSearch>[1];
 type AuditedOptions = NonNullable<Parameters<typeof runAuditedWebSearch>[3]>;
-/** Опции поиска; `optional` - второстепенный запрос (реквизиты, контакты): отсекается первым. */
-type SearchOptions = AuditedOptions & { optional?: boolean };
+/**
+ * Опции поиска; `optional` - второстепенный запрос (реквизиты, контакты): отсекается первым;
+ * `wide` - плановый запрос F20 (F25): просит у поиска полную выдачу, если сервис её умеет.
+ */
+type SearchOptions = AuditedOptions & { optional?: boolean; wide?: boolean };
 
 /** Сколько поисков хода оставлено основным запросам: второстепенные до этого порога. */
 export const WEB_SEARCHES_RESERVED_FOR_MAIN = 6;
@@ -79,7 +84,12 @@ export async function runTurnWebSearch(
 ): Promise<AuditedWebSearchOutcome> {
   const state = stateOf(host, context);
   const key = keyOf(query, options);
-  const limit = options.limit ?? Number.POSITIVE_INFINITY;
+  // Широкий запрос: только плановый, без `site:`-домена и когда сервис умеет полную выдачу.
+  const wideGroups =
+    options.wide === true && options.siteDomain === undefined && isWideWebSearch(host.web)
+      ? host.web.groups
+      : 0;
+  const limit = wideGroups > 0 ? wideGroups : (options.limit ?? Number.POSITIVE_INFINITY);
   const cached = state.cache.get(key);
   if (cached !== undefined && cached.limit >= limit) {
     const outcome = await cached.outcome;
@@ -96,8 +106,11 @@ export async function runTurnWebSearch(
   }
   // Списывается до await: параллельные шаги не превысят предел хода.
   state.done += 1;
-  const { optional: _optional, ...audited } = options;
-  const outcome = runAuditedWebSearch(host, context, query, audited);
+  const { optional: _optional, wide: _wide, ...audited } = options;
+  const outcome =
+    wideGroups > 0
+      ? runWide(host, context, query, audited, wideGroups)
+      : runAuditedWebSearch(host, context, query, audited);
   state.cache.set(key, { limit, outcome });
   try {
     return await outcome;
@@ -106,4 +119,18 @@ export async function runTurnWebSearch(
     state.cache.delete(key);
     throw error;
   }
+}
+
+/** Широкий вызов: тот же аудированный поиск, но с полным списком хитов вместо десяти. */
+async function runWide(
+  host: SearchHost,
+  context: SearchContext,
+  query: string,
+  options: AuditedOptions,
+  groups: number,
+): Promise<AuditedWebSearchOutcome> {
+  const { value, hits } = await runWideSearch(groups, () =>
+    runAuditedWebSearch(host, context, query, options),
+  );
+  return hits === null ? value : { ...value, hits };
 }

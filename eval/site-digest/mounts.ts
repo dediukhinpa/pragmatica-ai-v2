@@ -390,6 +390,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/main-warehouses.ts',
   'src/web-budget.ts',
   'src/web-search-turn.ts',
+  'src/wide-web-search.ts',
 ];
 
 /** Корень проекта в образе app. */
