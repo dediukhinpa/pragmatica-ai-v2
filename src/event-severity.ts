@@ -66,6 +66,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   candidate_verdict_summary: 'info',
   // E26: запись о модели оценки кривая, берётся ORDER_CALC_MODEL.
   candidate_verdict_model_invalid: 'info',
+  // .84 F1: повтор оценки сильной моделью перенёс «похожих» - обычный ход, не сбой.
+  candidate_verdict_recheck_similar_moved: 'info',
+  // .84 F3: смысловой поиск поставщиков не сработал, подбор идёт по словам (деградация).
+  supplier_semantic_degraded: 'warning',
   // E7: настройка главных складов не записана при установке.
   main_stock_suppliers_missing: 'info',
   shortlist_paging_card_lookup_failed: 'warning',
