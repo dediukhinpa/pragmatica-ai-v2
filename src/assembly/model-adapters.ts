@@ -1,4 +1,5 @@
 import type { ModelGateway, PlatformServices } from '@business-ai/core';
+import { ModelIntakeVerifier } from '../intake-verify';
 import type { ProductionConfig } from '@business-ai/core/compose';
 import type { OrderCalcDeps } from '../agents/order-calc';
 import type { IndustrySitesSettings } from '../agents/order-calc/deps';
@@ -257,6 +258,8 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
       orderCalcModel,
       { strip: services.webPagePiiStrip, setting: verdictModelSetting, recheck: true },
     );
+    // .85 (F21): проверяющий заявку - тот же маршрут и та же запись модели, что у повтора.
+    orderCalc.intakeVerifier = new ModelIntakeVerifier(pageModels, orderCalc.candidateVerdictRecheck);
     orderCalc.priceRelevanceRoute = 'direct';
     return;
   }
@@ -268,6 +271,7 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
     setting: verdictModelSetting,
     recheck: true,
   });
+  orderCalc.intakeVerifier = new ModelIntakeVerifier(models, orderCalc.candidateVerdictRecheck);
   orderCalc.priceRelevanceRoute = 'main';
 }
 
