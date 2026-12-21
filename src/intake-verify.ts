@@ -18,7 +18,13 @@ import { answerTokenCeiling } from './kit/domain/model-answer';
 import { COMPANY_CONTEXT } from './kit/domain/company-context';
 import type { PurchaseRequest } from './kit/domain/models';
 import type { CandidateVerdictChecker } from './kit/ports/candidate-verdict';
-import { DROPPABLE_FLAGS, patchSize, type IntakePatch } from './intake-verify-patch';
+import {
+  DROPPABLE_FLAGS,
+  normalizedFragment,
+  patchSize,
+  requirementFragments,
+  type IntakePatch,
+} from './intake-verify-patch';
 
 /** Тред вызова (потолок вывода берётся из запроса). */
 export const INTAKE_VERIFY_THREAD_ID = 'intake-verify';
@@ -28,6 +34,7 @@ export const INTAKE_VERIFY_TIMEOUT_MS = 20_000;
 export const INTAKE_VERIFY_APPLIED_EVENT = 'intake_verify_applied';
 export const INTAKE_VERIFY_FAILED_EVENT = 'intake_verify_failed';
 export const INTAKE_VERIFY_SKIPPED_EVENT = 'intake_verify_skipped';
+export const INTAKE_VERIFY_DROP_IGNORED_EVENT = 'intake_verify_drop_ignored';
 export const INTAKE_VERIFY_MISMATCH_EVENT = 'intake_verify_link_mismatch';
 /** Оценка ответа в токенах: короткий JSON; рассуждение сильной модели берёт запас. */
 const ANSWER_ESTIMATE_TOKENS = 400;
@@ -95,9 +102,8 @@ export const INTAKE_VERIFY_SYSTEM_PROMPT = [
   '  volumesMl: объёмы в миллилитрах; maxPrice: предельная цена за единицу числом; city и',
   '  cityOnly: город и «только в нём»; quantity: тираж. Заполняй только то, что сотрудник',
   '  назвал, а в заявке нет или записано иначе; остальное null.',
-  '- dropRequirements: фрагменты из заявки (дословно) для снятия как выдуманные.',
-  '  dropFlags: признаки заявки, которых сотрудник не просил (madeToOrderOnly, webOnly,',
-  '  cityOnly, makerAsk).',
+  '- dropRequirements: целые фрагменты требований заявки (между запятыми, дословно), которых',
+  '  сотрудник не говорил. dropFlags: всегда пустой список.',
   'Ничего не выдумывай: не уверен - пусто или null. Придирайся только к расхождению со словами',
   'сотрудника, а не к стилю.',
 ].join('\n');
@@ -188,11 +194,14 @@ export function groundedPatch(verdict: IntakeVerdict, input: IntakeVerifyInput):
     (ml) => has(ml) || has(ml / ML_IN_LITER),
   );
   const city = raw.city !== null && quotedIn(raw.city, text) !== null ? raw.city : undefined;
-  const existing = input.request.items.flatMap((item) => item.requirements ?? []).join(';');
-  const drop = raw.dropRequirements.filter(
-    (part) => part.trim() !== '' && existing.toLowerCase().includes(part.trim().toLowerCase()),
+  // Фрагмент снимается, только если он целиком равен одному фрагменту требований заявки и
+  // сотрудник его не говорил: иначе правка отбрасывается.
+  const fragments = new Set(
+    input.request.items.flatMap((item) => requirementFragments(item.requirements)),
   );
-  const flags = raw.dropFlags.filter((flag) => quotedFlagUnsaid(flag, input));
+  const drop = raw.dropRequirements.filter(
+    (part) => fragments.has(normalizedFragment(part)) && quotedIn(part, text) === null,
+  );
   return {
     ...(colors.length === 0 ? {} : { colors }),
     ...(volumes.length === 0 ? {} : { volumesMl: volumes }),
@@ -205,18 +214,7 @@ export function groundedPatch(verdict: IntakeVerdict, input: IntakeVerifyInput):
       ? { quantity: raw.quantity }
       : {}),
     ...(drop.length === 0 ? {} : { dropRequirements: drop }),
-    ...(flags.length === 0 ? {} : { dropFlags: flags }),
   };
-}
-
-/** Признак можно снять, если он реально стоит в заявке (снимать нечего - правки нет). */
-function quotedFlagUnsaid(
-  flag: IntakeVerdict['patch']['dropFlags'][number],
-  input: IntakeVerifyInput,
-): boolean {
-  return input.request.items.some((item) =>
-    flag === 'makerAsk' ? item.makerAsk === true : item.criteria?.[flag] !== undefined,
-  );
 }
 
 /** Число правок набора (для журнала). */
