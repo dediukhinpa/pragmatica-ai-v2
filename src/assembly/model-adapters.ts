@@ -22,6 +22,10 @@ import {
   ModelContractOfferKindChecker,
 } from '../kit/adapters/litellm/contract-offer-kind-model';
 import {
+  CANDIDATE_VERDICT_THREAD_ID,
+  ModelCandidateVerdictChecker,
+} from '../kit/adapters/litellm/candidate-verdict-model';
+import {
   ModelPriceRelevanceChecker,
   PRICE_RELEVANCE_THREAD_ID,
 } from '../kit/adapters/litellm/price-relevance-model';
@@ -165,6 +169,11 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
     PRICE_RELEVANCE_THREAD_ID,
     project.PRICE_RELEVANCE_ENABLED === 'true' ? project.PRICE_RELEVANCE_TEMPERATURE : undefined,
   );
+  // Оценка кандидатов (.83): тот же флаг, тот же маршрут и та же температура, что у проверки строк.
+  setThreadTemperature(
+    CANDIDATE_VERDICT_THREAD_ID,
+    project.PRICE_RELEVANCE_ENABLED === 'true' ? project.PRICE_RELEVANCE_TEMPERATURE : undefined,
+  );
   // Подбор контрактных предложений по виду (patch-145): без переменной - только правило слов,
   // запросов треда нет и температура ему не ставится.
   const offerKind = project.CONTRACT_OFFER_KIND_MATCH === 'true';
@@ -233,10 +242,14 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
     orderCalc.priceRelevance = new ModelPriceRelevanceChecker(pageModels, orderCalcModel, {
       strip: services.webPagePiiStrip,
     });
+    orderCalc.candidateVerdict = new ModelCandidateVerdictChecker(pageModels, orderCalcModel, {
+      strip: services.webPagePiiStrip,
+    });
     orderCalc.priceRelevanceRoute = 'direct';
     return;
   }
   orderCalc.priceRelevance = new ModelPriceRelevanceChecker(models, orderCalcModel);
+  orderCalc.candidateVerdict = new ModelCandidateVerdictChecker(models, orderCalcModel);
   orderCalc.priceRelevanceRoute = 'main';
 }
 
