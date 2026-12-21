@@ -114,7 +114,7 @@ describe('F20: составитель запросов на сильной мо�
       max: STRONG_MAX,
     }));
     await searchWeb.execute({ requestId: REQUEST_ID }, world.deps, employeeContext());
-    const sent = world.searches.map((search) => String(search.query ?? search));
+    const sent = world.searches.map((search) => String(search));
     expect(sent.filter((query) => query.includes('блокнот'))).toHaveLength(STRONG_MAX);
     expect(world.searches.length).toBeLessThanOrEqual(WEB_SEARCHES_PER_TURN_MAX);
   });
