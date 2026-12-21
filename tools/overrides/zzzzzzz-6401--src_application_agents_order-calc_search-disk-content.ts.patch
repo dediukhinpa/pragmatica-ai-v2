@@ -1,0 +1,46 @@
+--- src/application/agents/order-calc/search-disk-content.ts
++++ src/application/agents/order-calc/search-disk-content.ts
+@@ -37,7 +37,13 @@
+  */
+ const SECTION_EXTRA_TOTAL_CHARS = 2400;
+ /** Сколько файлов по имени и пути добавляется к содержимому. */
+-const NAME_MATCH_MAX = 5;
++const NAME_MATCH_MAX = 12;
++/**
++ * Слово запроса, которое есть в стольких путях диска или меньше, называет конкретный товар:
++ * файл с ним попадает в ответ и при одном совпавшем слове («Прайс на связки» в папке
++ * «Паракорды обвесы»).
++ */
++const RARE_STEM_MAX_PATHS = 30;
+ /** Отрывок с ПДн или токенами в ответ не идёт (как запросы во внешние сервисы). */
+ const SNIPPET_HIDDEN = '[отрывок скрыт: в нём персональные данные или токены]';
+ /** Расширение файла: отличает файл диска от заметки базы. */
+@@ -152,19 +158,22 @@
+     .map((path) => ({ path, text: normalizeFileText(path).replaceAll('ъ', 'ь') }));
+   // D35: слово, которое есть в малой доле путей («обвесы»), весомее общего («изготовление»):
+   // иначе общие слова вытесняют файлы по самому товару из пяти мест.
++  const counts = new Map(
++    stems.map((stem) => [stem, folded.filter((item) => item.text.includes(stem)).length] as const),
++  );
+   const weight = new Map(
+-    stems.map((stem) => {
+-      const count = folded.filter((item) => item.text.includes(stem)).length;
+-      return [stem, Math.log((folded.length + 1) / (count + 1))] as const;
+-    }),
++    stems.map(
++      (stem) => [stem, Math.log((folded.length + 1) / ((counts.get(stem) ?? 0) + 1))] as const,
++    ),
+   );
+   return folded
+     .map(({ path, text }) => {
+       const matched = stems.filter((stem) => text.includes(stem));
++      const rare = matched.some((stem) => (counts.get(stem) ?? 0) <= RARE_STEM_MAX_PATHS);
+       const score = matched.reduce((sum, stem) => sum + (weight.get(stem) ?? 0), 0);
+-      return { path, hits: matched.length, score };
++      return { path, hits: matched.length, score, rare };
+     })
+-    .filter((item) => item.hits >= need)
++    .filter((item) => item.hits >= need || item.rare)
+     .sort((a, b) => b.score - a.score || a.path.length - b.path.length)
+     .slice(0, NAME_MATCH_MAX)
+     .map((item) => item.path);
