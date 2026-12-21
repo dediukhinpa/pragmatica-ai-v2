@@ -198,3 +198,26 @@ describe('ключ памяти и слияние (G6, G7)', () => {
     expect(checker.calls.length).toBe(2);
   });
 });
+
+describe('память для вердиктов страниц сайтов', () => {
+  test('rememberVerdict и recallVerdict: запись, чтение, срок, сбой не пишется', async () => {
+    const { recallVerdict, rememberVerdict } = await import('../../src/candidate-verdict');
+    const { deps } = setup(undefined);
+    const position = { subject: 'лампа', traits: ['белый цвет'], request: 'нужны лампы' };
+    const text = 'https://example.test/lamp Лампа настольная 5 Вт';
+    const verdict = {
+      verdict: 'same' as const,
+      quote: 'Лампа настольная',
+      source: 'site' as const,
+    };
+    expect(await rememberVerdict(deps.state, position, text, verdict, START)).toBe(true);
+    const got = await recallVerdict(deps.state, position, text, START);
+    expect(got?.verdict).toBe('same');
+    expect(got?.source).toBe('memory');
+    expect(await recallVerdict(deps.state, position, text, new Date(START.getTime() + 31 * DAY_MS)))
+      .toBeUndefined();
+    expect(await rememberVerdict(
+      deps.state, position, 'другой', { verdict: 'unknown', source: 'failure' }, START,
+    )).toBe(false);
+  });
+});

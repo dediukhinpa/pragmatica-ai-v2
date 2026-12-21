@@ -307,6 +307,71 @@ async function loadMemory(state: WorkflowStateStore, posHash: string): Promise<M
   }
 }
 
+/**
+ * Слияние записи памяти (G6): перечитать запись перед записью, чужие свежие вердикты не
+ * затираются, просроченные чистятся. `false` - запись не удалась (не ошибка подбора).
+ */
+async function mergeMemory(
+  state: WorkflowStateStore,
+  posHash: string,
+  known: MemoryRecord,
+  entries: ReadonlyMap<string, MemoryRecord[string]>,
+  now: Date,
+): Promise<boolean> {
+  const record: MemoryRecord = {};
+  const current = await loadMemory(state, posHash);
+  for (const [hash, stored] of Object.entries({ ...known, ...current })) {
+    if (isFresh(stored.at, now)) record[hash] = stored;
+  }
+  for (const [hash, stored] of entries) record[hash] = stored;
+  try {
+    await writeState(state, VERDICT_MEMORY_NAMESPACE, `${VERDICT_KEY_PREFIX}${posHash}`, record);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Вердикт, взятый из памяти: свежий вердикт по позиции (предмет, признаки, фраза) и тексту
+ * кандидата; нет или просрочен - `undefined`. Для вердиктов страниц сайтов (текст = адрес и
+ * предложение), которые даёт вызов извлечения, а не пачка.
+ */
+export async function recallVerdict(
+  state: WorkflowStateStore,
+  position: { subject: string; traits: readonly string[]; request?: string | undefined },
+  text: string,
+  now: Date,
+): Promise<CandidateVerdict | undefined> {
+  const memory = await loadMemory(
+    state,
+    positionHashOf(position.subject, position.traits, position.request),
+  );
+  const stored = memory[textHashOf(text)];
+  if (stored === undefined || !isFresh(stored.at, now)) return undefined;
+  const { at: _at, ...body } = stored;
+  return { ...body, source: 'memory' };
+}
+
+/** Записать вердикт в память (слиянием). Сбой не вердикт: `source: 'failure'` не пишется. */
+export async function rememberVerdict(
+  state: WorkflowStateStore,
+  position: { subject: string; traits: readonly string[]; request?: string | undefined },
+  text: string,
+  verdict: CandidateVerdict,
+  now: Date,
+): Promise<boolean> {
+  if (verdict.source === 'failure') return false;
+  const { source: _source, ...body } = verdict;
+  return mergeMemory(
+    state,
+    positionHashOf(position.subject, position.traits, position.request),
+    {},
+    new Map([[textHashOf(text), { ...body, at: now.toISOString() }]]),
+    now,
+  );
+}
+
 const isFresh = (at: string, now: Date): boolean => {
   const time = Date.parse(at);
   return Number.isFinite(time) && now.getTime() - time < VERDICT_MEMORY_DAYS * MS_PER_DAY;
@@ -473,23 +538,14 @@ export async function evaluateCandidates(
   // Память: только разобранные и проверенные вердикты (не сбой); просроченные чистятся.
   for (const [index, entries] of fresh.entries()) {
     if (entries.size === 0) continue;
-    // G6: слияние - перечитать запись перед записью, чужие свежие вердикты не затираются.
-    const record: MemoryRecord = {};
-    const current = await loadMemory(deps.state, posHashes[index] ?? '');
-    for (const [hash, stored] of Object.entries({ ...(memories[index] ?? {}), ...current })) {
-      if (isFresh(stored.at, now)) record[hash] = stored;
-    }
-    for (const [hash, stored] of entries) record[hash] = stored;
-    try {
-      await writeState(
-        deps.state,
-        VERDICT_MEMORY_NAMESPACE,
-        `${VERDICT_KEY_PREFIX}${posHashes[index] ?? ''}`,
-        record,
-      );
-    } catch {
-      deps.log?.('candidate_verdict_memory_failed', {});
-    }
+    const stored = await mergeMemory(
+      deps.state,
+      posHashes[index] ?? '',
+      memories[index] ?? {},
+      entries,
+      now,
+    );
+    if (!stored) deps.log?.('candidate_verdict_memory_failed', {});
   }
   for (const map of verdicts) {
     for (const verdict of map.values()) {
