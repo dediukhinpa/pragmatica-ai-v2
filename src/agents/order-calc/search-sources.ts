@@ -62,8 +62,8 @@ import {
   type PriceProposal,
 } from '../prices/price-proposals';
 import { rateSupplierCards, type CardRating } from './supplier-rating';
+import { traitsOfItem } from '../../candidate-verdict-apply';
 import {
-  itemTraitsOf,
   markWebFields,
   planRetryWebQueries,
   planWebQueries,
@@ -2384,7 +2384,7 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
           request.items.map((item) => ({
             name: item.name,
             requirements: requirementsForModel(item.requirements) ?? '',
-            traits: itemTraitsOf(item),
+            traits: traitsOfItem(item),
           })),
         );
         // .83: «тот же / похожий / чужой» по странице даёт вердикт извлечения (`siteVerdict`), а

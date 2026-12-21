@@ -85,10 +85,10 @@ import {
   enrichWithinReserve,
   withWebDetails,
 } from './agents/order-calc/web-details';
+import { traitsOfItem } from './candidate-verdict-apply';
 import { searchChannelMore } from './agents/order-calc/telegram-source';
 import { refineWebHits } from './agents/order-calc/web-hits';
 import {
-  itemTraitsOf,
   markWebFields,
   planWebQueries,
   type WebFound,
@@ -818,7 +818,7 @@ async function enrichWebEntries(
     items.map((item) => ({
       name: item.name,
       requirements: requirementsForModel(item.requirements) ?? '',
-      traits: itemTraitsOf(item),
+      traits: traitsOfItem(item),
     })),
     SHORTLIST_TIME_RESERVE_MS,
   );
