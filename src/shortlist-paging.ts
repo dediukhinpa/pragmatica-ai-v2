@@ -52,6 +52,7 @@ import {
   showSuppliers,
   siteBlockedNotes,
   uncheckedNotes,
+  unknownVerdictLines,
 } from './agents/order-calc/shortlist-message';
 import {
   offeringRequestOf,
@@ -85,7 +86,12 @@ import {
   enrichWithinReserve,
   withWebDetails,
 } from './agents/order-calc/web-details';
-import { traitsOfItem } from './candidate-verdict-apply';
+import {
+  applyCandidateVerdicts,
+  judgeSiteProducts,
+  requestPhrasesOf,
+  traitsOfItem,
+} from './candidate-verdict-apply';
 import { searchChannelMore } from './agents/order-calc/telegram-source';
 import { refineWebHits } from './agents/order-calc/web-hits';
 import {
@@ -905,6 +911,33 @@ async function buildPage(work: Work): Promise<PageBuild> {
   }
   const request = work.request;
   const signal = reserveSignal(work.deps.clock, work.context);
+  // .83: следующие страницы показывают только оценённых кандидатов - те же вердикты, что у
+  // первой выдачи (память делает повторную оценку дешёвой): чужие не показываются, не
+  // определённые идут ниже.
+  const verdictDeps = {
+    checker: work.deps.candidateVerdict,
+    state: work.deps.state,
+    clock: work.deps.clock,
+    log: work.deps.log,
+    signal,
+    budget: { used: 0 },
+  };
+  const phrases = await requestPhrasesOf(work.deps.state, work.context.threadId, request);
+  if (merged.pool !== undefined) {
+    const judged = await applyCandidateVerdicts(
+      verdictDeps,
+      request,
+      merged.pool,
+      new Set(),
+      phrases,
+    );
+    const keptIds = new Set(judged.entries.map((entry) => entry.supplierId));
+    merged = {
+      ...merged,
+      entries: merged.entries.filter((entry) => keptIds.has(entry.supplierId)),
+      pool: judged.entries.length === 0 ? undefined : judged.entries,
+    };
+  }
   // Виды поставщиков пула - до отбора, как у первой выдачи: места достаются нужному виду.
   const pool = merged.pool === undefined ? undefined : await withPoolKinds(work.deps, merged.pool);
   const ordered =
@@ -936,7 +969,12 @@ async function buildPage(work: Work): Promise<PageBuild> {
     await enrichWithinReserve(work.deps, work.context, withWeb),
   );
   const profiled = await withSupplierProfiles(work.deps, checked, wanted, work.context.signal);
-  const enriched = await withWebDetails(work.deps, work.context, profiled, wanted);
+  const enriched = await judgeSiteProducts(
+    verdictDeps,
+    request,
+    await withWebDetails(work.deps, work.context, profiled, wanted),
+    phrases,
+  );
   const located = regroupByLocation(enriched, work.locations, work.supplyKind).map((entry) => {
     const group = work.locations.length === 0 ? undefined : assignedLocation(entry, work.locations);
     return group === undefined ? entry : { ...entry, locationGroup: group };
@@ -1045,6 +1083,8 @@ async function pageMessage(
     ...hiddenNotesOf(proposal),
     `Следующие поставщики: №${offset + 1}–${offset + page.length} (страница ${pageNumber}).`,
     `Из базы знаний: ${fromBase},${telegramPart} из интернета: ${fromWeb}.`,
+    // E9: строки без определённого вердикта стоят ниже, и об этом сказано на странице.
+    ...unknownVerdictLines({ ...proposal, entries: [...page] }),
   ];
   const shown = showSuppliers(page, offset, isXlsxPlanned(deps), proposal.supplyKind?.kind);
   // Пустая строка после шапки и между поставщиками: по ней портал режет длинный текст.

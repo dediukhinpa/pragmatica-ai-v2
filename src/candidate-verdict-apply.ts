@@ -6,6 +6,7 @@ import {
   VERDICT_RANK_FOREIGN,
   evaluateCandidates,
   normalizeVerdictText,
+  verdictKeyOf,
   verdictRankOf,
   type CandidateVerdict,
   type VerdictRequestPosition,
@@ -139,6 +140,28 @@ const hostOf = (site: string | undefined): string | undefined => {
 };
 
 /**
+ * Устойчивая часть контекста (G9): источник, поставщик (название и файл прайса) и категории.
+ * Входит в ключ дедупа и памяти. Цена, соседние строки и город не входят: прайс обновляется,
+ * а вердикт про товар поставщика остаётся.
+ */
+export function stableOf(entry: ShortlistEntry | undefined, text: string): string | undefined {
+  if (entry === undefined) return undefined;
+  const own = text.trim();
+  const found = SAMPLE_KINDS.flatMap((kind) =>
+    (entry[kind] ?? []).map((sample) => ({ kind, sample })),
+  ).find(({ sample }) => (sample.offer ?? '').trim() === own);
+  const source =
+    found === undefined
+      ? 'карточка'
+      : found.sample.fromTelegram === true
+        ? 'канал'
+        : found.kind === 'webPrices'
+          ? 'сайт'
+          : 'прайс';
+  return [source, entry.name, found?.sample.priceFile ?? '', entry.specialization ?? ''].join('|');
+}
+
+/**
  * Контекст кандидата (E16, E17): факты из данных - источник (прайс, карточка, сайт, канал),
  * файл прайса, 2-3 категории поставщика, 2-3 соседние строки, домен, город, вид поставщика,
  * цена. Без контактов и названий поставщика, до `VERDICT_CTX_MAX_CHARS` знаков. Цитата из него
@@ -260,6 +283,9 @@ export async function applyCandidateVerdicts(
   const collected = requestPositions.map((position, index) => ({
     ...position,
     texts: perEntry.flatMap((texts) => texts[index] ?? []),
+    stables: perEntry.flatMap((texts, entryIndex) =>
+      (texts[index] ?? []).map((text) => stableOf(entries[entryIndex], text)),
+    ),
     // E16: контекст строки - специализация поставщика (не цитируется), предметы других позиций.
     contexts: perEntry.flatMap((texts, entryIndex) =>
       (texts[index] ?? []).map((text) => contextOf(entries[entryIndex], text)),
@@ -269,8 +295,12 @@ export async function applyCandidateVerdicts(
     ),
   }));
   const run = await evaluateCandidates(deps, collected);
-  const verdictOf = (position: number, text: string): CandidateVerdict | undefined =>
-    run.verdicts[position]?.get(normalizeVerdictText(text));
+  const verdictOf = (
+    position: number,
+    text: string,
+    entry: ShortlistEntry,
+  ): CandidateVerdict | undefined =>
+    run.verdicts[position]?.get(verdictKeyOf(text, stableOf(entry, text)));
   let foreign = 0;
   let notEvaluated = 0;
   const result: ShortlistEntry[] = [];
@@ -283,7 +313,7 @@ export async function applyCandidateVerdicts(
       if (offer === '') return undefined;
       return bestOf(
         positionsOfSample(names, sample.item).flatMap((index) => {
-          const verdict = verdictOf(index, offer);
+          const verdict = verdictOf(index, offer, entry);
           return verdict === undefined ? [] : [verdict];
         }),
       );
@@ -310,7 +340,7 @@ export async function applyCandidateVerdicts(
       rowVerdicts.length > 0
         ? []
         : own.flatMap((text) => {
-            const verdict = verdictOf(index, text);
+            const verdict = verdictOf(index, text, entry);
             return verdict === undefined ? [] : [verdict];
           }),
     );
@@ -337,8 +367,8 @@ export async function applyCandidateVerdicts(
     const wantedRank = verdictRankOf(updated);
     const marks = texts.flatMap((own, index) =>
       own.flatMap((text) => {
-        const verdict = verdictOf(index, text);
-        const mark = run.order[index]?.get(normalizeVerdictText(text));
+        const verdict = verdictOf(index, text, entry);
+        const mark = run.order[index]?.get(verdictKeyOf(text, stableOf(entry, text)));
         return verdict !== undefined && mark !== undefined &&
           verdictRankOf({ verdict }) === wantedRank
           ? [mark]
@@ -353,6 +383,77 @@ export async function applyCandidateVerdicts(
     result.push(updated);
   });
   return { entries: result, foreign, notEvaluated, run };
+}
+
+/**
+ * Карточки товара, найденные на сайте поставщика после основной оценки (`webDetails` вида
+ * `product`, без модели): их текст - кандидат второй пачки в пределах общего числа вызовов.
+ * Чужая карточка (foreign) из строки убирается; тот же или похожий товар поднимает вердикт
+ * строки, если у неё вердикт хуже (нет, unknown). Нет вердикта (вызовы исчерпаны, сбой) -
+ * карточка остаётся как есть, вердикт строки не меняется: unknown и так ниже.
+ */
+export async function judgeSiteProducts(
+  deps: VerdictRunDeps,
+  request: PurchaseRequest | null,
+  entries: readonly ShortlistEntry[],
+  phrases: ReadonlyArray<string | undefined> = [],
+): Promise<ShortlistEntry[]> {
+  const found = entries.flatMap((entry) =>
+    (entry.webDetails ?? []).filter((detail) => detail.kind === 'product'),
+  );
+  if (found.length === 0) return [...entries];
+  const positions = verdictPositionsOf(request);
+  const requestPositions: VerdictRequestPosition[] =
+    positions.length === 0
+      ? [{ subject: '', traits: [], texts: [] }]
+      : positions.map((position, index) => ({
+          subject: position.subject,
+          traits: position.traits,
+          request: phrases[index],
+          texts: [],
+        }));
+  const texts = [...new Set(found.map((detail) => detail.quote))];
+  const run = await evaluateCandidates(
+    deps,
+    requestPositions.map((position, index) => ({
+      ...position,
+      texts,
+      contexts: texts.map(() => 'источник: сайт поставщика, карточка товара'),
+      others: requestPositions.flatMap((other, at) =>
+        at === index || other.subject === '' ? [] : [other.subject],
+      ),
+    })),
+  );
+  const bestFor = (quote: string): CandidateVerdict | undefined =>
+    bestOf(
+      run.verdicts.flatMap((map) => {
+        const verdict = map.get(normalizeVerdictText(quote));
+        return verdict === undefined ? [] : [verdict];
+      }),
+    );
+  return entries.map((entry) => {
+    const details = entry.webDetails;
+    if (details === undefined || !details.some((detail) => detail.kind === 'product')) {
+      return entry;
+    }
+    const kept = details.filter((detail) => {
+      if (detail.kind !== 'product') return true;
+      return bestFor(detail.quote)?.verdict !== 'foreign';
+    });
+    const verdicts = details.flatMap((detail) => {
+      const verdict = detail.kind === 'product' ? bestFor(detail.quote) : undefined;
+      return verdict === undefined || verdict.verdict === 'foreign' ? [] : [verdict];
+    });
+    const sitePart = bestOf(verdicts);
+    const better =
+      sitePart !== undefined &&
+      verdictRankOf({ verdict: sitePart }) < verdictRankOf({ verdict: entry.verdict });
+    return {
+      ...entry,
+      webDetails: kept,
+      ...(better ? { verdict: sitePart } : {}),
+    };
+  });
 }
 
 /** Пометки строки по вердикту: `similar` и причина отличия (показ берёт их из строки). */
