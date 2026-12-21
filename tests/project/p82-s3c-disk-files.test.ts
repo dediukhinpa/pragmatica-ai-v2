@@ -142,9 +142,11 @@ describe('кнопки: по файлу из каждой папки, новей
   ] as const;
 
   test('четыре файла одной фирмы не отнимают кнопки у других', async () => {
-    let age = 0;
+    // D35: новейший - по дате файла; в папке фирмы чем новее год в имени, тем свежее файл.
     for (const [folder, names] of MAKERS) {
-      for (const name of names) await put(`produkciya/Ежедневники/${folder}/${name}`, age++);
+      for (const [at, name] of names.entries()) {
+        await put(`produkciya/Ежедневники/${folder}/${name}`, names.length - at);
+      }
     }
     const deps = await setup();
     await findSupplierFiles.execute({ query: 'ежедневники презентация', limit: 20 }, deps, ctx());
@@ -160,15 +162,13 @@ describe('кнопки: по файлу из каждой папки, новей
     expect(labels.some((label) => label.startsWith('Презентация ежедневники 2026'))).toBe(true);
   });
 
-  test('внутри папки новейший: год в имени, при равных - дата файла', async () => {
+  test('версии одного документа: новейший по дате файла, а не по году в имени', async () => {
     await put('produkciya/Ежедневники/А/Презентация 2025.pdf', 0);
     await put('produkciya/Ежедневники/А/Презентация 2027.pdf', 30);
-    await put('produkciya/Ежедневники/Б/Презентация старая.pdf', 40);
-    await put('produkciya/Ежедневники/Б/Презентация новая.pdf', 1);
     const deps = await setup();
     await findSupplierFiles.execute({ query: 'ежедневники презентация', limit: 20 }, deps, ctx());
     const labels = buttonsOf(deps)?.buttons?.map((button) => button.label) ?? [];
-    expect(labels.slice(0, 2).sort()).toEqual(['Презентация 2027.pdf', 'Презентация новая.pdf']);
+    expect(labels[0]).toBe('Презентация 2025.pdf');
   });
 });
 
