@@ -149,32 +149,54 @@ function newestYearOf(path: string): number {
   return years.length === 0 ? 0 : Math.max(...years);
 }
 
+/** Копия и номер копии в имени: «(1)», «- копия», «copy». */
+const COPY_MARK = /\(\d+\)|(?<!\p{L})(?:копия|copy)(?!\p{L})/giu;
+
 /**
- * Порядок файлов для кнопок (R20, S10): сначала по одному файлу из каждой папки (папка =
- * поставщик или раздел), в папке - новейший (год в имени, затем дата файла, затем порядок
- * результата); потом остальные в прежнем порядке. Так четыре года одной фирмы не отнимают
- * кнопки у других фирм. Состав файлов не меняется, только порядок.
+ * Ключ версий одного документа: папка и имя без расширения, дат, чисел, пометок копии и
+ * знаков. «Прайс_25.09.2026» и «Прайс_12.10.2027» в одной папке - версии одного документа;
+ * «Прайс на связки» и «Каталог» - разные документы, даже если лежат рядом.
+ */
+function versionKey(path: string): string {
+  const name = diskFileName(path).replace(/\.[^./]{1,8}$/u, '');
+  const words = name
+    .toLowerCase()
+    .replace(COPY_MARK, ' ')
+    .replace(/[^\p{L}]+/gu, ' ')
+    .trim();
+  return `${path.split('/').slice(0, -1).join('/')}|${words}`;
+}
+
+/**
+ * Порядок файлов для кнопок (R20, S10, D35): сначала файлы в порядке результата, но из версий
+ * одного документа (см. `versionKey`) - только новейшая, остальные версии идут после. Новейшая
+ * определяется по дате файла; год в имени решает только при равной дате или без неё. Разные
+ * документы одной папки не отсекаются: нашёл поиск - получит кнопку. Состав файлов не меняется,
+ * только порядок.
  */
 export function orderForButtons(
   paths: readonly string[],
   mtimeOf: (path: string) => number,
 ): string[] {
-  const folders = new Map<string, string[]>();
+  const groups = new Map<string, string[]>();
   for (const path of paths) {
-    const folder = path.split('/').slice(0, -1).join('/');
-    folders.set(folder, [...(folders.get(folder) ?? []), path]);
+    const key = versionKey(path);
+    groups.set(key, [...(groups.get(key) ?? []), path]);
   }
-  const best = [...folders.values()].map(
-    (list) =>
-      [...list].sort(
-        (a, b) =>
-          newestYearOf(b) - newestYearOf(a) ||
-          mtimeOf(b) - mtimeOf(a) ||
-          paths.indexOf(a) - paths.indexOf(b),
-      )[0] ?? '',
+  const newest = (list: readonly string[]): string =>
+    [...list].sort(
+      (a, b) =>
+        mtimeOf(b) - mtimeOf(a) ||
+        newestYearOf(b) - newestYearOf(a) ||
+        paths.indexOf(a) - paths.indexOf(b),
+    )[0] ?? '';
+  const leaders = new Set(
+    [...groups.values()].map((list) => newest(list)),
   );
-  const first = new Set(best);
-  return [...best, ...paths.filter((path) => !first.has(path))];
+  return [
+    ...paths.filter((path) => leaders.has(path)),
+    ...paths.filter((path) => !leaders.has(path)),
+  ];
 }
 
 /** Идентификатор кнопки по идентификатору связи. */

@@ -8,6 +8,7 @@ import type { ShortlistProposal } from './kit/domain/shortlist';
 import {
   deliverDiskFile,
   diskFileButtonId,
+  diskFileName,
   isDeliverablePath,
   issueDiskFileLinks,
   orderForButtons,
@@ -105,12 +106,16 @@ export async function withDiskFileIds<F extends FoundFile, T extends { files: F[
   });
   if (send.buttonsEnabled === true) {
     // Файлов больше, чем кнопок: та же подсказка, что у кнопок шорт-листа.
-    const more = deliverable.length > issued.length;
+    const shown = new Set(issued.map((item) => item.path));
+    const rest = deliverable.filter((path) => !shown.has(path));
+    const more = rest.length > 0;
     await deps.chat
       .reply(
         context.threadId,
         {
-          text: more ? `${DISK_FILE_BUTTONS_TEXT}\n${DISK_FILE_MORE_HINT}` : DISK_FILE_BUTTONS_TEXT,
+          text: more
+            ? `${DISK_FILE_BUTTONS_TEXT}\n${DISK_FILE_MORE_HINT}\n${restLine(rest)}`
+            : DISK_FILE_BUTTONS_TEXT,
           buttons: issued.map((item) => ({ id: diskFileButtonId(item.id), label: item.name })),
         },
         `disk-file-buttons/${context.operationId}`,
@@ -118,6 +123,16 @@ export async function withDiskFileIds<F extends FoundFile, T extends { files: F[
       .catch(() => send.log?.('disk_file_buttons_failed', {}));
   }
   return { ...result, files };
+}
+
+/** Сколько названий файлов без кнопок перечисляется в подсказке. */
+const REST_NAMES_MAX = 8;
+
+/** «Ещё N файлов: имена» - файлы найденного, которым не хватило кнопок. */
+function restLine(rest: readonly string[]): string {
+  const names = rest.slice(0, REST_NAMES_MAX).map(diskFileName).join('; ');
+  const tail = rest.length > REST_NAMES_MAX ? '; ...' : '';
+  return `Ещё ${rest.length} файлов: ${names}${tail}`;
 }
 
 /** Что добавить под кнопками, когда файлов больше, чем кнопок (имена файлов видны в строках). */
