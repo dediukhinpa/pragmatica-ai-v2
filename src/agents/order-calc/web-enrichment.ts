@@ -6,6 +6,7 @@ import {
 import { leadTimeOrUndefined } from '../../kit/domain/lead-time';
 import type { MarketPriceSample } from '../../kit/domain/market-price';
 import {
+  extractWebPageFactsByCode,
   parseWebPageFacts,
   webContactsLine,
   type WebPageFacts,
@@ -584,7 +585,17 @@ export function applyWebFacts(
   found: readonly WebFound[],
   facts: Readonly<WebFacts>,
 ): SupplierCandidate[] {
-  return found.map(({ candidate, hit }) => ({ ...candidate, ...facts.get(hit.url) }));
+  return found.map(({ candidate, hit }) => {
+    const own = facts.get(hit.url);
+    // .84 (F15): город кандидата - из извлечения; нет его (сбой извлечения, кандидат вне бюджета
+    // обогащения) - из адреса «г. <город>» в заголовке и сниппете выдачи, разбором кода. Адреса
+    // нет - поля нет: строка честно «город не подтверждён», угадывания нет.
+    const city =
+      own?.city ??
+      candidate.city ??
+      parseWebPageFacts(extractWebPageFactsByCode([hit.title, hit.snippet], hit.url)).city;
+    return { ...candidate, ...own, ...(city === undefined ? {} : { city }) };
+  });
 }
 
 /**

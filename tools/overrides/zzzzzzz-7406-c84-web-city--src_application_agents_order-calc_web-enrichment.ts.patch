@@ -1,0 +1,30 @@
+--- src/application/agents/order-calc/web-enrichment.ts
++++ src/application/agents/order-calc/web-enrichment.ts
+@@ -1,7 +1,7 @@
+ import { SHORTLIST_MAX_SIZE, webFieldsOfCandidate, type SupplierCandidate } from '../../../domain/shortlist';
+ import { leadTimeOrUndefined } from '../../../domain/lead-time';
+ import type { MarketPriceSample } from '../../../domain/market-price';
+-import { parseWebPageFacts, webContactsLine, type WebPageFacts } from '../../../domain/web-candidate';
++import { extractWebPageFactsByCode, parseWebPageFacts, webContactsLine, type WebPageFacts } from '../../../domain/web-candidate';
+ import { registrableDomain } from '@business-ai/core';
+ import { type PurchaseRequest } from '../../../domain/models';
+ import { ModelAnswerError, modelAnswerLogFields } from '../../../domain/model-answer';
+@@ -568,7 +568,17 @@
+   found: readonly WebFound[],
+   facts: Readonly<WebFacts>,
+ ): SupplierCandidate[] {
+-  return found.map(({ candidate, hit }) => ({ ...candidate, ...facts.get(hit.url) }));
++  return found.map(({ candidate, hit }) => {
++    const own = facts.get(hit.url);
++    // .84 (F15): город кандидата - из извлечения; нет его (сбой извлечения, кандидат вне бюджета
++    // обогащения) - из адреса «г. <город>» в заголовке и сниппете выдачи, разбором кода. Адреса
++    // нет - поля нет: строка честно «город не подтверждён», угадывания нет.
++    const city =
++      own?.city ??
++      candidate.city ??
++      parseWebPageFacts(extractWebPageFactsByCode([hit.title, hit.snippet], hit.url)).city;
++    return { ...candidate, ...own, ...(city === undefined ? {} : { city }) };
++  });
+ }
+ 
+ /**
