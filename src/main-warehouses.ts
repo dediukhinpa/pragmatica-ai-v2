@@ -28,13 +28,25 @@ export function mainWarehouseIdsOf(raw: unknown): ReadonlySet<string> {
   return new Set(ids.slice(0, MAIN_STOCK_MAX_IDS));
 }
 
-/** Главные складские из настройки; нет записи или сбой чтения - пусто (поведение прежнее). */
+/** Событие журнала: настройка главных складов не записана или пуста (видно на бою). */
+export const MAIN_STOCK_MISSING_EVENT = 'main_stock_suppliers_missing';
+
+/**
+ * Главные складские из настройки; нет записи или сбой чтения - пусто (поведение прежнее).
+ * Пустая или отсутствующая настройка пишет одно событие в журнал за вызов (вызывают раз на
+ * подбор); сбой чтения не считается «не записали» и события не даёт.
+ */
 export async function loadMainWarehouseIds(
   store: MainStockStore | undefined,
+  log?: (event: string, data: Record<string, unknown>) => void,
 ): Promise<ReadonlySet<string>> {
   if (store === undefined) return new Set();
   try {
-    return mainWarehouseIdsOf(await store.get(MAIN_STOCK_NAMESPACE, MAIN_STOCK_KEY));
+    const ids = mainWarehouseIdsOf(await store.get(MAIN_STOCK_NAMESPACE, MAIN_STOCK_KEY));
+    if (ids.size === 0) {
+      log?.(MAIN_STOCK_MISSING_EVENT, { namespace: MAIN_STOCK_NAMESPACE, key: MAIN_STOCK_KEY });
+    }
+    return ids;
   } catch {
     return new Set();
   }
