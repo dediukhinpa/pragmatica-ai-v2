@@ -1,0 +1,425 @@
+import { describe, expect, test } from 'bun:test';
+import { FixedClock, MemoryWorkflowStateStore } from '@business-ai/adapters';
+import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
+import { loadProposal } from '../../src/agents/order-calc/state';
+import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
+import { showMoreSuppliers } from '../../src/shortlist-paging';
+import {
+  RECHECK_MAX_CALLS,
+  RECHECK_REASONING_TOKENS,
+  RECHECK_SAME_BELOW,
+  RECHECK_WEAK_AT_LEAST,
+  recheckVerdicts,
+} from '../../src/candidate-verdict-recheck';
+import {
+  VERDICT_BATCH_MAX,
+  evaluateCandidates,
+  positionHashOf,
+  textHashOf,
+  type VerdictRequestPosition,
+  type VerdictRun,
+} from '../../src/candidate-verdict';
+import {
+  ModelCandidateVerdictChecker,
+  candidateVerdictAnswerTokens,
+} from '../../src/kit/adapters/litellm/candidate-verdict-model';
+import type { CandidateVerdictChecker } from '../../src/kit/ports/candidate-verdict';
+import type { PurchaseRequest } from '../../src/kit/domain/models';
+import type { SupplierCard } from '../../src/kit/domain/supplier-card';
+import { CTX } from '../agents/support';
+import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
+import { StubCandidateVerdictChecker } from './candidate-verdict-stub';
+
+/** Повтор полного подбора сильной моделью (.84, F1). Данные вымышленные, слова общие. */
+const DATE = '2026-01-01';
+const RECHECK_NS = 'candidate-verdict:recheck-model';
+const STRONG_MODEL = 'strong-model';
+const SUPPLIERS = 14;
+const SHOWN = 10;
+const SAME_COUNT = 4;
+
+const card = (id: string, name: string): SupplierCard => ({
+  id,
+  name,
+  status: 'active',
+  contacts: [],
+  supplies: { categories: ['лампы настольные'], brands: [], regions: [] },
+  terms: {},
+  notes: [],
+});
+
+const idOf = (at: number): string => `s${String(at).padStart(2, '0')}`;
+const textOf = (at: number): string =>
+  at <= SAME_COUNT ? `Лампа настольная белая ${idOf(at)}` : `Светильник офисный ${idOf(at)}`;
+
+const mainVerdictOf = (text: string): string => (text.startsWith('Лампа') ? 'same' : 'similar');
+
+/** Ответ сильной модели по номеру поставщика в тексте. */
+const strongVerdictOf = (text: string): string => {
+  if (/s0[567]\b/u.test(text)) return 'foreign';
+  if (/s14\b/u.test(text)) return 'same';
+  return text.startsWith('Лампа') ? 'same' : 'similar';
+};
+
+interface GatewayStub {
+  complete(request: {
+    model: string;
+    maxTokens?: number;
+    messages: Array<{ role: string; content: string }>;
+  }): Promise<{ content: string; stopReason: string }>;
+  models: string[];
+  maxTokens: number[];
+  inputs: Array<{ positions: Array<{ candidates: Array<{ key: string; text: string }> }> }>;
+}
+
+/** Шлюз-заглушка с записанным ответом: вердикт по тексту кандидата из входа. */
+function gatewayStub(
+  verdictOf: (text: string) => string,
+  mode: 'ok' | 'throw' | 'garbage' | 'partial' | 'truncated' = 'ok',
+): GatewayStub {
+  const stub: GatewayStub = {
+    models: [],
+    maxTokens: [],
+    inputs: [],
+    async complete(request) {
+      stub.models.push(request.model);
+      stub.maxTokens.push(request.maxTokens ?? -1);
+      // Обрыв по потолку: ответ не дописан, `stopReason` - предел.
+      if (mode === 'truncated') {
+        return { content: '{"results":[{"key":"c1","verdict":"fore', stopReason: 'max_tokens' };
+      }
+      if (mode === 'throw') throw new Error('gateway down');
+      if (mode === 'garbage') return { content: 'это не json', stopReason: 'end_turn' };
+      const user = request.messages.find((item) => item.role === 'user')?.content ?? '';
+      const raw = user.slice(user.indexOf('<<<') + 3, user.lastIndexOf('>>>'));
+      const input = JSON.parse(raw) as GatewayStub['inputs'][number];
+      stub.inputs.push(input);
+      const candidates = input.positions.flatMap((position) => position.candidates);
+      const used = mode === 'partial' ? candidates.slice(0, 2) : candidates;
+      const results = used.map((candidate) => ({
+        key: candidate.key,
+        verdict: verdictOf(candidate.text),
+        differs: 'другая форма',
+        traits: [],
+        quote: candidate.text.split(/\s+/u).slice(0, 2).join(' '),
+      }));
+      return { content: JSON.stringify({ results }), stopReason: 'end_turn' };
+    },
+  };
+  return stub;
+}
+
+interface Scenario {
+  /** Новые строки после «ещё 10» (если просили). */
+  pageTwo: string[] | undefined;
+  /** Вызовов сильной модели после первой выдачи. */
+  callsAfterFirst: number;
+  ids: string[];
+  truncated: number;
+  gateway: GatewayStub;
+  events: Array<{ event: string; fields: Record<string, string | number> }>;
+  similarReasons: Map<string, string | undefined>;
+  main: StubCandidateVerdictChecker;
+}
+
+async function runScenario(options: {
+  setting?: boolean;
+  mode?: 'ok' | 'throw' | 'garbage' | 'partial' | 'truncated';
+  mainOf?: (text: string) => string;
+  strongOf?: (text: string) => string;
+  suppliers?: number;
+  morePage?: boolean;
+}): Promise<Scenario> {
+  const request: PurchaseRequest = {
+    ...ORDER_REQUEST,
+    items: [{ name: 'лампа настольная', unit: 'не указана' }],
+  };
+  const deps = await buildOrderDeps({ request });
+  const events: Scenario['events'] = [];
+  deps.log = (event, fields) => events.push({ event, fields: fields ?? {} });
+  const main = new StubCandidateVerdictChecker(options.mainOf ?? mainVerdictOf);
+  const gateway = gatewayStub(options.strongOf ?? strongVerdictOf, options.mode ?? 'ok');
+  deps.candidateVerdict = main;
+  deps.candidateVerdictRecheck = new ModelCandidateVerdictChecker(gateway as never, 'agent', {
+    setting: { state: deps.state },
+    recheck: true,
+  });
+  if (options.setting !== false) {
+    await deps.state.put(RECHECK_NS, 'name', { model: STRONG_MODEL, effort: 'medium' } as never);
+  }
+  for (let at = 1; at <= (options.suppliers ?? SUPPLIERS); at += 1) {
+    const id = idOf(at);
+    await deps.suppliers.saveCard(card(id, textOf(at)));
+    await deps.prices.saveImport(
+      id,
+      [{
+        supplierId: id,
+        productName: textOf(at),
+        price: 100 + at,
+        currency: 'RUB',
+        date: DATE,
+      }] as never,
+      `seed-${id}`,
+    );
+  }
+  await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+  await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
+  const proposal = await loadProposal(deps, REQUEST_ID);
+  const entries = proposal?.entries ?? [];
+  const firstCalls = gateway.models.length;
+  let pageTwo: string[] | undefined;
+  if (options.morePage === true) {
+    const first = new Set(entries.map((entry) => entry.supplierId));
+    await showMoreSuppliers.execute({ requestId: REQUEST_ID, count: SHOWN }, deps, CTX);
+    pageTwo = ((await loadProposal(deps, REQUEST_ID))?.entries ?? [])
+      .map((entry) => entry.supplierId)
+      .filter((id) => !first.has(id));
+  }
+  return {
+    pageTwo,
+    callsAfterFirst: firstCalls,
+    ids: entries.map((entry) => entry.supplierId),
+    truncated: proposal?.truncated ?? -1,
+    gateway,
+    events,
+    main,
+    similarReasons: new Map(
+      entries.map((entry) => [
+        entry.supplierId,
+        entry.verdict?.verdict === 'similar' ? entry.verdict.differs : undefined,
+      ]),
+    ),
+  };
+}
+
+describe('Q1: условие повтора', () => {
+  test('константы порога из F1', () => {
+    expect(RECHECK_SAME_BELOW).toBe(5);
+    expect(RECHECK_WEAK_AT_LEAST).toBe(3);
+    expect(RECHECK_MAX_CALLS).toBe(2);
+  });
+
+  test('same < 5 и похожих >= 3: один повтор всего набора, модель из настройки', async () => {
+    const base = await runScenario({ setting: false });
+    expect(base.gateway.models).toEqual([]);
+    expect(base.ids.length).toBe(SHOWN);
+    const out = await runScenario({});
+    expect(out.gateway.models).toEqual([STRONG_MODEL]);
+    // Вход повтора тот же, что у основной: все кандидаты подбора, не отдельные строки.
+    const sent = out.gateway.inputs[0]?.positions.flatMap((p) => p.candidates) ?? [];
+    expect(sent.length).toBe(SUPPLIERS);
+    expect(sent.length).toBe(out.main.texts.length);
+  });
+
+  test('нет записи настройки - повтора нет, показ как у основной', async () => {
+    const out = await runScenario({ setting: false });
+    expect(out.gateway.models).toEqual([]);
+    expect(out.ids).toContain('s05');
+    const ev = out.events.find((item) => item.event === 'candidate_verdict_recheck');
+    expect(ev?.fields.triggered).toBe(0);
+    expect(ev?.fields.reason).toBe('no_setting');
+  });
+
+  test('без «похожих» в десятке повтора нет', async () => {
+    const out = await runScenario({ mainOf: () => 'same', strongOf: () => 'foreign' });
+    expect(out.gateway.models).toEqual([]);
+    expect(out.ids.length).toBe(SHOWN);
+  });
+
+  test('тех же 5 и больше - повтора нет', async () => {
+    const out = await runScenario({
+      mainOf: (text) => (/s0[1-5]\b/u.test(text) ? 'same' : 'similar'),
+      strongOf: () => 'foreign',
+    });
+    expect(out.gateway.models).toEqual([]);
+    expect(out.events.find((e) => e.event === 'candidate_verdict_recheck')?.fields.reason)
+      .toBe('enough_same');
+  });
+
+  test('меньше трёх похожих в десятке - повтора нет', async () => {
+    const out = await runScenario({ strongOf: () => 'foreign', suppliers: 6 });
+    expect(out.gateway.models).toEqual([]);
+    expect(out.events.find((e) => e.event === 'candidate_verdict_recheck')?.fields.reason)
+      .toBe('few_weak');
+  });
+});
+
+describe('Q1: приоритет вердикта повтора', () => {
+  test('foreign повтора убирает кандидата из показа и «ещё N»', async () => {
+    const base = await runScenario({ setting: false });
+    const out = await runScenario({});
+    for (const id of ['s05', 's06', 's07']) {
+      expect(base.ids).toContain(id);
+      expect(out.ids).not.toContain(id);
+    }
+    expect(out.ids.length).toBe(SHOWN);
+    expect(out.truncated).toBe(base.truncated - 3);
+  });
+
+  test('similar повтора идёт с причиной, same повтора поднимает кандидата', async () => {
+    const out = await runScenario({});
+    expect(out.ids).toContain('s14');
+    expect(out.similarReasons.get('s08')).toBe('другая форма');
+  });
+
+  test('событие журнала: сколько заменено и сколько ушло в чужие', async () => {
+    const out = await runScenario({});
+    const ev = out.events.find((item) => item.event === 'candidate_verdict_recheck');
+    expect(ev?.fields.triggered).toBe(1);
+    expect(ev?.fields.reason).toBe('run');
+    expect(ev?.fields.calls).toBe(1);
+    expect(ev?.fields.candidates).toBe(SUPPLIERS);
+    expect(ev?.fields.toForeign).toBe(3);
+    expect(ev?.fields.toSame).toBe(1);
+    expect(ev?.fields.model).toBe(STRONG_MODEL);
+  });
+});
+
+describe('Q1: «ещё 10» берёт вердикты повтора из памяти', () => {
+  test('чужой по повтору не появляется на второй странице, новых вызовов нет', async () => {
+    const out = await runScenario({ morePage: true, suppliers: 18 });
+    expect(out.gateway.models.length).toBe(1);
+    expect(out.callsAfterFirst).toBe(1);
+    expect(out.pageTwo).toBeDefined();
+    for (const id of ['s05', 's06', 's07']) expect(out.pageTwo).not.toContain(id);
+    expect((out.pageTwo ?? []).length).toBeGreaterThan(0);
+  });
+
+  test('без записи настройки вердикты основной: чужой повтора на странице есть', async () => {
+    const out = await runScenario({ morePage: true, suppliers: 18, setting: false });
+    expect(out.gateway.models.length).toBe(0);
+    expect(out.ids.concat(out.pageTwo ?? [])).toContain('s05');
+  });
+});
+
+describe('Q1: сбой повтора не ломает показ', () => {
+  test('потолок ответа повтора = основной + запас на рассуждение', async () => {
+    const out = await runScenario({});
+    const input = out.gateway.inputs[0];
+    expect(input).toBeDefined();
+    const ceiling = candidateVerdictAnswerTokens(input as never);
+    expect(out.gateway.maxTokens).toEqual([ceiling + RECHECK_REASONING_TOKENS]);
+  });
+
+  for (const mode of ['throw', 'garbage', 'truncated'] as const) {
+    test(`${mode}: остаются вердикты основной`, async () => {
+      const base = await runScenario({ setting: false });
+      const out = await runScenario({ mode });
+      expect(out.ids).toEqual(base.ids);
+      expect(out.truncated).toBe(base.truncated);
+      const ev = out.events.find((item) => item.event === 'candidate_verdict_recheck');
+      expect(ev?.fields.failed).toBeGreaterThan(0);
+    });
+  }
+
+  test('частичный ответ: ключи без ответа остаются как у основной', async () => {
+    const out = await runScenario({ mode: 'partial' });
+    // Ответ только на c1, c2 (same): s05-s07 не пропали, потому что ответа по ним нет.
+    for (const id of ['s05', 's06', 's07']) expect(out.ids).toContain(id);
+  });
+});
+
+/** Заглушка проверяющего с учётом числа вызовов и размера пачек. */
+function countingChecker(identity: string | undefined): CandidateVerdictChecker & {
+  batches: number[];
+} {
+  const batches: number[] = [];
+  return {
+    batches,
+    identity: async () => identity,
+    async check(input) {
+      batches.push(input.positions.reduce((sum, position) => sum + position.candidates.length, 0));
+      return {
+        results: input.positions.flatMap((position) =>
+          position.candidates.map((candidate) => ({
+            key: candidate.key,
+            verdict: 'foreign',
+          })),
+        ),
+      };
+    },
+  };
+}
+
+const bigPositions = (count: number, size: number): VerdictRequestPosition[] =>
+  Array.from({ length: count }, (_, p) => ({
+    subject: `позиция ${p}`,
+    traits: [],
+    texts: Array.from({ length: size }, (_, at) => `Изделие ${p}-${at}`),
+  }));
+
+describe('Q1: пределы вызовов', () => {
+  const deps = () => ({
+    state: new MemoryWorkflowStateStore(),
+    clock: new FixedClock(new Date('2026-12-21T10:00:00Z')),
+  });
+
+  test('3 пачки по 40: не больше 2 вызовов, пачки <= 40, остальное - основной', async () => {
+    const recheck = countingChecker('strong|medium');
+    const positions = bigPositions(3, VERDICT_BATCH_MAX);
+    const mainRun = await evaluateCandidates(
+      { ...deps(), checker: countingChecker('main|') },
+      positions,
+    );
+    const out = await recheckVerdicts({ ...deps(), recheck }, positions, mainRun);
+    expect(recheck.batches.length).toBeLessThanOrEqual(RECHECK_MAX_CALLS);
+    for (const size of recheck.batches) expect(size).toBeLessThanOrEqual(VERDICT_BATCH_MAX);
+    expect(out.stats.calls).toBeLessThanOrEqual(RECHECK_MAX_CALLS);
+    // Позиции, не вошедшие в два вызова, остались с вердиктами основной.
+    const sources = out.run.verdicts.flatMap((map) => [...map.values()].map((v) => v.verdict));
+    expect(sources.length).toBe(3 * VERDICT_BATCH_MAX);
+  });
+
+  test('ключ памяти различает модели; память v1 не читается', async () => {
+    const shared = deps();
+    const positions = bigPositions(1, 3);
+    const first = countingChecker('model-a|');
+    await evaluateCandidates({ ...shared, checker: first }, positions);
+    expect(first.batches.length).toBe(1);
+    const same = countingChecker('model-a|');
+    await evaluateCandidates({ ...shared, checker: same }, positions);
+    expect(same.batches.length).toBe(0);
+    const other = countingChecker('model-b|');
+    await evaluateCandidates({ ...shared, checker: other }, positions);
+    expect(other.batches.length).toBe(1);
+    const effort = countingChecker('model-a|medium');
+    await evaluateCandidates({ ...shared, checker: effort }, positions);
+    expect(effort.batches.length).toBe(1);
+  });
+
+  test('запись памяти v1 не читается', async () => {
+    const shared = deps();
+    const [position] = bigPositions(1, 2);
+    if (position === undefined) throw new Error('нет позиции');
+    const old = Object.fromEntries(
+      position.texts.map((text) => [
+        textHashOf(text),
+        { verdict: 'foreign', at: '2026-12-21T09:00:00.000Z' },
+      ]),
+    );
+    await shared.state.put(
+      'candidate-verdict.v1',
+      `candidate-verdict:${positionHashOf(position.subject, [])}`,
+      old as never,
+    );
+    const checker = countingChecker('model-a|');
+    await evaluateCandidates({ ...shared, checker }, [position]);
+    expect(checker.batches.length).toBe(1);
+  });
+
+  test('второй запуск того же подбора берёт повтор из памяти без вызова', async () => {
+    const shared = deps();
+    const positions = bigPositions(1, 5);
+    const mainRun: VerdictRun = await evaluateCandidates(
+      { ...shared, checker: countingChecker('main|') },
+      positions,
+    );
+    const first = countingChecker('strong|medium');
+    await recheckVerdicts({ ...shared, recheck: first }, positions, mainRun);
+    expect(first.batches.length).toBe(1);
+    const again = countingChecker('strong|medium');
+    const out = await recheckVerdicts({ ...shared, recheck: again }, positions, mainRun);
+    expect(again.batches.length).toBe(0);
+    expect(out.stats.memoryHits).toBe(5);
+  });
+});
