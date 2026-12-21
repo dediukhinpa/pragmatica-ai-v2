@@ -382,7 +382,18 @@ export function failureFields(error: unknown): Record<string, string | number> {
  * Проверка запросов модели кодом: строки, без пробельных повторов, не длиннее предела,
  * без ПДн и токенов (`externalQueryProblem`), без повторов; остаётся не больше трёх.
  */
-export function validateWebQueries(raw: unknown): string[] {
+/** Предел запросов сильной модели на заявку: не выше этого, что бы ни вернул адаптер. */
+const WEB_PLAN_STRONG_CEILING = 12;
+
+/** Ответ сильной модели `{queries, max}` или `null`, если это обычный список. */
+function strongPlanOf(raw: unknown): { queries: unknown; max: number } | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const { queries, max } = raw as { queries?: unknown; max?: unknown };
+  if (typeof max !== 'number' || !Number.isInteger(max) || max < 1) return null;
+  return { queries, max: Math.min(max, WEB_PLAN_STRONG_CEILING) };
+}
+
+export function validateWebQueries(raw: unknown, max: number = WEB_PLAN_MAX_QUERIES): string[] {
   if (!Array.isArray(raw)) return [];
   const result: string[] = [];
   const seen = new Set<string>();
@@ -393,7 +404,7 @@ export function validateWebQueries(raw: unknown): string[] {
     if (query === '' || seen.has(key) || externalQueryProblem(query) !== null) continue;
     seen.add(key);
     result.push(query);
-    if (result.length >= WEB_PLAN_MAX_QUERIES) break;
+    if (result.length >= max) break;
   }
   return result;
 }
@@ -530,9 +541,15 @@ async function planQueries(
         ),
       signal,
     );
-    const queries = withQueryContext(validateWebQueries(raw), request);
+    // .84 (F20): сильная модель отдаёт {queries, max} (до 6 на позицию), основная - массив (3).
+    const strong = strongPlanOf(raw);
+    const list: unknown = strong === null ? raw : strong.queries;
+    const queries = withQueryContext(
+      validateWebQueries(list, strong === null ? WEB_PLAN_MAX_QUERIES : strong.max),
+      request,
+    );
     deps.log?.('web_query_plan', {
-      proposed: Array.isArray(raw) ? raw.length : 0,
+      proposed: Array.isArray(list) ? list.length : 0,
       kept: queries.length,
       retry: avoid !== undefined,
     });
