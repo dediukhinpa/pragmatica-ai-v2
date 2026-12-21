@@ -79,7 +79,9 @@ export function buildPragmatikaPorts(env: PragmatikaPortsEnv): PragmatikaPorts {
     timeoutMs: config.embeddings.timeoutMs,
   });
   return {
-    suppliers: new PostgresSupplierRepository(db),
+    // Смысловой поиск карточек по заметкам (.84, Q3): тот же сервис эмбеддингов; сбой -
+    // поиск без вектора (см. `searchSuppliersSemantic`).
+    suppliers: new PostgresSupplierRepository(db, { embedder }),
     supplierSiteOwners: pgSupplierSiteOwners(db),
     threadHealth: pgThreadHealth(db),
     prices: new PostgresPriceRepository(db, {
