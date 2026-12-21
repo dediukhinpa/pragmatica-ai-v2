@@ -1,3 +1,11 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { readState, writeState, type WorkflowStateStore } from '@business-ai/core';
+import { PRICE_RELEVANCE_TIMEOUT_MS } from './agents/order-calc/price-relevance';
+import type {
+  CandidateVerdictChecker,
+  CandidateVerdictPosition,
+} from './kit/ports/candidate-verdict';
 import {
   candidateVerdictAnswerSchema,
   pageVerdictsSchema,
@@ -189,4 +197,341 @@ export function checkVerdictAnswer(
     verdicts.set(candidate.key, checkVerdictItem(byKey.get(candidate.key), candidate.text, traits));
   }
   return verdicts;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Пачечная оценка, память вердиктов, сбой (E1, Q2, Q3)
+// ---------------------------------------------------------------------------------------------
+
+/** Сколько кандидатов одной пачки уходит модели (как `PRICE_RELEVANCE_MAX_NAMES`). */
+export const VERDICT_BATCH_MAX = 40;
+/** Предел входа: уникальных кандидатов на позицию (E3); сверх - без оценки и без показа. */
+export const VERDICT_POSITION_MAX = 40;
+/** Не больше вызовов оценки на один подбор, вместе с повтором половинами (E1). */
+export const VERDICT_MAX_CALLS = 4;
+/** Срок памяти вердиктов, суток. */
+export const VERDICT_MEMORY_DAYS = 30;
+const MS_PER_DAY = 86_400_000;
+/** Пространство имён памяти в `workflow_state`; ключ записи - `candidate-verdict:<posHash>`. */
+export const VERDICT_MEMORY_NAMESPACE = 'candidate-verdict.v1';
+const VERDICT_KEY_PREFIX = 'candidate-verdict:';
+/** Грубая оценка токенов по знакам: шлюз отдаёт их выше, этот слой видит только текст. */
+const CHARS_PER_TOKEN = 4;
+
+/** Сводка оценки для журнала `candidate_verdict_summary` (Q2 п.7). */
+export interface CandidateVerdictSummary {
+  calls: number;
+  candidates: number;
+  memoryHits: number;
+  siteVerdicts: number;
+  unknownByFailure: number;
+  foreign: number;
+  /** Оценка по знакам входа и ответа (около четырёх знаков на токен). */
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** Позиция заявки на входе оценки: предмет, названные признаки, тексты кандидатов по порядку. */
+export interface VerdictRequestPosition {
+  subject: string;
+  traits: readonly string[];
+  /** Тексты кандидатов в порядке отбора (первые идут в пачку при пределе). */
+  texts: readonly string[];
+}
+
+export interface VerdictRunDeps {
+  /** Нет - оценка выключена: все кандидаты `unknown` (Q3). */
+  checker?: CandidateVerdictChecker | undefined;
+  state: WorkflowStateStore;
+  clock: { now(): Date };
+  log?: ((event: string, fields?: Record<string, string | number>) => void) | undefined;
+}
+
+/** Итог оценки: вердикт по каждому тексту каждой позиции и тексты сверх предела входа. */
+export interface VerdictRun {
+  /** По позиции: нормализованный текст -> вердикт. */
+  verdicts: Array<Map<string, CandidateVerdict>>;
+  /** По позиции: нормализованные тексты, не вошедшие в предел входа (не оценены, не показаны). */
+  overflow: Array<Set<string>>;
+  summary: CandidateVerdictSummary;
+}
+
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+/** Хэш позиции: предмет и названные признаки, нормализованные (Q2 п.3). */
+export function positionHashOf(subject: string, traits: readonly string[]): string {
+  const names = traits.map(normalizeVerdictText).filter((name) => name !== '').sort();
+  return sha256(`${normalizeVerdictText(subject)}|${names.join(';')}`);
+}
+
+/** Хэш текста кандидата. */
+export function textHashOf(text: string): string {
+  return sha256(normalizeVerdictText(text));
+}
+
+const storedVerdictSchema = z.object({
+  verdict: z.enum(SHORTLIST_VERDICTS),
+  differs: z.string().optional(),
+  traits: z
+    .array(z.object({ trait: z.string(), state: z.enum(SHORTLIST_TRAIT_STATES) }))
+    .optional(),
+  quote: z.string().optional(),
+  at: z.string(),
+});
+const memoryRecordSchema = z.record(z.string(), storedVerdictSchema);
+type MemoryRecord = z.infer<typeof memoryRecordSchema>;
+
+async function loadMemory(state: WorkflowStateStore, posHash: string): Promise<MemoryRecord> {
+  try {
+    return (
+      (await readState(state, VERDICT_MEMORY_NAMESPACE, `${VERDICT_KEY_PREFIX}${posHash}`,
+        memoryRecordSchema)) ?? {}
+    );
+  } catch {
+    return {};
+  }
+}
+
+const isFresh = (at: string, now: Date): boolean => {
+  const time = Date.parse(at);
+  return Number.isFinite(time) && now.getTime() - time < VERDICT_MEMORY_DAYS * MS_PER_DAY;
+};
+
+/** Один кандидат, ждущий вердикта модели. */
+interface Pending {
+  position: number;
+  text: string;
+  hash: string;
+}
+
+/** Пачка вызова: до `VERDICT_BATCH_MAX` кандидатов нескольких позиций. */
+type Batch = Pending[];
+
+function inputOf(
+  batch: Batch,
+  positions: readonly VerdictRequestPosition[],
+): { input: { positions: CandidateVerdictPosition[] }; keys: Map<string, Pending> } {
+  const keys = new Map<string, Pending>();
+  const byPosition = new Map<number, CandidateVerdictPosition>();
+  batch.forEach((item, index) => {
+    const key = `c${index + 1}`;
+    keys.set(key, item);
+    let entry = byPosition.get(item.position);
+    if (entry === undefined) {
+      const source = positions[item.position];
+      entry = {
+        p: item.position + 1,
+        subject: source?.subject ?? '',
+        traits: [...(source?.traits ?? [])],
+        candidates: [],
+      };
+      byPosition.set(item.position, entry);
+    }
+    entry.candidates.push({ key, text: item.text });
+  });
+  return { input: { positions: [...byPosition.values()] }, keys };
+}
+
+/** Предел ожидания одного вызова: по таймауту запрос отменяется. */
+async function withDeadline<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new Error('candidate_verdict_timeout')),
+    PRICE_RELEVANCE_TIMEOUT_MS,
+  );
+  try {
+    return await run(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Оценить кандидатов позиций заявки (E1). Порядок: уникальные тексты позиции (регистр, ё, пробелы)
+ * до предела входа; память вердиктов (30 суток); остальное - пачками до 40, не больше четырёх
+ * вызовов на подбор; негодная пачка повторяется половинами; не ответившая - `unknown` (Q3).
+ * Ни один кандидат не становится `same` без ответа модели.
+ */
+export async function evaluateCandidates(
+  deps: VerdictRunDeps,
+  positions: readonly VerdictRequestPosition[],
+): Promise<VerdictRun> {
+  const now = deps.clock.now();
+  const summary: CandidateVerdictSummary = {
+    calls: 0,
+    candidates: 0,
+    memoryHits: 0,
+    siteVerdicts: 0,
+    unknownByFailure: 0,
+    foreign: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+  };
+  const verdicts = positions.map(() => new Map<string, CandidateVerdict>());
+  const overflow = positions.map(() => new Set<string>());
+  const memories: MemoryRecord[] = [];
+  const posHashes: string[] = [];
+  const fresh = positions.map(() => new Map<string, MemoryRecord[string]>());
+  const pending: Pending[] = [];
+  for (const [index, position] of positions.entries()) {
+    const posHash = positionHashOf(position.subject, position.traits);
+    posHashes.push(posHash);
+    const memory = await loadMemory(deps.state, posHash);
+    memories.push(memory);
+    const seen = new Set<string>();
+    for (const text of position.texts) {
+      const norm = normalizeVerdictText(text);
+      if (norm === '' || seen.has(norm)) continue;
+      seen.add(norm);
+      if (seen.size > VERDICT_POSITION_MAX) {
+        overflow[index]?.add(norm);
+        continue;
+      }
+      summary.candidates += 1;
+      const hash = sha256(norm);
+      const stored = memory[hash];
+      if (stored !== undefined && isFresh(stored.at, now)) {
+        const { at: _at, ...body } = stored;
+        verdicts[index]?.set(norm, { ...body, source: 'memory' });
+        summary.memoryHits += 1;
+        continue;
+      }
+      pending.push({ position: index, text, hash });
+    }
+  }
+  if (pending.length > 0 && deps.checker === undefined) {
+    deps.log?.('candidate_verdict_failed', { code: 'disabled', candidates: pending.length });
+  }
+  const failed = (batch: Batch, code: string): void => {
+    for (const item of batch) {
+      verdicts[item.position]?.set(normalizeVerdictText(item.text), unknownVerdict());
+    }
+    deps.log?.('candidate_verdict_failed', { code, candidates: batch.length });
+  };
+  let used = 0;
+  const callBatch = async (batch: Batch, depth: number): Promise<void> => {
+    const checker = deps.checker;
+    if (checker === undefined) return failed(batch, 'disabled');
+    if (used >= VERDICT_MAX_CALLS) return failed(batch, 'calls_exhausted');
+    used += 1;
+    summary.calls += 1;
+    const { input, keys } = inputOf(batch, positions);
+    summary.inputTokens += Math.ceil(JSON.stringify(input).length / CHARS_PER_TOKEN);
+    let answer: CandidateVerdictAnswer | undefined;
+    let code = 'bad_answer';
+    try {
+      const raw = await withDeadline((signal) => checker.check(input, { signal }));
+      summary.outputTokens += Math.ceil(JSON.stringify(raw).length / CHARS_PER_TOKEN);
+      const parsed = candidateVerdictAnswerSchema.safeParse(raw);
+      if (parsed.success) answer = parsed.data;
+    } catch (error) {
+      code = error instanceof Error && error.message.includes('timeout') ? 'timeout' : 'error';
+    }
+    if (answer === undefined) {
+      const half = Math.ceil(batch.length / 2);
+      // Одна повторная попытка половинами; дальше unknown.
+      if (depth === 0 && batch.length > 1 && used + 2 <= VERDICT_MAX_CALLS) {
+        deps.log?.('candidate_verdict_split', { code, candidates: batch.length });
+        await Promise.all([
+          callBatch(batch.slice(0, half), 1),
+          callBatch(batch.slice(half), 1),
+        ]);
+        return;
+      }
+      return failed(batch, code);
+    }
+    const byKey = new Map<string, VerdictAnswerItem>();
+    for (const item of answer.results) if (!byKey.has(item.key)) byKey.set(item.key, item);
+    for (const [key, item] of keys) {
+      const source = positions[item.position];
+      const verdict = checkVerdictItem(byKey.get(key), item.text, source?.traits ?? []);
+      const norm = normalizeVerdictText(item.text);
+      verdicts[item.position]?.set(norm, verdict);
+      if (verdict.source === 'failure') continue;
+      const { source: _source, ...body } = verdict;
+      fresh[item.position]?.set(item.hash, { ...body, at: now.toISOString() });
+    }
+  };
+  const batches: Batch[] = [];
+  for (let start = 0; start < pending.length; start += VERDICT_BATCH_MAX) {
+    batches.push(pending.slice(start, start + VERDICT_BATCH_MAX));
+  }
+  // Первые пачки идут параллельно, лишние сверх предела вызовов - `unknown`.
+  const first = batches.slice(0, VERDICT_MAX_CALLS);
+  for (const extra of batches.slice(VERDICT_MAX_CALLS)) failed(extra, 'calls_exhausted');
+  await Promise.all(first.map((batch) => callBatch(batch, 0)));
+  // Память: только разобранные и проверенные вердикты (не сбой); просроченные чистятся.
+  for (const [index, entries] of fresh.entries()) {
+    if (entries.size === 0) continue;
+    const record: MemoryRecord = {};
+    for (const [hash, stored] of Object.entries(memories[index] ?? {})) {
+      if (isFresh(stored.at, now)) record[hash] = stored;
+    }
+    for (const [hash, stored] of entries) record[hash] = stored;
+    try {
+      await writeState(
+        deps.state,
+        VERDICT_MEMORY_NAMESPACE,
+        `${VERDICT_KEY_PREFIX}${posHashes[index] ?? ''}`,
+        record,
+      );
+    } catch {
+      deps.log?.('candidate_verdict_memory_failed', {});
+    }
+  }
+  for (const map of verdicts) {
+    for (const verdict of map.values()) {
+      if (verdict.source === 'failure') summary.unknownByFailure += 1;
+      if (verdict.verdict === 'foreign') summary.foreign += 1;
+    }
+  }
+  deps.log?.('candidate_verdict_summary', { ...summary });
+  return { verdicts, overflow, summary };
+}
+
+/** Вход оценки по ключам кандидатов (офлайн-прогон Q6, E1): позиции с кандидатами. */
+export interface KeyedVerdictInput {
+  positions: ReadonlyArray<{
+    subject: string;
+    traits: readonly string[];
+    candidates: ReadonlyArray<{ key: string; text: string; supplierId?: string | undefined }>;
+  }>;
+}
+
+/** Итог по ключам: вердикты позиций (ключ кандидата -> вердикт) и сводка. */
+export interface KeyedVerdictRun {
+  /** По позиции: ключ кандидата -> вердикт; кандидат сверх предела входа - `unknown`. */
+  verdicts: Array<Map<string, CandidateVerdict>>;
+  /** Ключи кандидатов сверх предела входа, по позиции (в вердикты не входят). */
+  overflow: Array<Set<string>>;
+  summary: CandidateVerdictSummary;
+}
+
+/**
+ * Оценить кандидатов без `buildShortlist`: тот же движок (память, пачки, сбой), результат по
+ * ключам входа. Кандидаты с одним текстом получают один вердикт.
+ */
+export async function evaluateKeyedCandidates(
+  deps: VerdictRunDeps,
+  input: KeyedVerdictInput,
+): Promise<KeyedVerdictRun> {
+  const run = await evaluateCandidates(
+    deps,
+    input.positions.map((position) => ({
+      subject: position.subject,
+      traits: position.traits,
+      texts: position.candidates.map((candidate) => candidate.text),
+    })),
+  );
+  const verdicts = input.positions.map(() => new Map<string, CandidateVerdict>());
+  const overflow = input.positions.map(() => new Set<string>());
+  input.positions.forEach((position, index) => {
+    for (const candidate of position.candidates) {
+      const norm = normalizeVerdictText(candidate.text);
+      const verdict = run.verdicts[index]?.get(norm);
+      if (verdict !== undefined) verdicts[index]?.set(candidate.key, verdict);
+      else overflow[index]?.add(candidate.key);
+    }
+  });
+  return { verdicts, overflow, summary: run.summary };
 }
