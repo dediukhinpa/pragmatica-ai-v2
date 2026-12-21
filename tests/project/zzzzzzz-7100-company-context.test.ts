@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import { ORDER_CALC_MAIL_PROMPT, ORDER_CALC_PROMPT } from '../../src/agents/order-calc/prompt';
 import { INCOMING_READING_SYSTEM_PROMPT } from '../../src/incoming-reading-model';
 import { COMPANY_CONTEXT } from '../../src/kit/domain/company-context';
-import { ModelCandidateVerdictChecker } from '../../src/kit/adapters/litellm/candidate-verdict-model';
+import {
+  ModelCandidateVerdictChecker,
+} from '../../src/kit/adapters/litellm/candidate-verdict-model';
 
 /**
  * .84, Q2/F2: описание компании - один текст, дословно из решения владельца, в трёх подсказках.
@@ -11,8 +13,13 @@ import { ModelCandidateVerdictChecker } from '../../src/kit/adapters/litellm/can
  * в подсказках быть не должно (слова самого описания владельца из проверки вычитаются).
  */
 const OTHER_COMPLAINT_WORDS =
-  /термокруж|паракорд|брелок|брелк|кашпо|кулон|керамич|минерал|екатеринбург|екб|челябинск|хардвик|россимвол/iu;
-const ALL_COMPLAINT_WORDS = /подвес|обвес|термокруж|ежедневник|календар|паракорд|брелок|кашпо|кулон/iu;
+  new RegExp(
+    'термокруж|паракорд|брелок|брелк|кашпо|кулон|керамич|минерал|' +
+      'екатеринбург|екб|челябинск|хардвик|россимвол',
+    'iu',
+  );
+const ALL_COMPLAINT_WORDS =
+  /подвес|обвес|термокруж|ежедневник|календар|паракорд|брелок|кашпо|кулон/iu;
 
 /** Системная подсказка оценки так, как она уходит модели. */
 async function verdictSystemPrompt(): Promise<string> {
@@ -38,7 +45,8 @@ describe('описание компании в подсказках', () => {
     expect(COMPANY_CONTEXT).toContain('сувенирную и подарочную продукцию, мерч и корпоративные');
     expect(COMPANY_CONTEXT).toContain('по умолчанию понимай значение из сувенирной и подарочной');
     expect(COMPANY_CONTEXT).toContain('если сотрудник прямо не написал обратное.');
-    // Дословность: sha256 текста из PLAN-84.md (решение владельца 21.12); правка - только по его слову.
+    // Дословность: sha256 текста из PLAN-84.md (решение владельца 21.12);
+    // правка - только по его слову.
     expect(createHash('sha256').update(COMPANY_CONTEXT, 'utf8').digest('hex')).toBe(
       'eab4f953451636dd88b6f2d031698e663262db60ed98fea445a941b10bd4f400',
     );
