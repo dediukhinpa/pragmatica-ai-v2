@@ -146,15 +146,26 @@ async function pathMatches(
   const stems = queryStems(query);
   if (entries.length === 0 || stems.length === 0) return [];
   const need = Math.max(1, Math.ceil(stems.length / 2));
-  return entries
+  const folded = entries
     .map((entry) => entry.path)
     .filter((path) => !isSecretFilePath(path) && !isServiceFilePath(path))
-    .map((path) => {
-      const folded = normalizeFileText(path).replaceAll('ъ', 'ь');
-      return { path, hits: stems.filter((stem) => folded.includes(stem)).length };
+    .map((path) => ({ path, text: normalizeFileText(path).replaceAll('ъ', 'ь') }));
+  // D35: слово, которое есть в малой доле путей («обвесы»), весомее общего («изготовление»):
+  // иначе общие слова вытесняют файлы по самому товару из пяти мест.
+  const weight = new Map(
+    stems.map((stem) => {
+      const count = folded.filter((item) => item.text.includes(stem)).length;
+      return [stem, Math.log((folded.length + 1) / (count + 1))] as const;
+    }),
+  );
+  return folded
+    .map(({ path, text }) => {
+      const matched = stems.filter((stem) => text.includes(stem));
+      const score = matched.reduce((sum, stem) => sum + (weight.get(stem) ?? 0), 0);
+      return { path, hits: matched.length, score };
     })
     .filter((item) => item.hits >= need)
-    .sort((a, b) => b.hits - a.hits || a.path.length - b.path.length)
+    .sort((a, b) => b.score - a.score || a.path.length - b.path.length)
     .slice(0, NAME_MATCH_MAX)
     .map((item) => item.path);
 }
