@@ -48,10 +48,13 @@ function keyOf(query: string, options: SearchOptions): string {
 
 /** Состояние хода; старые ходы забываются. */
 function stateOf(host: SearchHost, context: SearchContext): TurnState {
-  let turns = STATES.get(host);
+  // Производные наборы зависимостей (копии deps в шагах сборки) делят лимитер и сервис поиска:
+  // счёт хода ведётся по ним, иначе у каждой копии свой счётчик и предел не держится.
+  const owner: object = host.webSearchLimiter ?? host.web ?? host;
+  let turns = STATES.get(owner);
   if (turns === undefined) {
     turns = new Map();
-    STATES.set(host, turns);
+    STATES.set(owner, turns);
   }
   const turnKey = `${context.threadId}:${String(context.turnNumber)}`;
   let state = turns.get(turnKey);
