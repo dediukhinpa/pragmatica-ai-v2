@@ -1003,7 +1003,11 @@ export function mergeCandidates(
   const pairs = results
     .filter((result) => result.status === 'ok')
     .flatMap((result) =>
-      result.candidates.map((candidate) => ({ source: result.source, candidate })),
+      result.candidates
+        // .83, E1: чужая строка (вердикт foreign) не участвует в слиянии вовсе: её цены, город,
+        // цитата не попадают ни в текст, ни в xlsx, ни в «ещё N»; видна лучшая по рангу строка.
+        .filter((candidate) => verdictRankOf(candidate) !== VERDICT_RANK_FOREIGN)
+        .map((candidate) => ({ source: result.source, candidate })),
     );
   // Сначала поставщики из базы: внешние кандидаты с тем же названием присоединяются к ним.
   const fromBase = (pair: { candidate: SupplierCandidate }): number =>

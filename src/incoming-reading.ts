@@ -9,7 +9,12 @@ import { z } from 'zod';
 import type { ReadingDirective } from './reading-directive';
 import { parsePlaceRequest } from './ru-places';
 import { makerAskObjects } from './kit/domain/request-supply-kind';
-import { hasCityOnlyTrace, hasMadeToOrderTrace, hasResaleRefusal } from './search-mode';
+import {
+  hasCityOnlyTrace,
+  hasMadeToOrderTrace,
+  hasResaleRefusal,
+  mentionsOtherPlaces,
+} from './search-mode';
 import { overlapCount, subjectOfProduct, type TaskBoard } from './task-switch';
 
 /** Связь реплики с заявкой. */
@@ -490,7 +495,11 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
   // словом «нужен»; новая просьба с названным городом - только порядок, а не отказ от других.
   if (modes.cityOnly === 'on') {
     const hasRequest = board.current !== null || (context.requestItems ?? []).length > 0;
-    const refined = finalLink === 'clarify' && hasRequest && CITY_NEEDED.test(flat(text));
+    // Уточнение заявки: «нужен X» или речь о «других» местах (форма отказа любая) - след есть.
+    const refined =
+      finalLink === 'clarify' &&
+      hasRequest &&
+      (CITY_NEEDED.test(flat(text)) || mentionsOtherPlaces(text));
     const trace = hasCityOnlyTrace(text) || excluded.length > 0 || refined;
     if (!trace) {
       reject('cityOnly');

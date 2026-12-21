@@ -400,6 +400,15 @@ export function hasCityOnlyTrace(text: string): boolean {
   );
 }
 
+/**
+ * В реплике речь о «других» местах («другие города», «остальные области»): при уточнении
+ * заявки с названным городом ответ модели «только этот город» так подтверждён, а форма отказа
+ * («не интересуют», «не показывай», «не нужны») может быть любой - список форм не растёт.
+ */
+export function mentionsOtherPlaces(text: string): boolean {
+  return OTHER_PLACES.test(normalized(text));
+}
+
 /** Есть отказ («не надо», «без», «кроме»): названный рядом город может быть исключённым. */
 export function hasRefusal(text: string): boolean {
   return REFUSAL.test(normalized(text));
