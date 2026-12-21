@@ -414,7 +414,7 @@ describe('E1: у поставщика со смешанными строками
       '../../src/agents/order-calc/shortlist-xlsx'
     );
     const proposal = mixed();
-    expect(JSON.stringify(proposal.pool ?? [])).not.toContain(FOREIGN_MARK);
+    expect(JSON.stringify((proposal as unknown as { pool?: unknown }).pool ?? [])).not.toContain(FOREIGN_MARK);
     const reason = shortlistReasonText(proposal.entries[0] as ShortlistEntry, {} as never);
     expect(reason).not.toContain(FOREIGN_MARK);
     expect(JSON.stringify(buildShortlistSheets(proposal))).not.toContain(FOREIGN_MARK);

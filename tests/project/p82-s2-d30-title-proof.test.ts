@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { ShortlistVerdict } from '../../src/kit/domain/shortlist';
 import {
   mergeCandidates,
   type ShortlistEntry,
@@ -54,12 +55,16 @@ describe('D30: порядок - точный, затем «критерий не
       approximate: true as const,
     };
     // .83: порядок задаёт вердикт модели (записанный ответ), а не слова заголовка.
-    const same = { verdict: 'same', source: 'site', traits: [{ trait: 'цвет', state: 'confirmed' }] } as const;
-    const contradicts = {
+    const same: ShortlistVerdict = {
+      verdict: 'same',
+      source: 'site',
+      traits: [{ trait: 'цвет', state: 'confirmed' }],
+    };
+    const contradicts: ShortlistVerdict = {
       verdict: 'same',
       source: 'site',
       traits: [{ trait: 'цвет', state: 'contradicts' }],
-    } as const;
+    };
     const list = entries([
       web('yellow', { webPrices: [yellow], verdict: contradicts }),
       web('small', { webPrices: [small], verdict: contradicts }),
