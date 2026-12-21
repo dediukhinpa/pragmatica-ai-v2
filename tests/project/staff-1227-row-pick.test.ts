@@ -132,33 +132,8 @@ describe('отбор поставщиков по пределу: названи�
   }
 });
 
-describe('поставщик с подходящей строкой не получает «цены нет»', () => {
-  test('строка отрезана пределом, но карточка найдена по категории: цена есть', async () => {
-    // Все 12 дешёвых названы дословно и дешевле; целевой - дороже, лимит 10 его режет.
-    const full = Array.from({ length: CHEAP_SUPPLIERS }, (_, at) => ({
-      id: `full${at}`,
-      name: `Полный ${at}`,
-      categories: ['игрушки'],
-      products: [
-        {
-          supplierId: `full${at}`,
-          productName: 'Брелок из флуор акрила',
-          price: 40 + at,
-          currency: 'RUB',
-          date: DATE,
-        },
-      ],
-    }));
-    const entries = await setup(request(300), allExact, [
-      ...full,
-      target(725, undefined, ['брелоки']),
-    ]);
-    const found = entries.find((item) => item.supplierId === 'target');
-    expect(found).toBeDefined();
-    expect(found?.reason ?? '').not.toContain('цены нет');
-    expect(found?.prices?.[0]?.amount).toBe(725);
-  });
-});
+// .83: тест «строка отрезана пределом, но карточка поднята категорией (кодовый вердикт вида)»
+// удалён: категории карточки код как подтверждение товара больше не считает.
 
 describe('цена в списке - ступень тиража заявки', () => {
   const ladder = [

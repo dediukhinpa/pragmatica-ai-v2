@@ -356,7 +356,22 @@ export interface SupplierCandidate extends SupplierDetails {
   reference?: string | undefined;
   /** Релевантность по версии источника, от 0 до 1. */
   score: number;
+  /**
+   * Вердикт по странице сайта: его дал тот же вызов, что извлёк цену и контакты (.83, Q2 п.2),
+   * цитата сверена с текстами страницы. Нет поля - страницы не было или модель вердикт не
+   * вернула: кандидата оценивает общая пачка. Код вердикт не меняет.
+   */
+  siteVerdict?: ShortlistVerdict | undefined;
+  /**
+   * Текст предложения для оценки пачкой, когда у кандидата нет страницы (пост канала): только
+   * данные кандидата, не длиннее предела.
+   */
+  offerText?: string | undefined;
 }
+/** Какой вердикт страницы берётся при нескольких у одного поставщика: от лучшего к худшему. */
+const SITE_VERDICT_PREFERENCE: readonly string[] = ['same', 'similar', 'unknown', 'foreign'];
+/** Самый длинный текст предложения кандидата для оценки (знаки). */
+export const CANDIDATE_OFFER_TEXT_MAX_CHARS = 2000;
 const supplierCandidateSchema: z.ZodType<SupplierCandidate, z.ZodTypeDef, unknown> =
   z.object({
     name: z.string().min(1),
@@ -365,6 +380,9 @@ const supplierCandidateSchema: z.ZodType<SupplierCandidate, z.ZodTypeDef, unknow
     status: z.enum(CANDIDATE_STATUSES).optional(),
     reference: z.string().min(1).optional(),
     score: z.number().min(0).max(1),
+    // Схема вердикта объявлена ниже в файле: ссылка откладывается до первого разбора.
+    siteVerdict: z.lazy(() => shortlistVerdictSchema).optional(),
+    offerText: z.string().max(CANDIDATE_OFFER_TEXT_MAX_CHARS).optional(),
     ...supplierDetailsShape,
   });
 
@@ -529,6 +547,11 @@ export interface ShortlistEntry extends SupplierDetails {
    * смотрит сам. Прежняя версия поле молча отбрасывает (схема не строгая) - откат безопасен.
    */
   siteBlocked?: SiteBlock | undefined;
+  /**
+   * R14: главный складской поставщик без цен по позиции, сайт прочитан, нужного товара на нём
+   * не нашли. Строка остаётся в списке и говорит об этом прямо, а не пропадает молча.
+   */
+  siteProductMissing?: true | undefined;
 }
 
 /** Предел длины строки «Почему в списке», собранной кодом. */
@@ -580,6 +603,7 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   webDetails: z.array(webDetailSchema).optional(),
   unchecked: z.enum(UNCHECKED_REASONS).optional(),
   siteBlocked: z.enum(SITE_BLOCKS).optional(),
+  siteProductMissing: z.literal(true).optional(),
   ...supplierDetailsShape,
 });
 
@@ -893,6 +917,10 @@ interface Group {
   articles: MarketPriceSample[];
   webPrice: WebPrice | undefined;
   webPrices: MarketPriceSample[] | undefined;
+  /** Лучший вердикт страницы сайта среди веб-кандидатов группы (ответ модели, не решение кода). */
+  siteVerdict: ShortlistVerdict | undefined;
+  /** В группе есть кандидат не из интернета: вердикт страницы к строке целиком не относится. */
+  hasNonWebCandidate: boolean;
   leadTime: string | undefined;
   website: string | undefined;
   specialization: string | undefined;
@@ -1023,6 +1051,8 @@ export function mergeCandidates(
         articles: [],
         webPrice: undefined,
         webPrices: undefined,
+        siteVerdict: undefined,
+        hasNonWebCandidate: false,
         leadTime: undefined,
         website: undefined,
         specialization: undefined,
@@ -1074,6 +1104,15 @@ export function mergeCandidates(
     adoptField(group, 'contacts', candidate.contacts, origin('contacts'));
     group.webPrice ??= candidate.webPrice;
     group.webPrices ??= candidate.webPrices;
+    if (source !== 'web') group.hasNonWebCandidate = true;
+    else if (candidate.siteVerdict !== undefined) {
+      const current = group.siteVerdict;
+      const order = (value: ShortlistVerdict): number =>
+        SITE_VERDICT_PREFERENCE.indexOf(value.verdict);
+      if (current === undefined || order(candidate.siteVerdict) < order(current)) {
+        group.siteVerdict = candidate.siteVerdict;
+      }
+    }
     group.noContacts ??= candidate.noContacts;
     group.fileOrigin ??= candidate.fileOrigin;
     const hadLeadTime = group.leadTime !== undefined;
@@ -1211,6 +1250,11 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.articles.length === 0 ? {} : { articles: pickArticles(group.articles) }),
     ...(group.webPrice === undefined ? {} : { webPrice: group.webPrice }),
     ...(group.webPrices === undefined ? {} : { webPrices: group.webPrices }),
+    // Вердикт страницы идёт в строку, только если вся строка - из интернета: у строки с карточкой
+    // базы вердикт даёт общая оценка кандидатов.
+    ...(group.siteVerdict === undefined || group.hasNonWebCandidate
+      ? {}
+      : { verdict: group.siteVerdict }),
     ...(group.leadTime === undefined ? {} : { leadTime: group.leadTime }),
     ...(group.website === undefined ? {} : { website: group.website }),
     ...(group.specialization === undefined ? {} : { specialization: group.specialization }),

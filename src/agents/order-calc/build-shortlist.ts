@@ -49,6 +49,11 @@ import {
   withChannelCards,
   withWebSiteCards,
 } from '../../channel-cards';
+import {
+  loadMainWarehouseIds,
+  missingMainWarehouseIds,
+  wantsMainWarehouses,
+} from '../../main-warehouses';
 import { assertOrderOwner } from './order-access';
 import {
   loadClarificationReadings,
@@ -614,7 +619,29 @@ export const buildShortlist = defineTool<
       (entry) => !namedIds.has(entry.supplierId),
     );
     // Обогащение карточек базы через интернет: после отбора, только показанным (платный поиск).
-    const forShow = [...(named?.entries ?? []), ...ranked];
+    // R14: главные складские на складской запрос не пропадают молча - недостающие идут в конце
+    // вне лимита, их сайт проверяет тот же шаг (`withWebDetails`), факт попадает в строку.
+    const mainMissing =
+      wantsMainWarehouses(supplyKind.kind) && request !== undefined
+        ? missingMainWarehouseIds(
+            // E7: список - настройка состояния; нет записи - главных нет, поведение прежнее.
+            await loadMainWarehouseIds(deps.state),
+            new Set([...namedIds, ...ranked.map((entry) => entry.supplierId)]),
+            rejectedIds,
+          )
+        : [];
+    const mainExtra =
+      mainMissing.length === 0
+        ? []
+        : (
+            await namedSupplierEntries(
+              deps,
+              mainMissing,
+              results,
+              request?.items.map((item) => item.name) ?? [],
+            )
+          ).entries.map(({ namedByManager: _named, namedInactive: _inactive, ...entry }) => entry);
+    const forShow = [...(named?.entries ?? []), ...ranked, ...mainExtra];
     // Город, найденный в интернете, появляется только здесь (поиск платный и идёт по показанным),
     // поэтому группировка по локации повторяется после обогащения, а метка ставится по тем же
     // данным: иначе «Москва (из интернета)» стояла бы ниже поставщика другого города и без метки.
@@ -657,7 +684,9 @@ export const buildShortlist = defineTool<
     // Названные не из результатов поиска в найденные не входили - их не вычитаем.
     const truncated = Math.max(
       0,
-      merged.truncated + merged.entries.length - (shown.length - (named?.outsideResults ?? 0)),
+      merged.truncated +
+        merged.entries.length -
+        (shown.length - (named?.outsideResults ?? 0) - mainExtra.length),
     );
     if (named !== undefined) {
       const count = (status: NamedSupplierOutcome['status']): number =>

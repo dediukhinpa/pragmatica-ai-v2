@@ -58,6 +58,11 @@ export interface WebCandidatePage {
    * иной, получает цену с пометкой «похожий товар» (exact=false), а не точную.
    */
   itemRequirements?: Array<{ item: string; requirements: string }> | undefined;
+  /**
+   * Признаки, названные сотрудником по позициям (цвет, объём, материал, нанесение): по ним модель
+   * в `verdicts` отвечает «подтверждён / противоречит / не указан». Код признаков не выдумывает.
+   */
+  itemTraits?: Array<{ item: string; traits: string[] }> | undefined;
 }
 
 /** Извлекает со страницы город, контакты, цену и срок. */

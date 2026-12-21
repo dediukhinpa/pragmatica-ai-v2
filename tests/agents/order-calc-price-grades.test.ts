@@ -190,7 +190,11 @@ describe('пряники: колбаса не проходит, свои не о
     const candidates = await candidatesOf(deps);
     const l = candidates.find((c) => c.supplierId === 'l');
     expect(l?.prices?.[0]?.approximate).toBeUndefined();
-    expect(candidates.find((c) => c.supplierId === 'k')).toBeUndefined();
+    // .83: код «похожий» без общего слова не снимает; пропущенный моделью ключ - не «тот же».
+    expect(candidates.find((c) => c.supplierId === 'k')?.prices?.[0]).toMatchObject({
+      approximate: true,
+      similar: true,
+    });
     const m = candidates.find((c) => c.supplierId === 'm');
     // Модель ключ пропустила: цена не пропала молча и не попала в «подходящие».
     expect(m?.prices?.[0]).toMatchObject({ approximate: true, similar: true });

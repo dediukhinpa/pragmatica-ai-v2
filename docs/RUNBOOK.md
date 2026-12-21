@@ -2422,7 +2422,6 @@ measure() {
     -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro" \
     -v "$SRC/src/turn-captions.ts:/app/project/src/turn-captions.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
-    -v "$SRC/src/web-offer-fit.ts:/app/project/src/web-offer-fit.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
     -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
@@ -2989,7 +2988,6 @@ measure() {
     -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro" \
     -v "$SRC/src/turn-captions.ts:/app/project/src/turn-captions.ts:ro" \
     -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro" \
-    -v "$SRC/src/web-offer-fit.ts:/app/project/src/web-offer-fit.ts:ro" \
     -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro" \
     -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro" \
@@ -3493,7 +3491,6 @@ MOUNTS=(
   -v "$SRC/src/seal-confirmations.ts:/app/project/src/seal-confirmations.ts:ro"
   -v "$SRC/src/turn-captions.ts:/app/project/src/turn-captions.ts:ro"
   -v "$SRC/src/intent-strictness.ts:/app/project/src/intent-strictness.ts:ro"
-  -v "$SRC/src/web-offer-fit.ts:/app/project/src/web-offer-fit.ts:ro"
   -v "$SRC/src/whole-file-reading.ts:/app/project/src/whole-file-reading.ts:ro"
   -v "$SRC/src/agents/order-calc/request-title.ts:/app/project/src/agents/order-calc/request-title.ts:ro"
   -v "$SRC/src/agents/site-export/prepare-clean-template.ts:/app/project/src/agents/site-export/prepare-clean-template.ts:ro"

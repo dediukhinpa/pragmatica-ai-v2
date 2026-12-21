@@ -33,7 +33,6 @@ import {
   wordStartShare,
 } from '../../kit/domain/product-search';
 import { type PriceItem, type PriceTier, type PurchaseRequest } from '../../kit/domain/models';
-import { ADJECTIVE_SUBJECT_MARK } from '../../kit/domain/shortlist-compare';
 import { formatPriceAmount, type MarketPriceSample } from '../../kit/domain/market-price';
 import { pickStockFields } from '../../kit/domain/price-stock';
 import { articleDescription, pickArticles } from '../../kit/domain/shortlist-articles';
@@ -62,6 +61,7 @@ import {
   type PriceProposal,
 } from '../prices/price-proposals';
 import { rateSupplierCards, type CardRating } from './supplier-rating';
+import { traitsOfItem } from '../../candidate-verdict-apply';
 import {
   markWebFields,
   planRetryWebQueries,
@@ -73,13 +73,10 @@ import { enrichCandidatesWithinReserve } from './web-details';
 import { TIME_RESERVE_REASON } from './turn-reserve';
 import { refineWebHits, type RefinedWebHits } from './web-hits';
 import {
-  MATERIAL_UNKNOWN_NOTE,
-  supplierMaterialDrops,
-  supplierMaterialVerdict,
+  filterRelevantPrices,
   type GradedPriceRow,
 } from './price-relevance';
-import { confirmRowKinds } from './row-kind-confirm';
-import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../kit/domain/product-related';
+import { sharesProductWord } from '../../kit/domain/product-related';
 import { runTelegramSource } from './telegram-source';
 import {
   RARE_DEFINITION_MAX_CARDS,
@@ -90,7 +87,6 @@ import {
   probeRootOf,
   rareDefinitions,
   sameRowsFirst,
-  withSubjectChecked,
   type CardFit,
 } from '../../product-phrase';
 import {
@@ -104,8 +100,8 @@ import {
   rowCriteriaVerdict,
   type RequestCriteria,
 } from '../../request-criteria';
-import { withConfirmedOffers, withQualifierCheck, withTitleProofs } from '../../web-offer-fit';
 import { wordInLastReply } from '../../reply-grounding';
+import { rejectedCards } from '../../card-fit-check';
 import { confirmCardsOnSite } from '../../card-site-proof';
 import { isSuspiciousFileCard } from './suspicious-file-card';
 import { sectionOfFile } from '../../file-origin-note';
@@ -292,17 +288,6 @@ function knowledgeScopeOf(input: KnowledgeSearchInput): KnowledgeScope | undefin
 
 /** Вес оценки кандидата, найденного только по карточке: слабее, чем совпадение по прайсу. */
 const CARD_MATCH_WEIGHT = 0.5;
-/** Во сколько раз снижается оценка поставщика, все цены которого с неизвестным материалом. */
-const UNKNOWN_MATERIAL_SCORE_FACTOR = 0.5;
-
-/** Все цены поставщика помечены «материал не указан»: он идёт ниже тех, у кого материал ясен. */
-function unknownMaterialFactor(prices: readonly MarketPriceSample[] | undefined): number {
-  const all =
-    prices !== undefined &&
-    prices.length > 0 &&
-    prices.every(({ gradeReason }) => gradeReason?.includes(MATERIAL_UNKNOWN_NOTE) === true);
-  return all ? UNKNOWN_MATERIAL_SCORE_FACTOR : 1;
-}
 /** Вес оценки поставщика, найденного только по документу-подсказке: слабее карточки. */
 const DOCUMENT_MATCH_WEIGHT = 0.25;
 /** Сколько документов раздела поставщиков берётся по каждому запросу в кандидаты. */
@@ -854,11 +839,6 @@ function gradeRank(grade: GradedPriceRow['grade']): number {
   return grade === 'exact' ? 0 : 1;
 }
 
-/** Строка, где предмет заявки назван лишь прилагательным: после всех прочих «похожих». */
-function weakRank({ reason }: GradedPriceRow): number {
-  return reason?.includes(ADJECTIVE_SUBJECT_MARK) === true ? 1 : 0;
-}
-
 /** Место по критериям сотрудника: подтверждённые раньше неизвестных и несовпавших. */
 function fitRank({ fit }: GradedPriceRow): number {
   return fit === undefined ? 0 : CRITERIA_FIT_RANK[fit];
@@ -970,16 +950,11 @@ function bestPerSupplier(
     if (
       current === undefined ||
       gradeRank(graded.grade) < gradeRank(current.grade) ||
-      (graded.grade === current.grade && weakRank(graded) < weakRank(current)) ||
+      (graded.grade === current.grade && fitRank(graded) < fitRank(current)) ||
       (graded.grade === current.grade &&
-        weakRank(graded) === weakRank(current) &&
-        fitRank(graded) < fitRank(current)) ||
-      (graded.grade === current.grade &&
-        weakRank(graded) === weakRank(current) &&
         fitRank(graded) === fitRank(current) &&
         coverage(graded) > coverage(current)) ||
       (graded.grade === current.grade &&
-        weakRank(graded) === weakRank(current) &&
         fitRank(graded) === fitRank(current) &&
         coverage(graded) === coverage(current) &&
         graded.row.price < current.row.price)
@@ -994,19 +969,14 @@ function bestPerSupplier(
     byCurrency.set(graded.row.currency, list);
   }
   const placed: Array<{ place: number; graded: GradedPriceRow }> = [];
-  /** Строка с неизвестным материалом идёт после остальных той же оценки. */
-  const unknownMaterialRank = ({ reason }: GradedPriceRow): number =>
-    reason?.includes(MATERIAL_UNKNOWN_NOTE) === true ? 1 : 0;
   for (const list of byCurrency.values()) {
     list.sort(
       (a, b) =>
         gradeRank(a.grade) - gradeRank(b.grade) ||
-        weakRank(a) - weakRank(b) ||
         // Жалоба 1/2: сначала точность по критериям, потом цена («10 самых дешёвых» ставили
         // выше строки с чужим цветом и объёмом).
         fitRank(a) - fitRank(b) ||
         coverage(b) - coverage(a) ||
-        unknownMaterialRank(a) - unknownMaterialRank(b) ||
         a.row.price - b.row.price ||
         compareIds(a.row.supplierId, b.row.supplierId),
     );
@@ -1280,8 +1250,6 @@ interface CardDraft {
   cardGroup?: string | undefined;
   /** Подтверждены предмет и редкое определение по всем позициям, где оно названо (D12). */
   definitionConfirmed?: true | undefined;
-  /** Категория карточки называет предмет каждой позиции заявки (`kindVerdict`). */
-  categoryConfirmed?: true | undefined;
   /** Строки прайса есть, но модель их не проверила (patch-142): без цен, с пометкой. */
   goodsUnchecked?: true | undefined;
 }
@@ -1330,8 +1298,6 @@ function mergeDuplicateDrafts(drafts: readonly CardDraft[]): CardDraft[] {
     }
     winner.definitionConfirmed =
       winner.definitionConfirmed === true || other.definitionConfirmed === true ? true : undefined;
-    winner.categoryConfirmed =
-      winner.categoryConfirmed === true || other.categoryConfirmed === true ? true : undefined;
     if (other.card.status === 'inactive' && winner.card.status !== 'inactive') {
       winner.card = { ...winner.card, status: 'inactive' };
     }
@@ -1424,19 +1390,6 @@ async function externalQueriesOf(
 /** Оценка по месту в выдаче: первый результат = 1, дальше убывает. */
 function rankScore(index: number, total: number): number {
   return total <= 0 ? 0 : (total - index) / total;
-}
-
-/**
- * Доля запросов, чей предмет называют категории карточки (`kindVerdict` = confirmed). Такая
- * карточка идёт выше совпадений по одному слову в строке прайса: категория названа поставщиком,
- * строка могла совпасть случайно. Читает только поля карточки, лишних обращений нет.
- */
-function confirmedShare(card: SupplierCard, matched: ReadonlySet<string>, total: number): number {
-  if (total === 0) return 0;
-  const hits = [...matched].filter(
-    (query) => kindVerdict(query, card.supplies.categories) === 'confirmed',
-  ).length;
-  return hits / total;
 }
 
 /**
@@ -1768,21 +1721,41 @@ export const knowledgeSearch = {
             return { query, priceSearch, cards, rare, documents };
           },
         );
-        // Одна проверка моделью на всю сборку: какие найденные строки - тот же товар. Затем код
-        // убирает чужой материал и «похожие» без общего слова-товара (patch-163).
+        // Одна проверка моделью на всю сборку: какие найденные строки - тот же товар. Код после
+        // неё строки по словам, материалу и категориям не снимает (.83, Q1).
         // Спорные карточки всех позиций - одним вызовом, рядом с проверкой строк.
         const awaitingSite: Set<string>[] = perQuery.map(() => new Set<string>());
         const siteProofs = new Map<string, 'exact' | 'similar'>();
-        // .83 (E1): отдельной проверки строк и спорных карточек моделью здесь больше нет. Поиск
-        // только отбирает кандидатов (свои строки первыми - порядок входа), а «тот же / похожий /
-        // чужой» говорит единая оценка кандидатов в `buildShortlist` после жёстких условий.
-        const checked: GradedPriceRow[][] = perQuery.map((found) =>
-          sameRowsFirst(found.query, rowsToCheck(found.priceSearch)).map((row) => ({
-            row,
-            grade: 'exact' as const,
-          })),
-        );
-        const rejected: Set<string>[] = perQuery.map(() => new Set<string>());
+        const [checked, rejected] = await Promise.all([
+          filterRelevantPrices(
+            deps,
+            context,
+            perQuery.map((found) => {
+              const requirements = requirementsForItem(request, found.query);
+              return {
+                position: found.query,
+                ...(requirements === undefined ? {} : { requirements }),
+                // Свои строки (предмет позиции - предмет строки) идут первыми: предел названий и
+                // вызовов не тратится на «с лентой» и названия коллекций.
+                rows: sameRowsFirst(found.query, rowsToCheck(found.priceSearch)),
+              };
+            }),
+          ),
+          rejectedCards(
+            deps,
+            context,
+            request,
+            perQuery.map(({ query, cards }) => ({
+              query,
+              cards: [...cards].flatMap(([cardId, { card, disputed, byDefinition }]) =>
+                disputed === undefined
+                  ? []
+                  : [{ cardId, name: card.name, texts: disputed, byDefinition, website: card.website }],
+              ),
+            })),
+            awaitingSite,
+          ),
+        ]);
         // D22: карточка по редкому определению с сайтом не вычёркивается сразу, а проверяется по
         // страницам своего сайта ДО показа (после отбора страницы проверять поздно: она уже
         // собрана). Подтверждена - идёт кандидатом с пометкой siteProof; не открылся сайт, товара
@@ -1821,53 +1794,11 @@ export const knowledgeSearch = {
           (sum, found) => sum + shortQueriesOf(found.query).length,
           0,
         );
-        // Предмет позиции в строке сверяется кодом поверх ответа модели: «подвесной фонарь» - не
-        // «подвес», «подвеска» - не «тот же товар» (жалоба 23.12).
-        const related = checked.map((graded, index) =>
-          keepRelatedRows(
-            perQuery[index]?.query ?? '',
-            withSubjectChecked(perQuery[index]?.query ?? '', graded),
-          ),
-        );
-        // Вид изделия подтверждается несколькими признаками, а не одним общим словом
-        // названия (жалоба order/60); сомнительные строки - категории поставщика, затем судья.
-        const relevant = await confirmRowKinds(
-          deps,
-          context,
-          request,
-          perQuery.map(({ query }) => query),
-          related,
-        );
-        // Материал запроса и поставщик: в строках прайса материала нет, он назван в названии или
-        // описании поставщика (срочная 66). Несовместимый поставщик в выдачу позиции не идёт.
-        const rowCards = new Map(
-          (
-            await deps.suppliers.getCards([
-              ...new Set(relevant.flat().map(({ row }) => row.supplierId)),
-            ])
-          ).map((card) => [card.id, card]),
-        );
-        const sameMaterial = relevant.map((graded, index) => {
-          const query = perQuery[index]?.query ?? '';
-          const wanted = `${query} ${requirementsForItem(request, query) ?? ''}`;
-          return graded.flatMap((entry) => {
-            const card = rowCards.get(entry.row.supplierId);
-            // Непроверенная строка «похожей» не названа: её отсекает только явный конфликт.
-            const shown = entry.unverified === true ? 'exact' : entry.grade;
-            if (card === undefined) return [entry];
-            const verdict = supplierMaterialVerdict(wanted, card, entry.row.productName, shown);
-            if (verdict === 'drop') return [];
-            // Материал неизвестен: строка не прячется, идёт ниже (оценка analog) с пометкой.
-            if (verdict === 'unknown') {
-              const reason = [entry.reason, MATERIAL_UNKNOWN_NOTE].filter(Boolean).join('; ');
-              return [{ ...entry, reason }];
-            }
-            return [entry];
-          });
-        });
+        // .83: «тот же / похожий / чужой» для строк решает модель. Сверок предмета, вида
+        // изделия и материала кодом после неё нет: строка не снимается и не поднимается.
         // Критерии сотрудника (цвет, объём, бюджет): строка с другим или неназванным признаком
         // идёт ниже подтверждённых, дороже бюджета - не берётся.
-        const criteriaApplied = sameMaterial.map((graded, index) =>
+        const criteriaApplied = checked.map((graded, index) =>
           withCriteria(criteriaForItemName(request, perQuery[index]?.query ?? ''), graded),
         );
         const byCriteria = criteriaApplied.map((applied) => applied.rows);
@@ -1902,17 +1833,7 @@ export const knowledgeSearch = {
             found.query,
             new Set(found.cards.keys()),
           ),
-          cards: new Map(
-            [...withoutRejected(found.cards, rejected[index] ?? new Set<string>())].filter(
-              ([, { card }]) =>
-                !supplierMaterialDrops(
-                  `${found.query} ${requirementsForItem(request, found.query) ?? ''}`,
-                  card,
-                  '',
-                  'exact',
-                ),
-            ),
-          ),
+          cards: withoutRejected(found.cards, rejected[index] ?? new Set<string>()),
           articles: articleRowsOf(found.query, found.priceSearch, byCriteria[index] ?? []),
         }));
         stages.cardsKept = new Set(settled.flatMap((found) => [...found.cards.keys()])).size;
@@ -2010,7 +1931,7 @@ export const knowledgeSearch = {
         const unverifiedIds =
           UNCHECKED_GOODS_POLICY === 'mark_below_checked'
             ? new Set(
-                sameMaterial.flat().flatMap(({ row, unverified }) =>
+                checked.flat().flatMap(({ row, unverified }) =>
                   unverified === true ? [row.supplierId] : [],
                 ),
               )
@@ -2018,11 +1939,10 @@ export const knowledgeSearch = {
         const uncheckedSuppliers = [...unverifiedIds].filter(
           (id) => !covered.has(id) && !cardsMatched.has(id),
         );
-        // Карточки, уже прочитанные для сверки материала, повторно не читаются (один getCards).
         const missingCards = [
           ...new Set([...covered.keys(), ...documentSuppliers, ...uncheckedSuppliers]),
-        ].filter((id) => !rowCards.has(id));
-        const priceCards = new Map(rowCards);
+        ];
+        const priceCards = new Map<string, SupplierCard>();
         if (missingCards.length > 0) {
           for (const card of await deps.suppliers.getCards(missingCards)) {
             priceCards.set(card.id, card);
@@ -2047,19 +1967,6 @@ export const knowledgeSearch = {
           }
           return any;
         };
-        // Категория карточки называет предмет КАЖДОЙ позиции заявки (решает код, без модели): такая
-        // карточка без цены или с ценой только «похожего» товара идёт выше случайного совпадения
-        // слова в строке прайса (D5: точное выше похожего).
-        const categoryConfirmedEverywhere = (supplierId: string): boolean => {
-          const card = priceCards.get(supplierId) ?? cardsMatched.get(supplierId)?.card;
-          return (
-            card !== undefined &&
-            // D17, ключ 1: точная категория хотя бы одной позиции заявки - точная; «подвесы и
-            // обвесы»: карточка с категорией «обвесы» не отбрасывается в «не проверенное»
-            // только потому, что подвесов у неё нет.
-            queries.some((query) => kindVerdict(query, card.supplies.categories) === 'confirmed')
-          );
-        };
         const rawDrafts: CardDraft[] = [];
         const added = new Set<string>();
         for (const [supplierId, matched] of covered) {
@@ -2069,21 +1976,11 @@ export const knowledgeSearch = {
           const priceScore = [...matched.values()].reduce((sum, v) => sum + v, 0) / queries.length;
           rawDrafts.push({
             card,
-            score:
-              Math.max(
-                priceScore,
-                cardScore * CARD_MATCH_WEIGHT,
-                confirmedShare(
-                  card,
-                  cardsMatched.get(supplierId)?.queries ?? new Set(),
-                  queries.length,
-                ),
-              ) * unknownMaterialFactor(pricesOf.get(supplierId)),
+            score: Math.max(priceScore, cardScore * CARD_MATCH_WEIGHT),
             prices: pricesOf.get(supplierId),
             articles: articlesOf.get(supplierId),
             reference: documentsOf.get(supplierId)?.documentId,
             ...(confirmedEverywhere(supplierId) ? { definitionConfirmed: true as const } : {}),
-            ...(categoryConfirmedEverywhere(supplierId) ? { categoryConfirmed: true as const } : {}),
           });
           added.add(supplierId);
         }
@@ -2094,16 +1991,10 @@ export const knowledgeSearch = {
             score:
               group === CLOSE_CATEGORY_GROUP
                 ? CLOSE_CATEGORY_SCORE
-                : Math.max(
-                    (matched.size / queries.length) * CARD_MATCH_WEIGHT,
-                    confirmedShare(card, matched, queries.length),
-                  ),
+                : (matched.size / queries.length) * CARD_MATCH_WEIGHT,
             reference: documentsOf.get(supplierId)?.documentId,
             ...(group === undefined && confirmedEverywhere(supplierId)
               ? { definitionConfirmed: true as const }
-              : {}),
-            ...(group === undefined && categoryConfirmedEverywhere(supplierId)
-              ? { categoryConfirmed: true as const }
               : {}),
             ...(group === undefined ? {} : { cardGroup: cardGroupText(group, card) }),
             // Найден по карточке, а строки его прайса модель не проверила (patch-142, приёмка
@@ -2164,7 +2055,6 @@ export const knowledgeSearch = {
             ? { priceNote: overBudgetNotes.get(draft.card.id)?.note }
             : {}),
           ...(draft.definitionConfirmed === true ? { definitionConfirmed: true as const } : {}),
-          ...(draft.categoryConfirmed === true ? { categoryConfirmed: true as const } : {}),
           // D22: товар подтверждён страницами сайта самой карточки (ссылка - её сайт в причине).
           ...(siteProofs.has(draft.card.id) ? { siteProof: siteProofs.get(draft.card.id) } : {}),
           // Задача 207: карточка из файла с именем-обрывком и без ИНН, сайта и контактов в подбор
@@ -2359,22 +2249,15 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
           context,
           refined.primary,
           request.items.map((item) => item.name),
-          request.items.flatMap((item) => {
-            const requirements = requirementsForModel(item.requirements);
-            return requirements === undefined ? [] : [{ name: item.name, requirements }];
-          }),
+          request.items.map((item) => ({
+            name: item.name,
+            requirements: requirementsForModel(item.requirements) ?? '',
+            traits: traitsOfItem(item),
+          })),
         );
-        // D30: заголовок найденной страницы называет товар заявки с цветом и объёмом - точный товар
-        // (цена не нужна); цена, где название подтверждает все критерии, перестаёт быть «похожей».
-        const candidates = withTitleProofs(
-          // R31: название без единого определения позиции - «похожий», а не «тот же товар».
-          withQualifierCheck(
-            withConfirmedOffers([...enriched.candidates, ...refined.extras], request.items),
-            request.items,
-          ),
-          found.map((entry) => entry.hit),
-          request.items,
-        ).map(markWebFields);
+        // .83: «тот же / похожий / чужой» по странице даёт вердикт извлечения (`siteVerdict`), а
+        // не заголовок, название или определения позиции: код этих вердиктов не выносит.
+        const candidates = [...enriched.candidates, ...refined.extras].map(markWebFields);
         // Время вышло раньше, чем прочитаны все сайты: менеджер увидит это под списком.
         // Признаки взаимоисключающие; сбой проверки сильнее (сайты не видны, а не отвергнуты).
         const rejectedMark = checkFailed

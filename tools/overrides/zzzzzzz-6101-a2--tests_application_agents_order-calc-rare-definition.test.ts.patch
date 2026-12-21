@@ -1,0 +1,42 @@
+--- tests/application/agents/order-calc-rare-definition.test.ts
++++ tests/application/agents/order-calc-rare-definition.test.ts
+@@ -16,6 +16,11 @@
+ type CardFitPair = Parameters<CardFitChecker['check']>[0][number];
+ 
+ const POSITION = 'календарь с объемными шапками';
++/**
++ * Оценка карточки без цен по слову запроса (вес карточки). .83: надбавки за «категория называет
++ * предмет» (кодовый вердикт вида) нет, прежняя единица была этой надбавкой.
++ */
++const CARD_ONLY_SCORE = 0.5;
+ 
+ function card(id: string, name: string, categories: string[]): SupplierCard {
+   return {
+@@ -109,8 +114,8 @@
+     expect(found.get('publisher')?.definitionConfirmed).toBe(true);
+     expect(found.get('stock')?.definitionConfirmed).toBeUndefined();
+     // Никого не понижаем: оценка карточки по предмету прежняя, и при выключенной проверке тоже.
+-    expect(found.get('stock')?.score).toBe(1);
+-    expect(found.get('publisher')?.score).toBe(1);
++    expect(found.get('stock')?.score).toBe(CARD_ONLY_SCORE);
++    expect(found.get('publisher')?.score).toBe(CARD_ONLY_SCORE);
+   });
+ 
+   test('карточка по определению (предмет решает модель) не поднимается', async () => {
+@@ -193,7 +198,7 @@
+     expect(found.has('vol0')).toBe(false);
+     expect(asked.some((pair) => pair.byDefinition === true)).toBe(false);
+     // Предмет совпал, а определение частое: подписи «не подтверждено» нет, оценка не снижена.
+-    expect(found.get('stock')).toBe(1);
++    expect(found.get('stock')).toBe(CARD_ONLY_SCORE);
+   });
+ 
+   test('обратный: ровно пять карточек - ещё редкое определение', async () => {
+@@ -220,6 +225,6 @@
+ 
+   test('обратный: определения нет в записях ни одной карточки - ничего не меняется', async () => {
+     const found = await run({ name: POSITION, ...SHORTS }, [STOCK], judge().checker);
+-    expect(found.get('stock')).toBe(1);
++    expect(found.get('stock')).toBe(CARD_ONLY_SCORE);
+   });
+ });
