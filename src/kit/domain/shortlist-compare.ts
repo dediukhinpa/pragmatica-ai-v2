@@ -5,6 +5,7 @@ import {
   VERDICT_RANK_CONTRADICTS,
   VERDICT_RANK_SAME_UNSURE,
   VERDICT_RANK_SIMILAR,
+  VERDICT_RANK_UNKNOWN,
   fileOriginRank,
   isShownVerdict,
   shownPricesOf,
@@ -222,7 +223,9 @@ export function compareByCriteria(entries: readonly ShortlistEntry[]): Shortlist
     if (tier === SHORTLIST_TIERS.weakSubject) return 2;
     return tier === SHORTLIST_TIERS.approximate || tier === SHORTLIST_TIERS.none ? 1 : 0;
   };
-  return [...entries].sort(
+  // E17: места по порядку модели считаются здесь, по всему набору: пул, показ и «ещё 10» идут
+  // через эту функцию и получают один и тот же порядок.
+  return stampModelPlaces(entries).sort(
     (a, b) =>
       fileOriginRank(a) - fileOriginRank(b) ||
       weak(a) - weak(b) ||
@@ -338,7 +341,11 @@ export const PRECISION_BANDS = {
 } as const;
 
 /** Поле строки, по которому считается полоса точности (у голых фактов места его нет). */
-type PrecisionFields = { verdict?: ShortlistVerdict | undefined };
+type PrecisionFields = {
+  verdict?: ShortlistVerdict | undefined;
+  /** Сквозное место по порядку модели (E17), считает `stampModelPlaces`; нет - порядок по рангу. */
+  modelPlace?: number | undefined;
+};
 
 /** Строку можно показывать: не `foreign` либо её назвал сам сотрудник (E10). */
 export function isShownByVerdict(
@@ -371,8 +378,63 @@ export function precisionBandOf(entry: PrecisionFields): number {
  * неё «тот же» выше «похожего». Меньше - точнее.
  */
 export function accuracyKeyOf(entry: PrecisionFields): number {
+  // .83, E17: место по порядку модели есть только у рангов 0-3 и меньше любого ключа полосы
+  // `unknown`; без него (нет ответа оценки или сбой) - запасной путь по рангу.
+  return entry.modelPlace ?? rankKeyOf(entry);
+}
+
+/** Запасной ключ порядка: полоса ранга вердикта, внутри неё «тот же» выше «похожего». */
+function rankKeyOf(entry: PrecisionFields): number {
   const fine = verdictRankOf(entry) === VERDICT_RANK_SIMILAR ? 1 : 0;
   return precisionBandOf(entry) * PRECISION_BAND_STEP + fine;
+}
+
+/**
+ * Места по порядку модели (E17). Строки рангов 0-3 с `modelOrder` идут внутри пачки
+ * (`modelBatch`) в порядке модели; пачки между собой - по лучшему рангу строки в пачке; строки
+ * без места - по рангу. `unknown` и `foreign` мест не получают: `unknown` всегда ниже, `foreign`
+ * не показывается. Ни у одной строки места модели нет - возвращается тот же порядок без мест.
+ * Расчёт повторяемый: старое `modelPlace` отбрасывается и считается заново по всему набору.
+ */
+export function stampModelPlaces<T extends PrecisionFields & {
+  modelOrder?: number | undefined;
+  modelBatch?: number | undefined;
+}>(entries: readonly T[]): T[] {
+  const clean = entries.map((entry) => {
+    if (entry.modelPlace === undefined) return entry;
+    const { modelPlace: _drop, ...rest } = entry;
+    return rest as T;
+  });
+  const hasOrder = clean.some(
+    (entry) => entry.modelOrder !== undefined && verdictRankOf(entry) < VERDICT_RANK_UNKNOWN,
+  );
+  if (!hasOrder) return clean;
+  const batchBest = new Map<number, number>();
+  for (const entry of clean) {
+    if (entry.modelOrder === undefined || verdictRankOf(entry) >= VERDICT_RANK_UNKNOWN) continue;
+    const batch = entry.modelBatch ?? 0;
+    batchBest.set(batch, Math.min(batchBest.get(batch) ?? Infinity, rankKeyOf(entry)));
+  }
+  const shownAt = clean
+    .map((entry, at) => ({ entry, at }))
+    .filter(({ entry }) => verdictRankOf(entry) < VERDICT_RANK_UNKNOWN);
+  const sortKey = ({ entry }: { entry: T }): number[] =>
+    entry.modelOrder === undefined
+      ? [rankKeyOf(entry), Infinity, Infinity]
+      : [batchBest.get(entry.modelBatch ?? 0) ?? 0, entry.modelBatch ?? 0, entry.modelOrder];
+  const sorted = [...shownAt].sort((a, b) => {
+    const ka = sortKey(a);
+    const kb = sortKey(b);
+    for (let i = 0; i < ka.length; i += 1) {
+      const diff = (ka[i] ?? 0) === (kb[i] ?? 0) ? 0 : (ka[i] ?? 0) < (kb[i] ?? 0) ? -1 : 1;
+      if (diff !== 0) return diff;
+    }
+    return a.at - b.at;
+  });
+  const place = new Map(sorted.map(({ at }, index) => [at, index]));
+  return clean.map((entry, at) =>
+    place.has(at) ? ({ ...entry, modelPlace: place.get(at) } as T) : entry,
+  );
 }
 
 /** Минимальная полоса точности ключа: вид не тот не даёт полосы выше `band` (D17). */
