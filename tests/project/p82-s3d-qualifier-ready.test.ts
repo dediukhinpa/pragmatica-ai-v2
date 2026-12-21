@@ -5,7 +5,6 @@ import { arrangeShortlist, planShortlist } from '../../src/kit/domain/shortlist-
 import { precisionBandOf } from '../../src/kit/domain/shortlist-compare';
 import { refusalScreenOf } from '../../src/agents/order-calc/build-shortlist';
 import { readyOnlyGrounds, withoutReadyRows } from '../../src/shortlist-place';
-import { withQualifierCheck } from '../../src/web-offer-fit';
 
 /**
  * Пакет .82, запись S6: определения позиции без подтверждения не дают «тот же товар» (R31);
@@ -16,88 +15,6 @@ const CALENDARS = 'календари с объемными шапками';
 const price = (extra: Record<string, unknown> = {}): never =>
   ({ item: CALENDARS, amount: 5, currency: 'RUB', unit: 'шт', ...extra }) as never;
 
-function candidate(offer: string, extra: Record<string, unknown> = {}): SupplierCandidate {
-  return {
-    name: offer,
-    score: 1,
-    webPrices: [price({ offer, ...extra })],
-  } as unknown as SupplierCandidate;
-}
-
-const items = [{ name: CALENDARS, unit: 'шт' }] as never;
-const flags = (list: SupplierCandidate[]) =>
-  list.map((c) => ({
-    similar: c.webPrices?.[0]?.similar === true,
-    approximate: c.webPrices?.[0]?.approximate === true,
-    note: c.webPrices?.[0]?.note,
-  }));
-
-describe('R31: определения позиции не названы - цена «похожая»', () => {
-  test('магнитный календарь без слов про шапку - похожий, с пометкой', () => {
-    const out = withQualifierCheck([candidate('Календарь на магните 2027 "Символика РФ"')], items);
-    const [mark] = flags(out);
-    expect(mark?.similar).toBe(true);
-    expect(mark?.approximate).toBe(true);
-    expect(mark?.note).toContain('«объемными»');
-    expect(mark?.note).toContain('«шапками»');
-  });
-
-  test('названо хотя бы одно определение - остаётся точной', () => {
-    const named = [
-      'Квартальный объемный с вырубкой Серия-Б',
-      'Календарь ТРИО с вырубной шапкой',
-      'Шапки квартальных календарей',
-    ].map((offer) => candidate(offer));
-    for (const mark of flags(withQualifierCheck(named, items))) {
-      expect(mark.similar).toBe(false);
-      expect(mark.approximate).toBe(false);
-    }
-  });
-
-  test('описание страницы в заметке цены тоже подтверждает', () => {
-    const out = withQualifierCheck(
-      [candidate('Календарь настольный', { note: 'с объемной шапкой' })],
-      items,
-    );
-    expect(flags(out)[0]?.similar).toBe(false);
-  });
-
-  test('граница D30: есть цвет и объём - решает сверка критериев, цена не понижается', () => {
-    const criteria = { colors: ['черный'] };
-    const mug = [
-      { name: 'термокружка металлическая черная 500 мл', unit: 'шт', criteria },
-    ] as never;
-    const list = [
-      {
-        name: 'x',
-        score: 1,
-        webPrices: [
-          {
-            item: 'термокружка металлическая черная 500 мл',
-            offer: 'Термокружка черная 500 мл',
-            amount: 5,
-            currency: 'RUB',
-          },
-        ],
-      },
-    ] as unknown as SupplierCandidate[];
-    expect(flags(withQualifierCheck(list, mug))[0]?.similar).toBe(false);
-  });
-
-  test('позиция без определений и назначение не считаются', () => {
-    const plain = [{ name: 'календари', unit: 'шт' }] as never;
-    expect(flags(withQualifierCheck([candidate('Что угодно')], plain))[0]?.similar).toBe(false);
-    const purpose = [{ name: 'кружки для чая', unit: 'шт' }] as never;
-    const row = { item: 'кружки для чая', offer: 'Кружка Дом', amount: 5, currency: 'RUB' };
-    const list = [{ name: 'x', score: 1, webPrices: [row] }] as unknown as SupplierCandidate[];
-    expect(flags(withQualifierCheck(list, purpose))[0]?.similar).toBe(false);
-  });
-
-  test('уже похожая и приблизительная цена не меняется', () => {
-    const already = candidate('Календарь Х', { similar: true, approximate: true, note: 'был' });
-    expect(withQualifierCheck([already], items)[0]).toBe(already);
-  });
-});
 
 describe('S6.1: цена «похожий товар» не стоит в полосе точного', () => {
   function entry(id: string, patch: Partial<ShortlistEntry>): ShortlistEntry {

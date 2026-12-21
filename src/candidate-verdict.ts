@@ -1,4 +1,19 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { readState, writeState, type WorkflowStateStore } from '@business-ai/core';
+import { PRICE_RELEVANCE_TIMEOUT_MS } from './agents/order-calc/price-relevance';
+import { withTimeout } from './agents/order-calc/web-enrichment';
+import type {
+  CandidateVerdictChecker,
+  CandidateVerdictPosition,
+} from './kit/ports/candidate-verdict';
+import {
+  candidateVerdictAnswerSchema,
+  pageVerdictsSchema,
+  verdictBodySchema,
+  type CandidateVerdictAnswer,
+  type VerdictAnswerItem,
+} from './kit/domain/candidate-verdict-answer';
 import {
   SHORTLIST_TRAIT_STATES,
   SHORTLIST_VERDICTS,
@@ -56,23 +71,9 @@ export function normalizeVerdictText(text: string): string {
   return text.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 }
 
-const answerTraitSchema = z.object({
-  trait: z.string(),
-  state: z.string(),
-});
-/** Один ответ модели. Значения вне перечня не роняют пачку: проверка кода делает их `unknown`. */
-export const verdictItemSchema = z.object({
-  verdict: z.string(),
-  differs: z.string().optional(),
-  traits: z.array(answerTraitSchema).optional(),
-  quote: z.string().optional(),
-});
-/** Ответ пачки: по ключу кандидата. */
-export const candidateVerdictAnswerSchema = z.object({
-  results: z.array(verdictItemSchema.extend({ key: z.string() })),
-});
-export type CandidateVerdictAnswer = z.infer<typeof candidateVerdictAnswerSchema>;
-export type VerdictAnswerItem = z.infer<typeof verdictItemSchema>;
+// Схема ответа лежит в kit-домене: её читает и адаптер модели (слой L1 не видит src).
+export { candidateVerdictAnswerSchema, pageVerdictsSchema, verdictBodySchema };
+export type { CandidateVerdictAnswer, VerdictAnswerItem };
 
 /** Вердикт при сбое или без ответа: `unknown`, ни один кандидат не становится `same`. */
 export function unknownVerdict(source: VerdictSource = 'failure'): CandidateVerdict {
@@ -98,23 +99,84 @@ export function checkVerdictItem(
   if (item === undefined) return unknownVerdict();
   if (!isVerdictValue(item.verdict)) return unknownVerdict();
   if (item.verdict === 'unknown') return { verdict: 'unknown', source };
-  const quote = (item.quote ?? '').trim();
-  if (quote === '' || !normalizeVerdictText(text).includes(normalizeVerdictText(quote))) {
-    return unknownVerdict();
+  const fullQuote = (item.quote ?? '').trim();
+  // Цитата проверяется целиком, обрезается только при записи (иначе обрыв слова не найдётся).
+  const quoteFound = quoteInText(fullQuote, text);
+  const quote = trimTo(fullQuote, VERDICT_FIELD_MAX_CHARS);
+  // E13 F1: цитата защищает только same/similar; foreign остаётся foreign без неё (скрыть можно
+  // без доказательства, показать нельзя).
+  if (item.verdict === 'foreign') {
+    return {
+      verdict: 'foreign',
+      ...(quoteFound ? { quote } : {}),
+      source,
+    };
   }
-  const states = new Map<string, TraitState>();
-  for (const answered of item.traits ?? []) {
-    const key = normalizeVerdictText(answered.trait);
-    if (!states.has(key) && isTraitState(answered.state)) states.set(key, answered.state);
-  }
-  const checked = traits.map((trait) => ({
-    trait,
-    state: states.get(normalizeVerdictText(trait)) ?? ('absent' as const),
-  }));
-  const differs = (item.differs ?? '').trim();
+  if (!quoteFound) return unknownVerdict();
+  const checked = traitStates(traits, item.traits ?? []);
+  const differs = trimTo((item.differs ?? '').trim(), VERDICT_FIELD_MAX_CHARS);
   const result: CandidateVerdict = { verdict: item.verdict, traits: checked, quote, source };
   if (item.verdict === 'similar') result.differs = differs === '' ? DIFFERS_NOT_NAMED : differs;
   else if (differs !== '') result.differs = differs;
+  return result;
+}
+
+/** Предел длины полей вердикта в списке (знаки): как в схеме сохранённого списка. */
+const VERDICT_FIELD_MAX_CHARS = 400;
+/** Сколько признаков хранится в вердикте. */
+const VERDICT_MAX_TRAITS = 20;
+/** Цитата короче: не меньше стольких слов или букв (E13 F2). */
+const QUOTE_MIN_WORDS = 2;
+const QUOTE_MIN_LETTERS = 6;
+
+const trimTo = (text: string, max: number): string => (text.length > max ? text.slice(0, max) : text);
+const wordsOf = (text: string): string[] =>
+  normalizeVerdictText(text).match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Цитата - целые слова текста подряд (после нормализации), не короче порога (E13 F2). */
+function quoteInText(quote: string, text: string): boolean {
+  const quoted = wordsOf(quote);
+  if (quoted.length === 0) return false;
+  const letters = quoted.join('').replace(/[^\p{L}]/gu, '').length;
+  if (quoted.length < QUOTE_MIN_WORDS && letters < QUOTE_MIN_LETTERS) return false;
+  const own = wordsOf(text);
+  for (let start = 0; start + quoted.length <= own.length; start += 1) {
+    if (quoted.every((word, offset) => own[start + offset] === word)) return true;
+  }
+  return false;
+}
+
+/**
+ * Состояния названных признаков (E13 F3, F4). Признак ответа сопоставляется признаку входа
+ * после нормализации: точное совпадение, иначе включение в любую сторону; единственное
+ * совпадение засчитывается, несколько или ни одного - признак `absent`. Пустые признаки входа
+ * отбрасываются, всего не больше `VERDICT_MAX_TRAITS`.
+ */
+function traitStates(
+  wanted: readonly string[],
+  answered: ReadonlyArray<{ trait: string; state: string }>,
+): Array<{ trait: string; state: TraitState }> {
+  const normalized = answered.map((item) => ({
+    key: normalizeVerdictText(item.trait),
+    state: item.state,
+  }));
+  const result: Array<{ trait: string; state: TraitState }> = [];
+  for (const raw of wanted) {
+    const trait = trimTo(raw.trim(), VERDICT_FIELD_MAX_CHARS);
+    const key = normalizeVerdictText(trait);
+    if (key === '') continue;
+    if (result.length >= VERDICT_MAX_TRAITS) break;
+    const exact = normalized.filter((item) => item.key === key);
+    const near = normalized.filter(
+      (item) => item.key !== '' && (item.key.includes(key) || key.includes(item.key)),
+    );
+    const matches = exact.length === 1 ? exact : near;
+    const only = matches.length === 1 ? matches[0] : undefined;
+    result.push({
+      trait,
+      state: only !== undefined && isTraitState(only.state) ? only.state : 'absent',
+    });
+  }
   return result;
 }
 
@@ -136,4 +198,354 @@ export function checkVerdictAnswer(
     verdicts.set(candidate.key, checkVerdictItem(byKey.get(candidate.key), candidate.text, traits));
   }
   return verdicts;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Пачечная оценка, память вердиктов, сбой (E1, Q2, Q3)
+// ---------------------------------------------------------------------------------------------
+
+/** Сколько кандидатов одной пачки уходит модели (как `PRICE_RELEVANCE_MAX_NAMES`). */
+export const VERDICT_BATCH_MAX = 40;
+/** Предел входа: уникальных кандидатов на позицию (E3); сверх - без оценки и без показа. */
+export const VERDICT_POSITION_MAX = 40;
+/** Не больше вызовов оценки на один подбор, вместе с повтором половинами (E1). */
+export const VERDICT_MAX_CALLS = 4;
+/** Срок памяти вердиктов, суток. */
+export const VERDICT_MEMORY_DAYS = 30;
+const MS_PER_DAY = 86_400_000;
+/** Пространство имён памяти в `workflow_state`; ключ записи - `candidate-verdict:<posHash>`. */
+export const VERDICT_MEMORY_NAMESPACE = 'candidate-verdict.v1';
+const VERDICT_KEY_PREFIX = 'candidate-verdict:';
+/** Грубая оценка токенов по знакам: шлюз отдаёт их выше, этот слой видит только текст. */
+const CHARS_PER_TOKEN = 4;
+
+/** Сводка оценки для журнала `candidate_verdict_summary` (Q2 п.7). */
+export interface CandidateVerdictSummary {
+  calls: number;
+  candidates: number;
+  memoryHits: number;
+  siteVerdicts: number;
+  unknownByFailure: number;
+  foreign: number;
+  /** Оценка по знакам входа и ответа (около четырёх знаков на токен). */
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** Позиция заявки на входе оценки: предмет, названные признаки, тексты кандидатов по порядку. */
+export interface VerdictRequestPosition {
+  subject: string;
+  traits: readonly string[];
+  /** Подлинная фраза сотрудника из заявки (до 300 знаков): задаёт смысл многозначного слова. */
+  request?: string | undefined;
+  /** Тексты кандидатов в порядке отбора (первые идут в пачку при пределе). */
+  texts: readonly string[];
+}
+
+export interface VerdictRunDeps {
+  /** Внешний сигнал хода: срабатывает, когда время хода вышло (как у проверки строк). */
+  signal?: AbortSignal | undefined;
+  /** Нет - оценка выключена: все кандидаты `unknown` (Q3). */
+  checker?: CandidateVerdictChecker | undefined;
+  state: WorkflowStateStore;
+  clock: { now(): Date };
+  log?: ((event: string, fields?: Record<string, string | number>) => void) | undefined;
+}
+
+/** Итог оценки: вердикт по каждому тексту каждой позиции и тексты сверх предела входа. */
+export interface VerdictRun {
+  /** По позиции: нормализованный текст -> вердикт. */
+  verdicts: Array<Map<string, CandidateVerdict>>;
+  /** По позиции: нормализованные тексты, не вошедшие в предел входа (не оценены, не показаны). */
+  overflow: Array<Set<string>>;
+  summary: CandidateVerdictSummary;
+}
+
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+/** Хэш позиции: предмет и названные признаки, нормализованные (Q2 п.3). */
+export function positionHashOf(
+  subject: string,
+  traits: readonly string[],
+  request?: string | undefined,
+): string {
+  const names = traits.map(normalizeVerdictText).filter((name) => name !== '').sort();
+  // Фраза сотрудника входит в ключ (G7): то же слово в другой заявке значит другое.
+  const phrase = normalizeVerdictText((request ?? '').slice(0, VERDICT_REQUEST_MAX_CHARS));
+  return sha256(`${normalizeVerdictText(subject)}|${names.join(';')}|${phrase}`);
+}
+
+/** Длина фразы сотрудника, которая уходит модели (знаки). */
+export const VERDICT_REQUEST_MAX_CHARS = 300;
+
+/** Хэш текста кандидата. */
+export function textHashOf(text: string): string {
+  return sha256(normalizeVerdictText(text));
+}
+
+const storedVerdictSchema = z.object({
+  verdict: z.enum(SHORTLIST_VERDICTS),
+  differs: z.string().optional(),
+  traits: z
+    .array(z.object({ trait: z.string(), state: z.enum(SHORTLIST_TRAIT_STATES) }))
+    .optional(),
+  quote: z.string().optional(),
+  at: z.string(),
+});
+const memoryRecordSchema = z.record(z.string(), storedVerdictSchema);
+type MemoryRecord = z.infer<typeof memoryRecordSchema>;
+
+async function loadMemory(state: WorkflowStateStore, posHash: string): Promise<MemoryRecord> {
+  try {
+    return (
+      (await readState(state, VERDICT_MEMORY_NAMESPACE, `${VERDICT_KEY_PREFIX}${posHash}`,
+        memoryRecordSchema)) ?? {}
+    );
+  } catch {
+    return {};
+  }
+}
+
+const isFresh = (at: string, now: Date): boolean => {
+  const time = Date.parse(at);
+  return Number.isFinite(time) && now.getTime() - time < VERDICT_MEMORY_DAYS * MS_PER_DAY;
+};
+
+/** Один кандидат, ждущий вердикта модели. */
+interface Pending {
+  position: number;
+  text: string;
+  hash: string;
+}
+
+/** Пачка вызова: до `VERDICT_BATCH_MAX` кандидатов нескольких позиций. */
+type Batch = Pending[];
+
+function inputOf(
+  batch: Batch,
+  positions: readonly VerdictRequestPosition[],
+): { input: { positions: CandidateVerdictPosition[] }; keys: Map<string, Pending> } {
+  const keys = new Map<string, Pending>();
+  const byPosition = new Map<number, CandidateVerdictPosition>();
+  batch.forEach((item, index) => {
+    const key = `c${index + 1}`;
+    keys.set(key, item);
+    let entry = byPosition.get(item.position);
+    if (entry === undefined) {
+      const source = positions[item.position];
+      entry = {
+        p: item.position + 1,
+        subject: source?.subject ?? '',
+        traits: [...(source?.traits ?? [])],
+        ...(source?.request === undefined || source.request.trim() === ''
+          ? {}
+          : { request: source.request.trim().slice(0, VERDICT_REQUEST_MAX_CHARS) }),
+        candidates: [],
+      };
+      byPosition.set(item.position, entry);
+    }
+    entry.candidates.push({ key, text: item.text });
+  });
+  return { input: { positions: [...byPosition.values()] }, keys };
+}
+
+
+/**
+ * Оценить кандидатов позиций заявки (E1). Порядок: уникальные тексты позиции (регистр, ё, пробелы)
+ * до предела входа; память вердиктов (30 суток); остальное - пачками до 40, не больше четырёх
+ * вызовов на подбор; негодная пачка повторяется половинами; не ответившая - `unknown` (Q3).
+ * Ни один кандидат не становится `same` без ответа модели.
+ */
+export async function evaluateCandidates(
+  deps: VerdictRunDeps,
+  positions: readonly VerdictRequestPosition[],
+): Promise<VerdictRun> {
+  const now = deps.clock.now();
+  const summary: CandidateVerdictSummary = {
+    calls: 0,
+    candidates: 0,
+    memoryHits: 0,
+    siteVerdicts: 0,
+    unknownByFailure: 0,
+    foreign: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+  };
+  const verdicts = positions.map(() => new Map<string, CandidateVerdict>());
+  const overflow = positions.map(() => new Set<string>());
+  const memories: MemoryRecord[] = [];
+  const posHashes: string[] = [];
+  const fresh = positions.map(() => new Map<string, MemoryRecord[string]>());
+  const pending: Pending[] = [];
+  for (const [index, position] of positions.entries()) {
+    const posHash = positionHashOf(position.subject, position.traits, position.request);
+    posHashes.push(posHash);
+    const memory = await loadMemory(deps.state, posHash);
+    memories.push(memory);
+    const seen = new Set<string>();
+    for (const text of position.texts) {
+      const norm = normalizeVerdictText(text);
+      if (norm === '' || seen.has(norm)) continue;
+      seen.add(norm);
+      if (seen.size > VERDICT_POSITION_MAX) {
+        overflow[index]?.add(norm);
+        continue;
+      }
+      summary.candidates += 1;
+      const hash = sha256(norm);
+      const stored = memory[hash];
+      if (stored !== undefined && isFresh(stored.at, now)) {
+        const { at: _at, ...body } = stored;
+        verdicts[index]?.set(norm, { ...body, source: 'memory' });
+        summary.memoryHits += 1;
+        continue;
+      }
+      pending.push({ position: index, text, hash });
+    }
+  }
+  if (pending.length > 0 && deps.checker === undefined) {
+    deps.log?.('candidate_verdict_failed', { code: 'disabled', candidates: pending.length });
+  }
+  const failed = (batch: Batch, code: string): void => {
+    for (const item of batch) {
+      verdicts[item.position]?.set(normalizeVerdictText(item.text), unknownVerdict());
+    }
+    deps.log?.('candidate_verdict_failed', { code, candidates: batch.length });
+  };
+  let used = 0;
+  const callBatch = async (batch: Batch, depth: number): Promise<void> => {
+    const checker = deps.checker;
+    if (checker === undefined) return failed(batch, 'disabled');
+    if (used >= VERDICT_MAX_CALLS) return failed(batch, 'calls_exhausted');
+    used += 1;
+    summary.calls += 1;
+    const { input, keys } = inputOf(batch, positions);
+    summary.inputTokens += Math.ceil(JSON.stringify(input).length / CHARS_PER_TOKEN);
+    let answer: CandidateVerdictAnswer | undefined;
+    let code = 'bad_answer';
+    try {
+      // Предел ожидания и сигнал хода - как у проверки строк прайсов.
+      const raw = await withTimeout(
+        (signal) => checker.check(input, { signal }),
+        deps.signal,
+        PRICE_RELEVANCE_TIMEOUT_MS,
+      );
+      summary.outputTokens += Math.ceil(JSON.stringify(raw).length / CHARS_PER_TOKEN);
+      const parsed = candidateVerdictAnswerSchema.safeParse(raw);
+      if (parsed.success) answer = parsed.data;
+    } catch (error) {
+      code = error instanceof Error && error.message.includes('timeout') ? 'timeout' : 'error';
+    }
+    if (answer === undefined) {
+      const half = Math.ceil(batch.length / 2);
+      // Одна повторная попытка половинами; дальше unknown.
+      if (depth === 0 && batch.length > 1 && used + 2 <= VERDICT_MAX_CALLS) {
+        deps.log?.('candidate_verdict_split', { code, candidates: batch.length });
+        await Promise.all([
+          callBatch(batch.slice(0, half), 1),
+          callBatch(batch.slice(half), 1),
+        ]);
+        return;
+      }
+      return failed(batch, code);
+    }
+    const byKey = new Map<string, VerdictAnswerItem>();
+    for (const item of answer.results) if (!byKey.has(item.key)) byKey.set(item.key, item);
+    for (const [key, item] of keys) {
+      const source = positions[item.position];
+      const verdict = checkVerdictItem(byKey.get(key), item.text, source?.traits ?? []);
+      const norm = normalizeVerdictText(item.text);
+      verdicts[item.position]?.set(norm, verdict);
+      if (verdict.source === 'failure') continue;
+      const { source: _source, ...body } = verdict;
+      fresh[item.position]?.set(item.hash, { ...body, at: now.toISOString() });
+    }
+  };
+  const batches: Batch[] = [];
+  for (let start = 0; start < pending.length; start += VERDICT_BATCH_MAX) {
+    batches.push(pending.slice(start, start + VERDICT_BATCH_MAX));
+  }
+  // Первые пачки идут параллельно, лишние сверх предела вызовов - `unknown`.
+  const first = batches.slice(0, VERDICT_MAX_CALLS);
+  for (const extra of batches.slice(VERDICT_MAX_CALLS)) failed(extra, 'calls_exhausted');
+  await Promise.all(first.map((batch) => callBatch(batch, 0)));
+  // Память: только разобранные и проверенные вердикты (не сбой); просроченные чистятся.
+  for (const [index, entries] of fresh.entries()) {
+    if (entries.size === 0) continue;
+    // G6: слияние - перечитать запись перед записью, чужие свежие вердикты не затираются.
+    const record: MemoryRecord = {};
+    const current = await loadMemory(deps.state, posHashes[index] ?? '');
+    for (const [hash, stored] of Object.entries({ ...(memories[index] ?? {}), ...current })) {
+      if (isFresh(stored.at, now)) record[hash] = stored;
+    }
+    for (const [hash, stored] of entries) record[hash] = stored;
+    try {
+      await writeState(
+        deps.state,
+        VERDICT_MEMORY_NAMESPACE,
+        `${VERDICT_KEY_PREFIX}${posHashes[index] ?? ''}`,
+        record,
+      );
+    } catch {
+      deps.log?.('candidate_verdict_memory_failed', {});
+    }
+  }
+  for (const map of verdicts) {
+    for (const verdict of map.values()) {
+      if (verdict.source === 'failure') summary.unknownByFailure += 1;
+      if (verdict.verdict === 'foreign') summary.foreign += 1;
+    }
+  }
+  deps.log?.('candidate_verdict_summary', { ...summary });
+  return { verdicts, overflow, summary };
+}
+
+/** Вход оценки по ключам кандидатов (офлайн-прогон Q6, E1): позиции с кандидатами. */
+export interface KeyedVerdictInput {
+  positions: ReadonlyArray<{
+    subject: string;
+    traits: readonly string[];
+    /** Подлинная фраза сотрудника из заявки (до 300 знаков). */
+    request?: string | undefined;
+    candidates: ReadonlyArray<{ key: string; text: string; supplierId?: string | undefined }>;
+  }>;
+}
+
+/** Итог по ключам: вердикты позиций (ключ кандидата -> вердикт) и сводка. */
+export interface KeyedVerdictRun {
+  /** По позиции: ключ кандидата -> вердикт; кандидат сверх предела входа - `unknown`. */
+  verdicts: Array<Map<string, CandidateVerdict>>;
+  /** Ключи кандидатов сверх предела входа, по позиции (в вердикты не входят). */
+  overflow: Array<Set<string>>;
+  summary: CandidateVerdictSummary;
+}
+
+/**
+ * Оценить кандидатов без `buildShortlist`: тот же движок (память, пачки, сбой), результат по
+ * ключам входа. Кандидаты с одним текстом получают один вердикт.
+ */
+export async function evaluateKeyedCandidates(
+  deps: VerdictRunDeps,
+  input: KeyedVerdictInput,
+): Promise<KeyedVerdictRun> {
+  const run = await evaluateCandidates(
+    deps,
+    input.positions.map((position) => ({
+      subject: position.subject,
+      traits: position.traits,
+      request: position.request,
+      texts: position.candidates.map((candidate) => candidate.text),
+    })),
+  );
+  const verdicts = input.positions.map(() => new Map<string, CandidateVerdict>());
+  const overflow = input.positions.map(() => new Set<string>());
+  input.positions.forEach((position, index) => {
+    for (const candidate of position.candidates) {
+      const norm = normalizeVerdictText(candidate.text);
+      const verdict = run.verdicts[index]?.get(norm);
+      if (verdict !== undefined) verdicts[index]?.set(candidate.key, verdict);
+      else overflow[index]?.add(candidate.key);
+    }
+  });
+  return { verdicts, overflow, summary: run.summary };
 }

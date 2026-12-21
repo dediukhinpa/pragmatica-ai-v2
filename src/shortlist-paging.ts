@@ -85,6 +85,7 @@ import {
   enrichWithinReserve,
   withWebDetails,
 } from './agents/order-calc/web-details';
+import { traitsOfItem } from './candidate-verdict-apply';
 import { searchChannelMore } from './agents/order-calc/telegram-source';
 import { refineWebHits } from './agents/order-calc/web-hits';
 import {
@@ -814,10 +815,11 @@ async function enrichWebEntries(
     work.context,
     found,
     items.map((item) => item.name),
-    items.flatMap((item) => {
-      const requirements = requirementsForModel(item.requirements);
-      return requirements === undefined ? [] : [{ name: item.name, requirements }];
-    }),
+    items.map((item) => ({
+      name: item.name,
+      requirements: requirementsForModel(item.requirements) ?? '',
+      traits: traitsOfItem(item),
+    })),
     SHORTLIST_TIME_RESERVE_MS,
   );
   const rebuilt = new Map<string, ShortlistEntry>();

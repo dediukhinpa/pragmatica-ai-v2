@@ -373,7 +373,6 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/price-file-supplier.ts',
   'src/price-unit-evidence.ts',
   'src/site-product-proof.ts',
-  'src/web-offer-fit.ts',
 ];
 
 /** Корень проекта в образе app. */

@@ -1,19 +1,23 @@
 --- src/domain/shortlist.ts
 +++ src/domain/shortlist.ts
-@@ -338,9 +338,12 @@
-   reference?: string | undefined;
-   /** Релевантность по версии источника, от 0 до 1. */
-   score: number;
+@@ -344,6 +344,8 @@
+    * вернула: кандидата оценивает общая пачка. Код вердикт не меняет.
+    */
+   siteVerdict?: ShortlistVerdict | undefined;
 +  /** Вердикт оценки модели по этому кандидату (.83, E1); при слиянии - лучший по рангу. */
 +  verdict?: ShortlistVerdict | undefined;
- }
- const supplierCandidateSchema: z.ZodType<SupplierCandidate, z.ZodTypeDef, unknown> =
-   z.object({
+   /**
+    * Текст предложения для оценки пачкой, когда у кандидата нет страницы (пост канала): только
+    * данные кандидата, не длиннее предела.
+@@ -364,6 +366,7 @@
+     score: z.number().min(0).max(1),
+     // Схема вердикта объявлена ниже в файле: ссылка откладывается до первого разбора.
+     siteVerdict: z.lazy(() => shortlistVerdictSchema).optional(),
 +    verdict: z.lazy(() => shortlistVerdictSchema).optional(),
-     name: z.string().min(1),
-     supplierId: z.string().min(1).optional(),
-     email: z.string().min(1).optional(),
-@@ -905,6 +908,9 @@
+     offerText: z.string().max(CANDIDATE_OFFER_TEXT_MAX_CHARS).optional(),
+     ...supplierDetailsShape,
+   });
+@@ -933,6 +936,9 @@
    ratingRationale: string | undefined;
    noContacts: true | undefined;
    fileOrigin: FileOrigin | undefined;
@@ -23,7 +27,7 @@
    /** Поля, чьё значение взято у веб-кандидата (см. `webFields` строки). */
    webFields: Set<WebField>;
    /** Сайт и срок группы, взятые у карточки с пометкой «из интернета» (`cardWebMarks`). */
-@@ -1030,6 +1036,8 @@
+@@ -1060,6 +1066,8 @@
          ratingRationale: undefined,
          noContacts: undefined,
          fileOrigin: undefined,
@@ -32,8 +36,8 @@
          webFields: new Set(),
          cardWebMarks: new Set(),
          telegramFields: new Set(),
-@@ -1058,6 +1066,12 @@
-     group.webPrices ??= candidate.webPrices;
+@@ -1097,6 +1105,12 @@
+     }
      group.noContacts ??= candidate.noContacts;
      group.fileOrigin ??= candidate.fileOrigin;
 +    // Кандидат без вердикта - ранг «не определено»: он не даёт группе стать «чужой».
@@ -45,18 +49,25 @@
      const hadLeadTime = group.leadTime !== undefined;
      adoptField(group, 'leadTime', candidate.leadTime, origin('leadTime'));
      // Пометка карточки идёт за значением: срок взят у этого кандидата - и пометка его.
-@@ -1106,7 +1120,9 @@
+@@ -1145,7 +1159,16 @@
      }
    }
    const all = [...groups.values()];
 -  const active = all.filter((group) => group.status !== 'inactive');
 +  const notInactive = all.filter((group) => group.status !== 'inactive');
 +  // .83, E1: `foreign` не показывается и не считается ни в пуле, ни в «ещё N».
-+  const active = notInactive.filter((group) => group.verdictRank !== VERDICT_RANK_FOREIGN);
++  // Чужой и по вердикту страницы сайта (строка целиком из интернета, общего вердикта нет).
++  const foreignBySite = (group: Group): boolean =>
++    group.verdict === undefined &&
++    !group.hasNonWebCandidate &&
++    group.siteVerdict?.verdict === 'foreign';
++  const active = notInactive.filter(
++    (group) => group.verdictRank !== VERDICT_RANK_FOREIGN && !foreignBySite(group),
++  );
    const entryOf = new Map(active.map((group) => [group.supplierId, toEntry(group)]));
    const accuracyKeyOfGroup = (group: Group): number => {
      // Ключ считается по строке показа, а не по группе: у группы источники - множество, а не список.
-@@ -1162,7 +1178,9 @@
+@@ -1201,7 +1224,9 @@
      ...(pool.length === 0 ? {} : { pool }),
      truncated: ranked.length - kept.length,
      ...(options.screen === undefined ? {} : { hidden }),
@@ -67,7 +78,7 @@
    };
  }
  
-@@ -1217,6 +1235,7 @@
+@@ -1261,6 +1286,7 @@
      ...(group.ratingRationale === undefined ? {} : { ratingRationale: group.ratingRationale }),
      ...(group.noContacts === undefined ? {} : { noContacts: group.noContacts }),
      ...(group.fileOrigin === undefined ? {} : { fileOrigin: group.fileOrigin }),

@@ -1,0 +1,44 @@
+--- src/application/agents/order-calc/web-enrichment.ts
++++ src/application/agents/order-calc/web-enrichment.ts
+@@ -104,7 +104,7 @@
+ export interface WebItemRequirements {
+   name: string;
+   requirements: string;
+-  /** Названные сотрудником признаки (`itemTraitsOf`); по ним модель отвечает в `verdicts`. */
++  /** Названные сотрудником признаки (`traitsOfItem`, те же, что у общей оценки); по ним модель отвечает в `verdicts`. */
+   traits?: readonly string[] | undefined;
+ }
+ 
+@@ -161,32 +161,6 @@
+  * заявки: точно либо по словам названия и предложения; чужие позиции отбрасываются), иначе
+  * прежняя одна цена без позиции. По одной цене на позицию - первая в ответе страницы.
+  */
+-/** Разделители требований позиции на отдельные признаки. */
+-const TRAIT_SEPARATORS = /[,;\n]+/u;
+-/** Сколько признаков одной позиции уходит модели. */
+-const ITEM_TRAITS_MAX = 12;
+-/** Предел длины одного признака (знаки). */
+-const ITEM_TRAIT_MAX_CHARS = 80;
+-
+-/**
+- * Признаки позиции, НАЗВАННЫЕ сотрудником: цвета и объёмы из критериев заявки и требования из
+- * задачи по запятым. Код признаков не придумывает: по ним модель отвечает «подтверждён /
+- * противоречит / не указан».
+- */
+-export function itemTraitsOf(item: PurchaseRequest['items'][number]): string[] {
+-  const requirements = requirementsForModel(item.requirements) ?? '';
+-  const named = [
+-    ...(item.criteria?.colors ?? []),
+-    ...(item.criteria?.volumesMl ?? []).map((ml) => `${ml} мл`),
+-    ...requirements.split(TRAIT_SEPARATORS),
+-  ];
+-  const seen = new Set<string>();
+-  return named
+-    .map((trait) => trait.replace(WHITESPACE_RUN, ' ').trim().slice(0, ITEM_TRAIT_MAX_CHARS))
+-    .filter((trait) => trait !== '' && !seen.has(itemKey(trait)) && seen.add(itemKey(trait)))
+-    .slice(0, ITEM_TRAITS_MAX);
+-}
+-
+ /**
+  * Вердикты модели по страницам сайта, проверенные кодом (E1): по каждой позиции один вердикт.
+  * Цитата должна буквально быть в текстах страницы, иначе `unknown`; позиции без ответа - тоже

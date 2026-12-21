@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { WebSearchHit } from '@business-ai/core';
 
 import { refineWebHits } from '../../src/agents/order-calc/web-hits';
-import { webPricesFields, withQueryContext } from '../../src/agents/order-calc/web-enrichment';
+import { withQueryContext } from '../../src/agents/order-calc/web-enrichment';
 import { MemoryWebHitClassifier } from '../../src/kit/adapters/memory/web-candidate-model';
 import type { PurchaseRequest } from '../../src/kit/domain/models';
 import { CTX } from '../agents/support';
@@ -146,42 +146,7 @@ describe('R8: смысл сувениров, чужие значения сло�
   });
 });
 
-describe('R9: строка из интернета проходит сверку предмета', () => {
-  test('цена с названием другого предмета с той же основой - только похожий товар', () => {
-    for (const [position, offer] of [
-      ['подвесы', 'Подвеска мебельная'],
-      ['магниты', 'Магнитола автомобильная'],
-    ] as const) {
-      const fields = webPricesFields(
-        { prices: [{ item: position, offer, amount: 100, currency: 'RUB' }] },
-        [position],
-      );
-      expect(fields.webPrices?.[0]?.similar).toBe(true);
-      expect(fields.webPrices?.[0]?.approximate).toBe(true);
-    }
-  });
-
-  test('прилагательное вместо предмета - только похожий товар с подписью', () => {
-    const fields = webPricesFields(
-      { prices: [{ item: 'магниты', offer: 'Магнитная рамка', amount: 100, currency: 'RUB' }] },
-      ['магниты'],
-    );
-    expect(fields.webPrices?.[0]?.similar).toBe(true);
-    expect(fields.webPrices?.[0]?.approximate).toBe(true);
-  });
-
-  test('сам предмет остаётся точной ценой', () => {
-    const fields = webPricesFields(
-      {
-        prices: [
-          { item: 'подвесы', offer: 'Подвесы для брелоков', amount: 100, currency: 'RUB' },
-        ],
-      },
-      ['подвесы'],
-    );
-    expect(fields.webPrices?.[0]?.similar).toBeUndefined();
-  });
-
+describe('R9: близкие слова в выдаче интернета', () => {
   const near = hit(
     'real',
     'Подвески сувенирные на заказ, производство',

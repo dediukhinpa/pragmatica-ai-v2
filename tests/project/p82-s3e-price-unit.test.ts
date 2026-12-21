@@ -2,8 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import { webPricesFields } from '../../src/agents/order-calc/web-enrichment';
 import { formatPriceWithQualifier } from '../../src/kit/domain/market-price';
 import { unitUnclearOnPage } from '../../src/price-unit-evidence';
-import { withQualifierCheck } from '../../src/web-offer-fit';
-import { unconfirmedNoteOf } from '../../src/web-offer-fit';
 
 /**
  * Пакет .82, запись S6: сумма «от N» без «за шт» рядом - минимальная цена неизвестно за какой
@@ -51,7 +49,7 @@ describe('webPricesFields: единица не ясна', () => {
     }) as never;
 
   test('цена «от», без единицы, с пометкой; показ как в просьбе', () => {
-    const fields = webPricesFields(facts(17403), [POSITION], new Set(), [LIST, WIDGET]);
+    const fields = webPricesFields(facts(17403), [POSITION], undefined, [LIST, WIDGET]);
     const [price] = fields.webPrices ?? [];
     expect(price?.qualifier).toBe('from');
     expect(price?.unit).toBeUndefined();
@@ -62,7 +60,7 @@ describe('webPricesFields: единица не ясна', () => {
 
   test('единица названа на странице - цена как была', () => {
     const [price] =
-      webPricesFields(facts(355), [POSITION], new Set(), ['Календарь от 355 руб/шт']).webPrices ??
+      webPricesFields(facts(355), [POSITION], undefined, ['Календарь от 355 руб/шт']).webPrices ??
       [];
     expect(price?.unit).toBe('шт');
     expect(price?.qualifier).toBeUndefined();
@@ -71,34 +69,5 @@ describe('webPricesFields: единица не ясна', () => {
   test('без текстов страницы - как раньше', () => {
     const [price] = webPricesFields(facts(17403), [POSITION]).webPrices ?? [];
     expect(price?.unit).toBe('шт');
-  });
-});
-
-describe('пометки сверяются с названием товара, а не с сайтом', () => {
-  test('R31: пометка цены', () => {
-    const list = [
-      {
-        name: 'x',
-        score: 1,
-        webPrices: [
-          {
-            item: 'календари с объемными шапками',
-            offer: 'Календарь на магните',
-            amount: 5,
-            currency: 'RUB',
-          },
-        ],
-      },
-    ] as never;
-    const items = [{ name: 'календари с объемными шапками', unit: 'шт' }] as never;
-    const note = withQualifierCheck(list, items)[0]?.webPrices?.[0]?.note;
-    expect(note).toContain('в названии товара не указано');
-    expect(note).toContain('проверьте');
-    expect(note).not.toContain('на сайте');
-  });
-
-  test('D30: пометка «металлическая»', () => {
-    const note = unconfirmedNoteOf('металлическая термокружка', 'Термокружка черная');
-    expect(note).toBe('в названии товара не указано: «металлическая», проверьте');
   });
 });

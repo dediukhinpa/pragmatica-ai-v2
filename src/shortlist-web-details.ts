@@ -19,6 +19,7 @@ import {
 } from './agents/order-calc/deps';
 import { siteUrlVariants } from './agents/order-calc/site-check';
 import { otherWwwHost } from './card-site-proof';
+import { loadMainWarehouseIds } from './main-warehouses';
 import { withinTurnReserve } from './agents/order-calc/turn-reserve';
 import { codeOf } from './agents/order-calc/web-enrichment';
 import { siteHostOf } from './agents/order-calc/web-page-facts';
@@ -1318,6 +1319,7 @@ async function checkSupplier(
   saveBlock: (block: SiteBlock) => void,
   onParked: () => void,
   onSearched: (outcomes: SearchOutcomes) => void,
+  onProduct: (outcome: 'unreadable' | 'missing') => void = () => undefined,
 ): Promise<boolean> {
   const { deps, context, industry } = run;
   const { entry, needs, links, stock } = target;
@@ -1373,6 +1375,7 @@ async function checkSupplier(
       outcome: 'site_unreadable',
       status: site?.status ?? 'none',
     });
+    onProduct('unreadable');
   }
   if (site !== undefined && !SITE_CLOSED.has(site.status)) {
     const finds = await findOnSite(run, host, target, site, checkedAt, onLimited);
@@ -1383,6 +1386,7 @@ async function checkSupplier(
           ? 'product_on_site'
           : 'product_not_on_site',
       });
+      if (!finds.product.some((item) => item.kind === 'product')) onProduct('missing');
     }
     // Срок с карточки товара точнее общего срока сайта: он идёт первым.
     found.unshift(...finds.product);
@@ -1513,6 +1517,8 @@ export function createShortlistWebDetails(
 
   const add: ReportingWebDetails['add'] = async (context, entries, wanted, report) => {
     if (deps.webPageReader === undefined) return [...entries];
+    // R14 (E7): главные складские - настройка в состоянии, а не список в коде.
+    const mainIds = await loadMainWarehouseIds(deps.state);
     const targets = entries.flatMap((entry): Target[] => {
       const needs = needsOf(entry, wanted);
       const links = linksWanted(entry);
@@ -1544,6 +1550,8 @@ export function createShortlistWebDetails(
     const linksFound = new Map<string, ArticleLinks>();
     const stockFound = new Map<string, ArticleStock>();
     const blocked = new Map<string, SiteBlock>();
+    // R14: исход поиска товара на сайте поставщика (только для главных складских).
+    const productFacts = new Map<string, 'unreadable' | 'missing'>();
     // Домен сайта истёк или продаётся (177): строка только из интернета в список не идёт.
     const parked = new Set<string>();
     // Пока строка не проверена до конца, она помечена; проверенная пометку теряет.
@@ -1593,6 +1601,9 @@ export function createShortlistWebDetails(
             (outcomes) => {
               if (bounded.signal?.aborted !== true) report?.(id, outcomes);
             },
+            (outcome) => {
+              if (bounded.signal?.aborted !== true) productFacts.set(id, outcome);
+            },
           );
           if (bounded.signal?.aborted === true) return;
           if (limited) unchecked.set(id, 'limit');
@@ -1627,6 +1638,13 @@ export function createShortlistWebDetails(
       const details = sameMaterialDetails(found.get(entry.supplierId) ?? [], wanted.products);
       const reason = entry.unchecked ?? unchecked.get(entry.supplierId);
       const block = blocked.get(entry.supplierId);
+      // R14: «сайт не читается» и «точного на сайте не нашли» - факт строки главного склада;
+      // недосмотренная (по времени или лимиту) проверка фактом не становится.
+      const fact =
+        mainIds.has(entry.supplierId) && reason === undefined
+          ? productFacts.get(entry.supplierId)
+          : undefined;
+      const siteBlock = block ?? (fact === 'unreadable' ? ('unread' as const) : undefined);
       return {
         ...withSiteStock(
           withArticleLinks(entry, linksFound.get(entry.supplierId)),
@@ -1634,7 +1652,8 @@ export function createShortlistWebDetails(
         ),
         ...(details.length === 0 ? {} : { webDetails: [...details] }),
         ...(reason === undefined ? {} : { unchecked: reason }),
-        ...(block === undefined ? {} : { siteBlocked: block }),
+        ...(siteBlock === undefined ? {} : { siteBlocked: siteBlock }),
+        ...(fact === 'missing' ? { siteProductMissing: true as const } : {}),
       };
     });
   };
