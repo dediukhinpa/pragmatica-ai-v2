@@ -58,6 +58,12 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   shortlist_paging_channel: 'info',
   shortlist_paging_web_step: 'info',
   shortlist_paging_base_unavailable: 'warning',
+  // .83: оценка кандидатов моделью. Сбой пачки и памяти не ломает подбор (кандидаты `unknown`).
+  candidate_verdict_failed: 'warning',
+  candidate_verdict_memory_failed: 'warning',
+  candidate_verdict_split: 'info',
+  candidate_verdict_retry_missing: 'info',
+  candidate_verdict_summary: 'info',
   shortlist_paging_card_lookup_failed: 'warning',
   shortlist_paging_web_failed: 'warning',
   supplier_discovery: 'info',

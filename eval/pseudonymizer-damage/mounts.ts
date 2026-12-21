@@ -27,7 +27,6 @@ export const PSEUDO_MEASURE_FILES: readonly string[] = [
   'src/agents/order-calc/web-enrichment.ts',
   'src/kit/adapters/litellm/shortlist-model-comparer.ts',
   'src/kit/adapters/postgres/supplier-repository.ts',
-  'src/kit/domain/category-groups.ts',
   'src/kit/domain/lead-time.ts',
   'src/kit/domain/market-price.ts',
   'src/kit/domain/price-file-date.ts',
@@ -45,11 +44,9 @@ export const PSEUDO_MEASURE_FILES: readonly string[] = [
   'src/kit/domain/price-stock.ts',
   'src/kit/domain/product-search.ts',
   'src/price-unit-evidence.ts',
-  'src/product-phrase.ts',
-  'src/request-criteria.ts',
-  'src/ru-places-data.ts',
-  'src/ru-places.ts',
-  'src/search-mode.ts',
+  'src/candidate-verdict.ts',
+  'src/kit/domain/candidate-verdict-answer.ts',
+  'src/kit/domain/web-candidate.ts',
 ];
 
 /** Корень проекта в образе app. */
