@@ -170,10 +170,12 @@ async function runScenario(options: {
   const entries = proposal?.entries ?? [];
   const firstCalls = gateway.models.length;
   let pageTwo: string[] | undefined;
+  let all = entries;
   if (options.morePage === true) {
     const first = new Set(entries.map((entry) => entry.supplierId));
     await showMoreSuppliers.execute({ requestId: REQUEST_ID, count: SHOWN }, deps, CTX);
-    pageTwo = ((await loadProposal(deps, REQUEST_ID))?.entries ?? [])
+    all = (await loadProposal(deps, REQUEST_ID))?.entries ?? [];
+    pageTwo = all
       .map((entry) => entry.supplierId)
       .filter((id) => !first.has(id));
   }
@@ -186,7 +188,7 @@ async function runScenario(options: {
     events,
     main,
     similarReasons: new Map(
-      entries.map((entry) => [
+      all.map((entry) => [
         entry.supplierId,
         entry.verdict?.verdict === 'similar' ? entry.verdict.differs : undefined,
       ]),
@@ -254,14 +256,14 @@ describe('Q1: приоритет вердикта повтора', () => {
       expect(base.ids).toContain(id);
       expect(out.ids).not.toContain(id);
     }
-    expect(out.ids.length).toBe(SHOWN);
-    expect(out.truncated).toBe(base.truncated - 3);
+    // F11: после повтора в десятке только same (5), 6 похожих и так считаются в «ещё N».
+    expect(out.ids.length).toBe(SAME_COUNT + 1);
+    expect(out.truncated).toBe(SUPPLIERS - 3 - out.ids.length);
   });
 
-  test('similar повтора идёт с причиной, same повтора поднимает кандидата', async () => {
+  test('same повтора поднимает кандидата в десятку', async () => {
     const out = await runScenario({});
     expect(out.ids).toContain('s14');
-    expect(out.similarReasons.get('s08')).toBe('другая форма');
   });
 
   test('событие журнала: сколько заменено и сколько ушло в чужие', async () => {
@@ -274,6 +276,55 @@ describe('Q1: приоритет вердикта повтора', () => {
     expect(ev?.fields.toForeign).toBe(3);
     expect(ev?.fields.toSame).toBe(1);
     expect(ev?.fields.model).toBe(STRONG_MODEL);
+  });
+});
+
+/** F11: вердикты по номеру поставщика в тексте кандидата. */
+const byId = (table: Record<string, string>, otherwise: string) => (text: string): string => {
+  const id = /s\d\d\b/u.exec(text)?.[0] ?? '';
+  return table[id] ?? otherwise;
+};
+
+describe('F11: similar повтора - в «ещё 10», не в первую десятку', () => {
+  const MAIN = byId(
+    { s01: 'same', s02: 'same', s03: 'same', s04: 'same', s08: 'unknown' },
+    'similar',
+  );
+  const STRONG = byId({ s01: 'same', s02: 'same', s03: 'same', s08: 'unknown' }, 'similar');
+
+  test('same 3 + similar 4 + unknown 1: десятка same и unknown, similar в «ещё»', async () => {
+    const out = await runScenario({ mainOf: MAIN, strongOf: STRONG, suppliers: 8, morePage: true });
+    expect(out.gateway.models.length).toBe(1);
+    expect([...out.ids].sort()).toEqual(['s01', 's02', 's03', 's08']);
+    expect(out.truncated).toBe(4);
+    // Вторая страница: похожие, с причиной отличия, без нового вызова сильной модели.
+    expect([...(out.pageTwo ?? [])].sort()).toEqual(['s04', 's05', 's06', 's07']);
+    expect(out.gateway.models.length).toBe(1);
+    for (const id of ['s04', 's05', 's06', 's07']) {
+      expect(out.similarReasons.get(id)).toBe('другая форма');
+    }
+  });
+
+  test('после повтора same нет ни одного: похожие остаются в десятке с причиной', async () => {
+    const out = await runScenario({
+      mainOf: byId({ s01: 'same', s02: 'same' }, 'similar'),
+      strongOf: () => 'similar',
+      suppliers: 6,
+    });
+    expect(out.gateway.models.length).toBe(1);
+    expect(out.ids.length).toBe(6);
+    expect(out.similarReasons.get('s01')).toBe('другая форма');
+  });
+
+  test('без повтора поведение прежнее: похожие в десятке', async () => {
+    const out = await runScenario({ mainOf: MAIN, strongOf: STRONG, suppliers: 8, setting: false });
+    expect(out.gateway.models.length).toBe(0);
+    expect(out.ids.length).toBe(8);
+  });
+
+  test('повтор не удался (сбой): похожие остаются в десятке', async () => {
+    const out = await runScenario({ mainOf: MAIN, strongOf: STRONG, suppliers: 8, mode: 'throw' });
+    expect(out.ids.length).toBe(8);
   });
 });
 
@@ -316,8 +367,10 @@ describe('Q1: сбой повтора не ломает показ', () => {
 
   test('частичный ответ: ключи без ответа остаются как у основной', async () => {
     const out = await runScenario({ mode: 'partial' });
-    // Ответ только на c1, c2 (same): s05-s07 не пропали, потому что ответа по ним нет.
-    for (const id of ['s05', 's06', 's07']) expect(out.ids).toContain(id);
+    // Ответ только на c1, c2 (same): s05-s07 не чужие (ответа нет), но похожие уходят в «ещё N».
+    const base = await runScenario({ setting: false });
+    expect(out.ids.length + out.truncated).toBe(base.ids.length + base.truncated);
+    for (const id of ['s05', 's06', 's07']) expect(out.ids).not.toContain(id);
   });
 });
 
