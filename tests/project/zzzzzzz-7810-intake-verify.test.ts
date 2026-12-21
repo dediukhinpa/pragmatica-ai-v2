@@ -328,7 +328,7 @@ describe('ревью F21: признаки не снимаются, фрагме
         makerAsk: true as const,
       },
     ],
-  };
+  } as unknown as IntakeVerifyInput['request'];
   const said: IntakeVerifyInput = {
     message: 'нужны чёрные кружки с логотипом, только в Челябинске, под заказ',
     earlier: [],
