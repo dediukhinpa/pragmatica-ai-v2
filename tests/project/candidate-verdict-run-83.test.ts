@@ -383,3 +383,34 @@ describe('E17: порядок ответа и токены', () => {
       .toBe('true');
   });
 });
+
+describe('G9: один текст у разных поставщиков - разные ключи', () => {
+  const position = { subject: 'подвес', traits: [] as string[] };
+  const text = 'Подвес 1';
+
+  test('разные поставщики и категории: два ключа, два вердикта', async () => {
+    const checker = new RecordedChecker();
+    const { deps } = setup(checker);
+    const run = await evaluateCandidates(deps, [{
+      ...position,
+      texts: [text, text],
+      stables: ['прайс|Паракорд|cord|изделия из паракорда', 'прайс|Ёлка|tree|ёлочные игрушки'],
+    }]);
+    expect(checker.calls[0]?.positions[0]?.candidates.length).toBe(2);
+    expect(run.verdicts[0]?.size).toBe(2);
+  });
+
+  test('тот же поставщик, новая цена в ctx: попадание в память, без вызова', async () => {
+    const checker = new RecordedChecker();
+    const { deps } = setup(checker);
+    const stables = ['прайс|Паракорд|cord|изделия из паракорда'];
+    await evaluateCandidates(deps, [{
+      ...position, texts: [text], stables, contexts: ['цена: 100 RUB'],
+    }]);
+    const again = await evaluateCandidates(deps, [{
+      ...position, texts: [text], stables, contexts: ['цена: 120 RUB'],
+    }]);
+    expect(checker.calls.length).toBe(1);
+    expect(again.summary.memoryHits).toBe(1);
+  });
+});
