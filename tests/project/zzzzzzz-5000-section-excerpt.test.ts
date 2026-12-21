@@ -133,7 +133,9 @@ describe('S6.2: раздел целиком', () => {
   test('отрывок с ПДн по-прежнему скрыт', async () => {
     const deps = await setup(true);
     deps.knowledge = {
-      search: async () => [{ documentId: FILE, snippet: FIRST, score: 1 }],
+      search: async () => [
+        { documentId: FILE, snippet: 'звоните +7 912 345 67 89, ivan@example.com', score: 1 },
+      ],
       sectionOf: async () => `${HEAD}\nзвоните +7 912 345 67 89, ivan@example.com`,
     } as SectionAwareKnowledge;
     const out = await searchDiskContentOn(deps, { query: QUERY });
@@ -144,7 +146,7 @@ describe('S6.2: раздел целиком', () => {
   async function excerptFor(line: string): Promise<string> {
     const deps = await setup(true);
     deps.knowledge = {
-      search: async () => [{ documentId: FILE, snippet: FIRST, score: 1 }],
+      search: async () => [{ documentId: FILE, snippet: `${HEAD}\n${line}`, score: 1 }],
       sectionOf: async () => `${HEAD}\n${line}`,
     } as SectionAwareKnowledge;
     const out = await searchDiskContentOn(deps, { query: QUERY });
@@ -178,5 +180,28 @@ describe('S6.2: раздел целиком', () => {
       '1743,00 1607,00 [PERSON_1]',
     ];
     for (const line of mixed) expect(await excerptFor(line)).toContain(HIDDEN);
+  });
+
+  test('S7: раздел рискован, прежний отрывок чист - виден прежний отрывок', async () => {
+    const deps = await setup(true);
+    const plain = 'Подвес сувенирный: 120 руб. за штуку';
+    deps.knowledge = {
+      search: async () => [{ documentId: FILE, snippet: plain, score: 1 }],
+      sectionOf: async () =>
+        `${HEAD}\nдата 2026-07-01 00:00:00 заказ 79123456789 ссылка https://x.example/a`,
+    } as SectionAwareKnowledge;
+    const out = await searchDiskContentOn(deps, { query: QUERY });
+    expect(out.files[0]?.snippet).toBe(plain);
+  });
+
+  test('телефон и в разделе, и в прежнем отрывке - скрыто всё', async () => {
+    const deps = await setup(true);
+    const phone = 'звоните 8 912 345 67 89';
+    deps.knowledge = {
+      search: async () => [{ documentId: FILE, snippet: phone, score: 1 }],
+      sectionOf: async () => `${HEAD}\n${phone}`,
+    } as SectionAwareKnowledge;
+    const out = await searchDiskContentOn(deps, { query: QUERY });
+    expect(out.files[0]?.snippet).toContain(HIDDEN);
   });
 });
