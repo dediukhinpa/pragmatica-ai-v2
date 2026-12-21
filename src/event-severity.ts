@@ -439,6 +439,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   web_hit_classify: 'info',
   web_hit_classify_done: 'info',
   web_hits_refined: 'info',
+  // .84 F25: включён ли широкий плановый поиск (100 результатов) при сборке
+  wide_web_search: 'info',
   shortlist_ranked: 'info',
   // Названные сотрудником поставщики в шорт-листе: только числа итогов по названиям.
   shortlist_named_suppliers: 'info',
