@@ -101,7 +101,14 @@ function stripVerdictInput(
     subject: clean(position.subject),
     ...(position.request === undefined ? {} : { request: clean(position.request) }),
     traits: position.traits.map(clean),
-    candidates: position.candidates.map(({ key, text }) => ({ key, text: clean(text) })),
+    ...(position.others === undefined || position.others.length === 0
+      ? {}
+      : { others: position.others.map(clean) }),
+    candidates: position.candidates.map(({ key, text, ctx }) => ({
+      key,
+      text: clean(text),
+      ...(ctx === undefined || ctx === '' ? {} : { ctx: clean(ctx) }),
+    })),
   }));
   const dropped = mode === 'enforce' && failed > 0 ? 1 : 0;
   if (totalWebPiiCounts(counts) > 0 || failed > 0) {
@@ -128,6 +135,17 @@ export class ModelCandidateVerdictChecker implements CandidateVerdictChecker {
     private readonly model: string,
     private readonly options: { strip?: PriceRelevancePiiStrip | undefined } = {},
   ) {}
+
+  /** Текст так, как он уходит модели: цитата сверяется с ним, а не с исходным (E16). */
+  sentText(text: string): string {
+    const strip = this.options.strip;
+    if (strip === undefined || strip.mode !== 'enforce') return text;
+    try {
+      return (strip.sanitize ?? sanitizeWebPageText)(text).text;
+    } catch {
+      return text;
+    }
+  }
 
   async check(input: CandidateVerdictInput, options: CandidateVerdictOptions): Promise<unknown> {
     options.signal.throwIfAborted();

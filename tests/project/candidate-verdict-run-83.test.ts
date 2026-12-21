@@ -221,3 +221,95 @@ describe('память для вердиктов страниц сайтов', (
     )).toBe(false);
   });
 });
+
+/** Ответ записан по ключам; ключи вне `answered` модель пропускает на первом вызове. */
+class PartialChecker implements CandidateVerdictChecker {
+  calls: CandidateVerdictInput[] = [];
+  constructor(
+    private readonly quote: (text: string) => string,
+    private readonly skipFirst: boolean,
+    private readonly sent?: (text: string) => string,
+  ) {}
+  sentText(text: string): string {
+    return this.sent === undefined ? text : this.sent(text);
+  }
+  async check(input: CandidateVerdictInput): Promise<unknown> {
+    this.calls.push(input);
+    const first = this.calls.length === 1;
+    return {
+      results: input.positions.flatMap((position) =>
+        position.candidates
+          .filter((candidate, at) => !(this.skipFirst && first && at % 2 === 1))
+          .map((candidate) => ({
+            key: candidate.key,
+            verdict: 'same',
+            quote: this.quote(candidate.text),
+          })),
+      ),
+    };
+  }
+}
+
+describe('E16: многоточие, дозапрос, контекст', () => {
+  const position = { subject: 'настольная лампа', traits: [] as string[] };
+
+  test('цитата с многоточием: части по порядку проходят, не по порядку - нет', async () => {
+    const text = 'Лампа настольная светодиодная с регулировкой яркости белая';
+    for (const [quote, verdict] of [
+      ['Лампа настольная ... яркости белая', 'same'],
+      ['Лампа настольная…яркости белая', 'same'],
+      ['яркости белая .. Лампа настольная', 'unknown'],
+      ['Лампа настольная ... кабель', 'unknown'],
+      ['Лампа ... белая', 'unknown'],
+    ] as const) {
+      const { deps } = setup(new PartialChecker(() => quote, false));
+      const run = await evaluateCandidates(deps, [{ ...position, texts: [text] }]);
+      expect(run.verdicts[0]?.get(normalizeVerdictText(text))?.verdict).toBe(verdict);
+    }
+  });
+
+  test('цитата сверяется с текстом, ушедшим модели (после очистки)', async () => {
+    const raw = 'Лампа настольная Иванов Иван Иванович 8 900';
+    const sent = (text: string): string => text.replace('Иванов Иван Иванович', '[ФИО]');
+    const checker = new PartialChecker(() => 'настольная [ФИО] 8 900', false, sent);
+    const { deps } = setup(checker);
+    const run = await evaluateCandidates(deps, [{ ...position, texts: [raw] }]);
+    expect(run.verdicts[0]?.get(normalizeVerdictText(raw))?.verdict).toBe('same');
+  });
+
+  test('ключи без ответа - один дозапрос только их; предел 4 вызовов не нарушается', async () => {
+    const checker = new PartialChecker((text) => text.split(' ').slice(0, 2).join(' '), true);
+    const { deps, events } = setup(checker);
+    const list = texts(4);
+    const run = await evaluateCandidates(deps, [{ ...position, texts: list }]);
+    expect(checker.calls.length).toBe(2);
+    expect(checker.calls[1]?.positions[0]?.candidates.length).toBe(2);
+    for (const text of list) {
+      expect(run.verdicts[0]?.get(normalizeVerdictText(text))?.verdict).toBe('same');
+    }
+    expect(events.find((item) => item.event === 'candidate_verdict_summary')?.fields.calls)
+      .toBe(2);
+  });
+
+  test('предел вызовов исчерпан: ключи без ответа - unknown, пятого вызова нет', async () => {
+    const checker = new PartialChecker((text) => text.split(' ').slice(0, 2).join(' '), true);
+    const { deps } = setup(checker);
+    const many = Array.from({ length: VERDICT_MAX_CALLS * 40 }, (_, at) => `Лампа вид ${at}`);
+    await evaluateCandidates(deps, [{ ...position, texts: many }]);
+    expect(checker.calls.length).toBeLessThanOrEqual(VERDICT_MAX_CALLS);
+  });
+
+  test('ctx и others доходят до входа модели', async () => {
+    const checker = new PartialChecker((text) => text.split(' ').slice(0, 2).join(' '), false);
+    const { deps } = setup(checker);
+    await evaluateCandidates(deps, [{
+      ...position,
+      texts: ['Лампа настольная белая'],
+      contexts: ['Свет и светильники'],
+      others: ['кружка'],
+    }]);
+    const sent = checker.calls[0]?.positions[0];
+    expect(sent?.others).toEqual(['кружка']);
+    expect(sent?.candidates[0]?.ctx).toBe('Свет и светильники');
+  });
+});

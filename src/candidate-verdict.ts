@@ -136,15 +136,27 @@ const wordsOf = (text: string): string[] =>
 
 /** Цитата - целые слова текста подряд (после нормализации), не короче порога (E13 F2). */
 function quoteInText(quote: string, text: string): boolean {
-  const quoted = wordsOf(quote);
-  if (quoted.length === 0) return false;
-  const letters = quoted.join('').replace(/[^\p{L}]/gu, '').length;
-  if (quoted.length < QUOTE_MIN_WORDS && letters < QUOTE_MIN_LETTERS) return false;
+  // E16: многоточие («...», «…», «..») делит цитату на части; каждая часть проходит правило F2
+  // сама, части стоят в тексте по порядку.
+  const parts = quote.split(/\.{2,}|…/u).filter((part) => wordsOf(part).length > 0);
+  if (parts.length === 0) return false;
   const own = wordsOf(text);
-  for (let start = 0; start + quoted.length <= own.length; start += 1) {
-    if (quoted.every((word, offset) => own[start + offset] === word)) return true;
+  let from = 0;
+  for (const part of parts) {
+    const quoted = wordsOf(part);
+    const letters = quoted.join('').replace(/[^\p{L}]/gu, '').length;
+    if (quoted.length < QUOTE_MIN_WORDS && letters < QUOTE_MIN_LETTERS) return false;
+    let found = -1;
+    for (let start = from; start + quoted.length <= own.length; start += 1) {
+      if (quoted.every((word, offset) => own[start + offset] === word)) {
+        found = start;
+        break;
+      }
+    }
+    if (found < 0) return false;
+    from = found + quoted.length;
   }
-  return false;
+  return true;
 }
 
 /**
@@ -241,6 +253,10 @@ export interface VerdictRequestPosition {
   request?: string | undefined;
   /** Тексты кандидатов в порядке отбора (первые идут в пачку при пределе). */
   texts: readonly string[];
+  /** Контекст кандидатов (E16), параллельно `texts`: не цитируется, в память не входит. */
+  contexts?: readonly (string | undefined)[] | undefined;
+  /** Предметы других позиций заявки (E16). */
+  others?: readonly string[] | undefined;
 }
 
 export interface VerdictRunDeps {
@@ -382,6 +398,7 @@ interface Pending {
   position: number;
   text: string;
   hash: string;
+  ctx?: string | undefined;
 }
 
 /** Пачка вызова: до `VERDICT_BATCH_MAX` кандидатов нескольких позиций. */
@@ -406,11 +423,18 @@ function inputOf(
         ...(source?.request === undefined || source.request.trim() === ''
           ? {}
           : { request: source.request.trim().slice(0, VERDICT_REQUEST_MAX_CHARS) }),
+        ...(source?.others === undefined || source.others.length === 0
+          ? {}
+          : { others: [...source.others] }),
         candidates: [],
       };
       byPosition.set(item.position, entry);
     }
-    entry.candidates.push({ key, text: item.text });
+    entry.candidates.push({
+      key,
+      text: item.text,
+      ...(item.ctx === undefined || item.ctx === '' ? {} : { ctx: item.ctx }),
+    });
   });
   return { input: { positions: [...byPosition.values()] }, keys };
 }
@@ -449,7 +473,7 @@ export async function evaluateCandidates(
     const memory = await loadMemory(deps.state, posHash);
     memories.push(memory);
     const seen = new Set<string>();
-    for (const text of position.texts) {
+    for (const [at, text] of position.texts.entries()) {
       const norm = normalizeVerdictText(text);
       if (norm === '' || seen.has(norm)) continue;
       seen.add(norm);
@@ -466,7 +490,7 @@ export async function evaluateCandidates(
         summary.memoryHits += 1;
         continue;
       }
-      pending.push({ position: index, text, hash });
+      pending.push({ position: index, text, hash, ctx: position.contexts?.[at] });
     }
   }
   if (pending.length > 0 && deps.checker === undefined) {
@@ -517,14 +541,26 @@ export async function evaluateCandidates(
     }
     const byKey = new Map<string, VerdictAnswerItem>();
     for (const item of answer.results) if (!byKey.has(item.key)) byKey.set(item.key, item);
+    // E16: ключи без ответа - один дозапрос только их, если укладывается в предел вызовов.
+    const missing: Batch = [];
+    if (depth === 0 && used < VERDICT_MAX_CALLS) {
+      for (const [key, item] of keys) if (!byKey.has(key)) missing.push(item);
+    }
     for (const [key, item] of keys) {
+      if (missing.includes(item)) continue;
       const source = positions[item.position];
-      const verdict = checkVerdictItem(byKey.get(key), item.text, source?.traits ?? []);
+      // Цитата сверяется с текстом, каким он ушёл модели (после очистки ПДн), E16.
+      const sent = checker.sentText?.(item.text) ?? item.text;
+      const verdict = checkVerdictItem(byKey.get(key), sent, source?.traits ?? []);
       const norm = normalizeVerdictText(item.text);
       verdicts[item.position]?.set(norm, verdict);
       if (verdict.source === 'failure') continue;
       const { source: _source, ...body } = verdict;
       fresh[item.position]?.set(item.hash, { ...body, at: now.toISOString() });
+    }
+    if (missing.length > 0) {
+      deps.log?.('candidate_verdict_retry_missing', { candidates: missing.length });
+      await callBatch(missing, 1);
     }
   };
   const batches: Batch[] = [];
@@ -564,7 +600,15 @@ export interface KeyedVerdictInput {
     traits: readonly string[];
     /** Подлинная фраза сотрудника из заявки (до 300 знаков). */
     request?: string | undefined;
-    candidates: ReadonlyArray<{ key: string; text: string; supplierId?: string | undefined }>;
+    /** Предметы других позиций заявки (E16). */
+    others?: readonly string[] | undefined;
+    candidates: ReadonlyArray<{
+      key: string;
+      text: string;
+      supplierId?: string | undefined;
+      /** Контекст кандидата (E16): не цитируется. */
+      ctx?: string | undefined;
+    }>;
   }>;
 }
 
@@ -592,6 +636,8 @@ export async function evaluateKeyedCandidates(
       traits: position.traits,
       request: position.request,
       texts: position.candidates.map((candidate) => candidate.text),
+      contexts: position.candidates.map((candidate) => candidate.ctx),
+      others: position.others,
     })),
   );
   const verdicts = input.positions.map(() => new Map<string, CandidateVerdict>());

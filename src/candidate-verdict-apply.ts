@@ -115,6 +115,16 @@ function cardTextOf(entry: ShortlistEntry): string {
     .join('. ');
 }
 
+/** Предел знаков контекста кандидата во входе модели. */
+const VERDICT_CTX_MAX_CHARS = 200;
+
+/** Контекст строки: специализация поставщика; для самой карточки (она в тексте) - нет. */
+function contextOf(entry: ShortlistEntry | undefined, text: string): string | undefined {
+  const specialization = entry?.specialization?.trim() ?? '';
+  if (specialization === '' || text.includes(specialization)) return undefined;
+  return specialization.slice(0, VERDICT_CTX_MAX_CHARS);
+}
+
 type SampleKind = 'prices' | 'webPrices' | 'articles';
 const SAMPLE_KINDS: readonly SampleKind[] = ['prices', 'webPrices', 'articles'];
 
@@ -200,6 +210,13 @@ export async function applyCandidateVerdicts(
   const collected = requestPositions.map((position, index) => ({
     ...position,
     texts: perEntry.flatMap((texts) => texts[index] ?? []),
+    // E16: контекст строки - специализация поставщика (не цитируется), предметы других позиций.
+    contexts: perEntry.flatMap((texts, entryIndex) =>
+      (texts[index] ?? []).map((text) => contextOf(entries[entryIndex], text)),
+    ),
+    others: requestPositions.flatMap((other, otherIndex) =>
+      otherIndex === index || other.subject === '' ? [] : [other.subject],
+    ),
   }));
   const run = await evaluateCandidates(deps, collected);
   const verdictOf = (position: number, text: string): CandidateVerdict | undefined =>
