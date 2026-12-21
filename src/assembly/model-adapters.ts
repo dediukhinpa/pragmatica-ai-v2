@@ -259,7 +259,10 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
       { strip: services.webPagePiiStrip, setting: verdictModelSetting, recheck: true },
     );
     // .85 (F21): проверяющий заявку - тот же маршрут и та же запись модели, что у повтора.
-    orderCalc.intakeVerifier = new ModelIntakeVerifier(pageModels, orderCalc.candidateVerdictRecheck);
+    orderCalc.intakeVerifier = new ModelIntakeVerifier(
+      pageModels,
+      orderCalc.candidateVerdictRecheck,
+    );
     orderCalc.priceRelevanceRoute = 'direct';
     return;
   }

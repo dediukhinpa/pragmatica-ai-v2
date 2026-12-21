@@ -210,7 +210,10 @@ export function groundedPatch(verdict: IntakeVerdict, input: IntakeVerifyInput):
 }
 
 /** Признак можно снять, если он реально стоит в заявке (снимать нечего - правки нет). */
-function quotedFlagUnsaid(flag: IntakeVerdict['patch']['dropFlags'][number], input: IntakeVerifyInput): boolean {
+function quotedFlagUnsaid(
+  flag: IntakeVerdict['patch']['dropFlags'][number],
+  input: IntakeVerifyInput,
+): boolean {
   return input.request.items.some((item) =>
     flag === 'makerAsk' ? item.makerAsk === true : item.criteria?.[flag] !== undefined,
   );

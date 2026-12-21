@@ -235,6 +235,10 @@ const OWNED_ROOT_FILES = [
   'supplier-kinds-backfill-cli.ts',
   // patch-143 Z6: вид карточек без вида при составлении шорт-листа.
   'shortlist-supplier-kinds.ts',
+  // .84 F21: проверяющий вызов сильной модели после сохранения заявки.
+  'intake-verify-patch.ts',
+  'intake-verify-run.ts',
+  'intake-verify.ts',
   // patch-170: строгое повеление - запись и отправка кодом только по нему.
   'intent-strictness.ts',
   'knowledge-section.ts',
