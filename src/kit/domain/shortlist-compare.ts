@@ -14,7 +14,7 @@ import {
   type ShortlistEntry,
   type ShortlistVerdict,
 } from './shortlist';
-import { groupByLocation, prioritizeByLocation } from './shortlist-location';
+import { groupByLocation, locationIndexOf, prioritizeByLocation } from './shortlist-location';
 import {
   SUPPLIER_KIND_GROUPS,
   isCombinedSupplyKind,
@@ -208,7 +208,10 @@ function minorDataCount(entry: ShortlistEntry): number {
  * Без единой цены - в конце. Равные остаются в исходном порядке (сортировка устойчива): им
  * предшествует ярусное ранжирование слияния.
  */
-export function compareByCriteria(entries: readonly ShortlistEntry[]): ShortlistEntry[] {
+export function compareByCriteria(
+  entries: readonly ShortlistEntry[],
+  locations: readonly string[] = [],
+): ShortlistEntry[] {
   const prices = priceIndexes(entries);
   const coverage = new Map(entries.map((entry) => [entry.supplierId, priceCoverageOf(entry)]));
   const days = new Map(
@@ -225,7 +228,11 @@ export function compareByCriteria(entries: readonly ShortlistEntry[]): Shortlist
   };
   // E17: места по порядку модели считаются здесь, по всему набору: пул, показ и «ещё 10» идут
   // через эту функцию и получают один и тот же порядок.
-  return stampModelPlaces(entries).sort(
+  const stamped = stampModelPlaces(
+    entries,
+    locations.length === 0 ? undefined : (entry) => locationIndexOf(entry, locations),
+  );
+  return stamped.sort(
     (a, b) =>
       fileOriginRank(a) - fileOriginRank(b) ||
       weak(a) - weak(b) ||
@@ -399,7 +406,11 @@ function rankKeyOf(entry: PrecisionFields): number {
 export function stampModelPlaces<T extends PrecisionFields & {
   modelOrder?: number | undefined;
   modelBatch?: number | undefined;
-}>(entries: readonly T[]): T[] {
+}>(
+  entries: readonly T[],
+  /** Номер локации строки: поставщики названных городов - первой группой (меньше - раньше). */
+  locationOf?: ((entry: T) => number) | undefined,
+): T[] {
   const clean = entries.map((entry) => {
     if (entry.modelPlace === undefined) return entry;
     const { modelPlace: _drop, ...rest } = entry;
@@ -418,10 +429,18 @@ export function stampModelPlaces<T extends PrecisionFields & {
   const shownAt = clean
     .map((entry, at) => ({ entry, at }))
     .filter(({ entry }) => verdictRankOf(entry) < VERDICT_RANK_UNKNOWN);
+  // Город названный сотрудником - жёсткое правило: первым ключом идёт группа локации, порядок
+  // модели действует внутри каждой группы (E17).
+  const groupOf = (entry: T): number => (locationOf === undefined ? 0 : locationOf(entry));
   const sortKey = ({ entry }: { entry: T }): number[] =>
     entry.modelOrder === undefined
-      ? [rankKeyOf(entry), Infinity, Infinity]
-      : [batchBest.get(entry.modelBatch ?? 0) ?? 0, entry.modelBatch ?? 0, entry.modelOrder];
+      ? [groupOf(entry), rankKeyOf(entry), Infinity, Infinity]
+      : [
+          groupOf(entry),
+          batchBest.get(entry.modelBatch ?? 0) ?? 0,
+          entry.modelBatch ?? 0,
+          entry.modelOrder,
+        ];
   const sorted = [...shownAt].sort((a, b) => {
     const ka = sortKey(a);
     const kb = sortKey(b);
@@ -886,7 +905,7 @@ export function orderShortlistByRule(
   supplyKind?: RequestSupplyKind | undefined,
 ): ShortlistEntry[] {
   // `foreign` не показывается и не считается (E1): отсев до плана, как и в слиянии пула.
-  const byRule = compareByCriteria(pool.filter(isShownByVerdict));
+  const byRule = compareByCriteria(pool.filter(isShownByVerdict), locations);
   const plan = planShortlist(byRule, limit, locations, poolSize, supplyKind);
   return arrangeShortlist(plan, byRule, limit, locations);
 }

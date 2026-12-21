@@ -119,7 +119,7 @@ export async function orderShortlistPool(
   request: ShortlistRequestContext = {},
 ): Promise<OrderedShortlist> {
   const locations = request.locations ?? [];
-  const byRule = compareByCriteria(pool);
+  const byRule = compareByCriteria(pool, locations);
   // Одна функция порядка на правило и на модель (этап 143): топ из базы с локациями вперёд,
   // недостающие места добирает Telegram-канал, после него интернет. Модель упорядочивает
   // только базу.
