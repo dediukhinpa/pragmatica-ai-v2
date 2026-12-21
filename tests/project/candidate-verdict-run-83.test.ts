@@ -1,0 +1,200 @@
+import { describe, expect, test } from 'bun:test';
+import { FixedClock, MemoryWorkflowStateStore } from '@business-ai/adapters';
+import {
+  VERDICT_MAX_CALLS,
+  VERDICT_POSITION_MAX,
+  evaluateCandidates,
+  evaluateKeyedCandidates,
+  normalizeVerdictText,
+} from '../../src/candidate-verdict';
+import type {
+  CandidateVerdictChecker,
+  CandidateVerdictInput,
+} from '../../src/kit/ports/candidate-verdict';
+
+const DAY_MS = 86_400_000;
+const START = new Date('2026-12-21T10:00:00Z');
+
+/** Заглушка модели с записанным ответом: вердикт по слову «чужой» в тексте, цитата - два слова. */
+class RecordedChecker implements CandidateVerdictChecker {
+  calls: CandidateVerdictInput[] = [];
+  failOn: ((call: number) => boolean) | undefined;
+  async check(input: CandidateVerdictInput): Promise<unknown> {
+    this.calls.push(input);
+    if (this.failOn?.(this.calls.length) === true) throw new Error('gateway_down');
+    return {
+      results: input.positions.flatMap((position) =>
+        position.candidates.map((candidate) => ({
+          key: candidate.key,
+          verdict: candidate.text.includes('чужой') ? 'foreign' : 'same',
+          quote: candidate.text.split(' ').slice(0, 2).join(' '),
+          traits: position.traits.map((trait) => ({ trait, state: 'confirmed' })),
+        })),
+      ),
+    };
+  }
+}
+
+function setup(checker: CandidateVerdictChecker | undefined, clock = new FixedClock(START)) {
+  const events: Array<{ event: string; fields: Record<string, string | number> }> = [];
+  const deps = {
+    checker,
+    state: new MemoryWorkflowStateStore(),
+    clock,
+    log: (event: string, fields?: Record<string, string | number>) =>
+      events.push({ event, fields: fields ?? {} }),
+  };
+  return { deps, events };
+}
+
+const texts = (count: number, prefix = 'Лампа настольная'): string[] =>
+  Array.from({ length: count }, (_, index) => `${prefix} модель ${index}`);
+
+describe('пачечная оценка (E1, Q2)', () => {
+  test('один вызов на позицию, уникальные тексты, сводка в журнал', async () => {
+    const checker = new RecordedChecker();
+    const { deps, events } = setup(checker);
+    const run = await evaluateCandidates(deps, [{
+      subject: 'настольная лампа',
+      traits: ['белый цвет'],
+      texts: ['Лампа настольная белая', 'лампа  НАСТОЛЬНАЯ белая', 'Лампа чужой товар'],
+    }]);
+    expect(checker.calls.length).toBe(1);
+    expect(checker.calls[0]?.positions[0]?.candidates.length).toBe(2);
+    expect(run.verdicts[0]?.get(normalizeVerdictText('Лампа настольная белая'))?.verdict)
+      .toBe('same');
+    expect(run.summary.foreign).toBe(1);
+    const summary = events.find((item) => item.event === 'candidate_verdict_summary');
+    expect(summary?.fields.calls).toBe(1);
+    expect(summary?.fields.candidates).toBe(2);
+  });
+
+  test('память: повтор и уточнение без вызова, срок 30 суток', async () => {
+    const checker = new RecordedChecker();
+    const clock = new FixedClock(START);
+    const { deps } = setup(checker, clock);
+    const position = { subject: 'лампа', traits: ['белый цвет'], texts: texts(3) };
+    await evaluateCandidates(deps, [position]);
+    expect(checker.calls.length).toBe(1);
+    const again = await evaluateCandidates(deps, [position]);
+    expect(checker.calls.length).toBe(1);
+    expect(again.summary.memoryHits).toBe(3);
+    expect([...(again.verdicts[0]?.values() ?? [])][0]?.source).toBe('memory');
+    // Другие признаки - другая позиция: память не берётся.
+    await evaluateCandidates(deps, [{ ...position, traits: ['чёрный цвет'] }]);
+    expect(checker.calls.length).toBe(2);
+    // Новый текст оценивается, старые - из памяти.
+    await evaluateCandidates(deps, [{ ...position, texts: [...position.texts, 'Лампа новая'] }]);
+    expect(checker.calls.length).toBe(3);
+    expect(checker.calls[2]?.positions[0]?.candidates.length).toBe(1);
+    clock.advance(31 * DAY_MS);
+    await evaluateCandidates(deps, [position]);
+    expect(checker.calls.length).toBe(4);
+  });
+
+  test('предел входа: сверх 40 на позицию не оценивается', async () => {
+    const checker = new RecordedChecker();
+    const { deps } = setup(checker);
+    const run = await evaluateCandidates(deps, [
+      { subject: 'лампа', traits: [], texts: texts(VERDICT_POSITION_MAX + 25) },
+    ]);
+    expect(checker.calls.length).toBe(1);
+    expect(run.verdicts[0]?.size).toBe(VERDICT_POSITION_MAX);
+    expect(run.overflow[0]?.size).toBe(25);
+  });
+
+  test('не больше четырёх вызовов: остаток unknown, без same', async () => {
+    const checker = new RecordedChecker();
+    const { deps } = setup(checker);
+    const positions = Array.from({ length: 5 }, (_, index) => ({
+      subject: `позиция ${index}`,
+      traits: [],
+      texts: texts(VERDICT_POSITION_MAX, `Товар ${index}`),
+    }));
+    const run = await evaluateCandidates(deps, positions);
+    expect(checker.calls.length).toBe(VERDICT_MAX_CALLS);
+    expect([...(run.verdicts[4]?.values() ?? [])].every((item) => item.verdict === 'unknown'))
+      .toBe(true);
+    expect(run.summary.unknownByFailure).toBe(VERDICT_POSITION_MAX);
+  });
+
+  test('сбой: повтор половинами, потом unknown, в память не идёт', async () => {
+    const checker = new RecordedChecker();
+    checker.failOn = () => true;
+    const { deps } = setup(checker);
+    const position = { subject: 'лампа', traits: [], texts: texts(4) };
+    const run = await evaluateCandidates(deps, [position]);
+    expect(checker.calls.length).toBe(3);
+    expect([...(run.verdicts[0]?.values() ?? [])].every((item) => item.verdict === 'unknown'))
+      .toBe(true);
+    expect(run.summary.unknownByFailure).toBe(4);
+    checker.failOn = undefined;
+    const retry = await evaluateCandidates(deps, [position]);
+    expect(retry.summary.memoryHits).toBe(0);
+    expect(retry.summary.unknownByFailure).toBe(0);
+  });
+
+  test('первая попытка упала, половины ответили', async () => {
+    const checker = new RecordedChecker();
+    checker.failOn = (call) => call === 1;
+    const { deps } = setup(checker);
+    const run = await evaluateCandidates(deps, [
+      { subject: 'лампа', traits: [], texts: texts(4) },
+    ]);
+    expect(checker.calls.length).toBe(3);
+    expect(run.summary.unknownByFailure).toBe(0);
+  });
+
+  test('оценка выключена: все unknown', async () => {
+    const { deps } = setup(undefined);
+    const run = await evaluateCandidates(deps, [
+      { subject: 'лампа', traits: [], texts: texts(2) },
+    ]);
+    expect(run.summary.calls).toBe(0);
+    expect([...(run.verdicts[0]?.values() ?? [])].every((item) => item.verdict === 'unknown'))
+      .toBe(true);
+  });
+
+  test('по ключам: общий текст - общий вердикт, сверх предела - overflow', async () => {
+    const checker = new RecordedChecker();
+    const { deps } = setup(checker);
+    const candidates = texts(VERDICT_POSITION_MAX + 1).map((text, index) => ({
+      key: `k${index}`,
+      text,
+    }));
+    candidates.push({ key: 'dup', text: candidates[0]?.text ?? '' });
+    const run = await evaluateKeyedCandidates(deps, {
+      positions: [{ subject: 'лампа', traits: [], candidates }],
+    });
+    expect(run.verdicts[0]?.get('dup')?.verdict).toBe('same');
+    expect(run.overflow[0]?.has(`k${VERDICT_POSITION_MAX}`)).toBe(true);
+  });
+});
+
+describe('ключ памяти и слияние (G6, G7)', () => {
+  test('та же фраза - попадание; другая фраза с тем же предметом - новый вызов', async () => {
+    const checker = new RecordedChecker();
+    const { deps } = setup(checker);
+    const base = { subject: 'лампа', traits: ['белый цвет'], texts: texts(2) };
+    await evaluateCandidates(deps, [{ ...base, request: 'нужны лампы белые для офиса' }]);
+    expect(checker.calls.length).toBe(1);
+    expect(checker.calls[0]?.positions[0]?.request).toBe('нужны лампы белые для офиса');
+    await evaluateCandidates(deps, [{ ...base, request: 'Нужны лампы  белые для офиса' }]);
+    expect(checker.calls.length).toBe(1);
+    await evaluateCandidates(deps, [{ ...base, request: 'ищем лампы для подарков' }]);
+    expect(checker.calls.length).toBe(2);
+  });
+
+  test('запись памяти сливается: параллельный вердикт не затирается', async () => {
+    const checker = new RecordedChecker();
+    const { deps } = setup(checker);
+    const position = { subject: 'лампа', traits: [], request: 'фраза' };
+    await evaluateCandidates(deps, [{ ...position, texts: ['Лампа первая модель'] }]);
+    await evaluateCandidates(deps, [{ ...position, texts: ['Лампа вторая модель'] }]);
+    const again = await evaluateCandidates(deps, [
+      { ...position, texts: ['Лампа первая модель', 'Лампа вторая модель'] },
+    ]);
+    expect(again.summary.memoryHits).toBe(2);
+    expect(checker.calls.length).toBe(2);
+  });
+});
