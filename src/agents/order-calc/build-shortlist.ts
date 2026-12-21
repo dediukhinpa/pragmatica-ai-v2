@@ -143,6 +143,12 @@ type OnlySource = (typeof ONLY_SOURCES)[number];
 function supplierSourceOf(only: OnlySource): SupplierSource {
   return only === 'base' ? 'knowledge' : only;
 }
+/** F17: в первой десятке не «похожий» либо «похожий» только из интернета. */
+function shownAmongSame(entry: ShortlistEntry): boolean {
+  if (entry.verdict?.verdict !== 'similar') return true;
+  return entry.sources.length > 0 && entry.sources.every((source) => source === 'web');
+}
+
 interface BuildShortlistOutput {
   requestId: string;
   version: string;
@@ -626,7 +632,7 @@ export const buildShortlist = defineTool<
       const pool = applied.entries
         .slice(namedCountRaw)
         .filter((entry) => !mainRawIds.has(entry.supplierId))
-        .filter((entry) => !withoutSimilar || entry.verdict?.verdict !== 'similar')
+        .filter((entry) => !withoutSimilar || shownAmongSame(entry))
         .slice(0, SHORTLIST_COMPARE_POOL);
       return {
         named:
@@ -669,14 +675,16 @@ export const buildShortlist = defineTool<
     // unknown; «похожие» уходят в «ещё 10» с причиной. Нет ни одного same - показываются
     // ближайшие похожие с шапкой «Тех же нет...»: ответ не бывает пустым и не вопросом.
     const hasSame = staged.judgedPool.some((entry) => entry.verdict?.verdict === 'same');
-    let noSameShown = false;
-    if (hasSame) {
-      const before = staged.judgedPool.length;
-      staged = stage(judged, true);
+    // F17: «похожие» из базы и канала идут в «ещё 10»; в десятке остаются same и «похожие»
+    // из интернета. Если после этого десятка пуста - показываются все похожие (не пустой ответ).
+    const before = staged.judgedPool.length;
+    const narrowed = stage(judged, true);
+    if (narrowed.judgedPool.length > 0) {
+      staged = narrowed;
       deps.log?.('shortlist_similar_moved', { moved: before - staged.judgedPool.length });
-    } else {
-      noSameShown = staged.judgedKept.some((entry) => entry.verdict?.verdict === 'similar');
     }
+    const noSameShown =
+      !hasSame && staged.judgedKept.some((entry) => entry.verdict?.verdict === 'similar');
     const { named, judgedPool, judgedKept } = staged;
     // Чужие в «ещё N» не считаются; не вошедшие в предел входа оценки - считаются, не показаны.
     const merged = {

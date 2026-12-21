@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { FixedClock, MemoryWorkflowStateStore } from '@business-ai/adapters';
 import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
-import { loadProposal } from '../../src/agents/order-calc/state';
+import { loadProposal, saveSourceResult } from '../../src/agents/order-calc/state';
+import {
+  bestPageVerdict,
+  pageVerdictsOf,
+  webPricesFields,
+} from '../../src/agents/order-calc/web-enrichment';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
 import { shortlistHeaderLines } from '../../src/agents/order-calc/shortlist-message';
 import { MAIN_STOCK_KEY, MAIN_STOCK_NAMESPACE } from '../../src/main-warehouses';
@@ -551,5 +556,73 @@ describe('главный склад при пуле больше 40 попада
     expect(checker.texts.some((text) => text.includes('Склад Свой'))).toBe(true);
     expect(ids).toContain('main-own');
     expect(events).not.toContain('main_stock_not_evaluated');
+  });
+});
+
+describe('F17: похожие в десятке только из интернета', () => {
+  const ITEM = 'лампа настольная';
+  const WEB_TEXT = 'Светильник сайтовый WEB1';
+
+  async function run(sameCount: number): Promise<{ ids: string[]; header: string[] }> {
+    const request: PurchaseRequest = {
+      ...ORDER_REQUEST,
+      items: [{ name: ITEM, unit: 'не указана' }],
+    };
+    const deps = await buildOrderDeps({ request });
+    deps.candidateVerdict = new StubCandidateVerdictChecker(mainVerdictOf);
+    for (let at = 1; at <= 4; at += 1) {
+      const id = idOf(at);
+      const name = at <= sameCount ? `Лампа настольная ${id}` : `Светильник базовый ${id}`;
+      await deps.suppliers.saveCard(card(id, name));
+      await deps.prices.saveImport(
+        id,
+        [{
+          supplierId: id,
+          productName: name,
+          price: 100 + at,
+          currency: 'RUB',
+          date: DATE,
+        }] as never,
+        `seed-${id}`,
+      );
+    }
+    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const facts = {
+      prices: [{ item: ITEM, amount: 500, currency: 'RUB', unit: 'шт', offer: WEB_TEXT }],
+      verdicts: [{ item: ITEM, verdict: 'similar', differs: 'другая форма', traits: [],
+        quote: WEB_TEXT }],
+    };
+    const verdicts = pageVerdictsOf(facts as never, [ITEM], [WEB_TEXT]);
+    const siteVerdict = bestPageVerdict(verdicts ?? new Map());
+    await saveSourceResult(deps, REQUEST_ID, {
+      source: 'web',
+      status: 'ok',
+      candidates: [{
+        name: 'Сайт Веб',
+        reference: 'https://web1.example/catalog/',
+        score: 0.9,
+        ...webPricesFields(facts as never, [ITEM], verdicts, [WEB_TEXT]),
+        ...(siteVerdict === undefined ? {} : { siteVerdict }),
+      }],
+    });
+    await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const proposal = await loadProposal(deps, REQUEST_ID);
+    return {
+      ids: (proposal?.entries ?? []).map((entry) => entry.name),
+      header: proposal === null ? [] : shortlistHeaderLines(proposal),
+    };
+  }
+
+  test('same есть: похожие базы в «ещё 10», похожее из интернета в десятке', async () => {
+    const out = await run(2);
+    expect(out.ids.filter((name) => name.startsWith('Лампа')).length).toBe(2);
+    expect(out.ids.some((name) => name.startsWith('Светильник базовый'))).toBe(false);
+    expect(out.ids).toContain('Сайт Веб');
+  });
+
+  test('same нет: под шапкой только похожие из интернета', async () => {
+    const out = await run(0);
+    expect(out.header.join('\n')).toContain('Тех же нет');
+    expect(out.ids).toEqual(['Сайт Веб']);
   });
 });
