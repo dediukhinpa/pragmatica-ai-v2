@@ -119,7 +119,7 @@ src/agents/order-calc/suspicious-file-card.ts	0870a11ad469c57bce4d91b11dffba2236
 src/agents/order-calc/telegram-source.ts	098c8b134e1608d2a60581cdb7b82276add84dbedd721634396f8dd8ae9a6c7c
 src/agents/order-calc/turn-reserve.ts	edb70158e1f592773e454c8395326c96f907f793115a705c302b0894175075ad
 src/agents/order-calc/web-details.ts	5b55b3b6cf77a3f8e41eca30764da2dba7f09c8e1041934fdfe4d95488d96d7f
-src/agents/order-calc/web-enrichment.ts	aae8453e6c01f3530369338b7c163521e5086b73ebd34a94e76ffd7d1a47ef89
+src/agents/order-calc/web-enrichment.ts	38fdfd76f7eb7c74e18b49c375d387320850d47530cf2e027cd8645460537bb6
 src/agents/order-calc/web-hits.ts	aa72324b4a5d4b56a9fa4de41904d0dca8e6ecf08b9460b5b0428167361a0b90
 src/agents/order-calc/web-page-facts.ts	5c0e17671ee8d32a83ee58d1c8d3c0af41d8e6709e5ab358c77e249a96f04321
 src/agents/prices/answer-price-file-supplier.ts	0cfb508b6d182fcaf9f53be8d337ce6d92896d3daf3769a0041db348e27d8e78

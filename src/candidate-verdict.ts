@@ -702,7 +702,9 @@ export async function evaluateCandidates(
     if (answer === undefined) {
       const half = Math.ceil(batch.length / 2);
       // Одна повторная попытка половинами; дальше unknown.
-      if (depth === 0 && batch.length > 1 && budget.used + 2 <= VERDICT_MAX_CALLS) {
+      // Ход отменён - повторять половинами нечем и незачем (.84).
+      const turnOver = deps.signal?.aborted === true;
+      if (!turnOver && depth === 0 && batch.length > 1 && budget.used + 2 <= VERDICT_MAX_CALLS) {
         deps.log?.('candidate_verdict_split', { code, candidates: batch.length });
         await Promise.all([
           callBatch(batch.slice(0, half), 1),

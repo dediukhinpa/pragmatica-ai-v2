@@ -344,6 +344,11 @@ export async function withTimeout<T>(
     timeoutMs,
   );
   const onOuter = (): void => controller.abort(outer?.reason);
+  // .84: ход уже отменён к началу - события abort не будет, ждать предел модели незачем.
+  if (outer?.aborted === true) {
+    clearTimeout(timer);
+    throw outer.reason instanceof Error ? outer.reason : new Error('aborted');
+  }
   outer?.addEventListener('abort', onOuter, { once: true });
   try {
     return await run(controller.signal);
