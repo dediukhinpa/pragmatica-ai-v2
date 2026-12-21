@@ -2,6 +2,7 @@ import type { WorkflowStateStore } from '@business-ai/core';
 import { readRecentEmployeeMessages } from './agents/documents/employee-messages';
 import { currentRequestMessages } from './request-intake-grounding';
 import {
+  VERDICT_DIFFERS_MAX_CHARS,
   VERDICT_REQUEST_MAX_CHARS,
   VERDICT_RANK_FOREIGN,
   evaluateCandidates,
@@ -462,6 +463,9 @@ function withVerdictMarks(sample: MarketPriceSample, verdict: CandidateVerdict):
   return {
     ...sample,
     similar: true,
-    ...(verdict.differs === undefined ? {} : { gradeReason: verdict.differs }),
+    // Вердикты из памяти (30 суток) могли быть сохранены с длинным `differs`.
+    ...(verdict.differs === undefined
+      ? {}
+      : { gradeReason: verdict.differs.slice(0, VERDICT_DIFFERS_MAX_CHARS) }),
   };
 }

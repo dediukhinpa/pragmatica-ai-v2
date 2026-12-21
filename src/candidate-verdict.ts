@@ -129,7 +129,7 @@ export function checkVerdictItem(
   }
   if (!quoteFound) return unknownVerdict();
   const checked = traitStates(traits, item.traits ?? []);
-  const differs = trimTo((item.differs ?? '').trim(), VERDICT_FIELD_MAX_CHARS);
+  const differs = trimTo((item.differs ?? '').trim(), VERDICT_DIFFERS_MAX_CHARS);
   const result: CandidateVerdict = { verdict: item.verdict, traits: checked, quote, source };
   if (item.verdict === 'similar') result.differs = differs === '' ? DIFFERS_NOT_NAMED : differs;
   else if (differs !== '') result.differs = differs;
@@ -138,6 +138,13 @@ export function checkVerdictItem(
 
 /** Предел длины полей вердикта в списке (знаки): как в схеме сохранённого списка. */
 const VERDICT_FIELD_MAX_CHARS = 400;
+
+/**
+ * Предел `differs` (знаки). Текст идёт в `gradeReason` цены, а схема цены принимает не больше
+ * 200 знаков: длиннее - сохранённый результат поиска не читается и весь источник пропадает
+ * (S2, 21.12). Число совпадает с `GRADE_REASON_MAX_CHARS` схемы цены.
+ */
+export const VERDICT_DIFFERS_MAX_CHARS = 200;
 /** Сколько признаков хранится в вердикте. */
 const VERDICT_MAX_TRAITS = 20;
 /** Цитата короче: не меньше стольких слов или букв (E13 F2). */
