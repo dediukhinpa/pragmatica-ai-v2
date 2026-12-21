@@ -220,12 +220,23 @@ const foldName = (name: string): string =>
 /** Слов в полном ФИО: меньше - по имени человека точно не определить. */
 const FULL_NAME_WORDS = 3;
 
-/** Неполное имя с той же фамилией («Руководов И.П.»): возможно, тот же человек. */
+/**
+ * Неполное имя с той же фамилией («Руководов И.П.»): возможно, тот же человек. Одной фамилии
+ * мало: нужно совпавшее имя или инициал и ни одного расходящегося, иначе это разные люди.
+ */
 function mayBeSamePerson(contact: SupplierContact, name: string): boolean {
   const known = foldName(contact.fullName ?? '').split(/[\s.]+/u).filter((word) => word !== '');
-  const [surname = ''] = foldName(name).split(' ');
+  const [surname = '', ...given] = foldName(name).split(/[\s.]+/u).filter((word) => word !== '');
   const full = known.length >= FULL_NAME_WORDS && known.every((word) => word.length > 1);
-  return !full && known.includes(surname);
+  if (full || !known.includes(surname)) return false;
+  const rest = known.filter((word, index) => word !== surname || index !== known.indexOf(surname));
+  // Имя, затем отчество; «Иван Руководов» и «Руководов И.П.» сравниваются по порядку слов.
+  const agrees = (word: string, index: number): boolean => {
+    const part = given[index];
+    if (part === undefined) return false;
+    return word.length === 1 ? part.startsWith(word) : part === word;
+  };
+  return rest.length > 0 && rest.every(agrees);
 }
 
 /** Источник не длиннее предела поля: обрезанная ссылка вела бы не туда. */

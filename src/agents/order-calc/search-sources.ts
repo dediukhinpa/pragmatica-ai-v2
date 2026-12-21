@@ -116,6 +116,14 @@ const QUERIES_CAPPED_REASON = 'queries_capped';
 
 /** Сколько позиций заявки обходятся одновременно: пул соединений с БД всего из 4. */
 const KNOWLEDGE_SEARCH_CONCURRENCY = 3;
+/** Адрес электронной почты в тексте подсказки (письма из почты лежат в базе знаний как есть). */
+const HINT_EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+/** Заменитель адреса в подсказке. */
+const HINT_EMAIL_MASK = '[почта]';
+/** Подсказка без адресов почты: находка из письма остаётся, адрес сотруднику и модели не идёт. */
+function hintWithoutMail(snippet: string): string {
+  return snippet.replace(HINT_EMAIL, HINT_EMAIL_MASK);
+}
 
 /** Порядок идентификаторов по возрастанию (для устойчивой сортировки). */
 function compareIds(a: string, b: string): number {
@@ -1899,7 +1907,7 @@ export const knowledgeSearch = {
             pricesOf.set(price.supplierId, own);
           }
           for (const hit of hintsOf[index] ?? []) {
-            if (!hints.has(hit.documentId)) hints.set(hit.documentId, hit.snippet);
+            if (!hints.has(hit.documentId)) hints.set(hit.documentId, hintWithoutMail(hit.snippet));
           }
           for (const [cardId, { card, group }] of cards) {
             const entry = cardsMatched.get(cardId) ?? {
