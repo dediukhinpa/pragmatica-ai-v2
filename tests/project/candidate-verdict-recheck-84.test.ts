@@ -698,3 +698,40 @@ describe('F15: город в заявке - в основном списке т�
     expect(out.ids.length).toBe(3);
   });
 });
+
+describe('F17: нет same и нет web-похожих - похожие базы перед unknown', () => {
+  test('0 same, 2 unknown, 2 похожих из базы: шапка есть, похожие первыми', async () => {
+    const request: PurchaseRequest = {
+      ...ORDER_REQUEST,
+      items: [{ name: 'лампа настольная', unit: 'не указана' }],
+    };
+    const deps = await buildOrderDeps({ request });
+    deps.candidateVerdict = new StubCandidateVerdictChecker((text) =>
+      text.startsWith('Светильник') ? 'similar' : 'unknown',
+    );
+    const names = ['Неясно один', 'Неясно два', 'Светильник один', 'Светильник два'];
+    for (const [index, name] of names.entries()) {
+      const id = idOf(index + 1);
+      await deps.suppliers.saveCard(card(id, name));
+      await deps.prices.saveImport(
+        id,
+        [{
+          supplierId: id,
+          productName: name,
+          price: 100 + index,
+          currency: 'RUB',
+          date: DATE,
+        }] as never,
+        `seed-${id}`,
+      );
+    }
+    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const built = await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const proposal = await loadProposal(deps, REQUEST_ID);
+    const shown = (proposal?.entries ?? []).map((entry) => entry.name);
+    expect(shown.length).toBe(4);
+    expect(shown.slice(0, 2).every((name) => name.startsWith('Светильник'))).toBe(true);
+    expect(shortlistHeaderLines(proposal!).join('\n')).toContain('Тех же нет');
+    expect(built.sameShown).toBe(0);
+  });
+});
