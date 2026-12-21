@@ -183,7 +183,9 @@ describe('refineWebHits: мусор и дедуп вместе', () => {
     ];
     const refined = await refineWebHits(deps, CTX, REQUEST, found(serp));
     const refs = [...refined.primary.map((item) => item.candidate.reference),
-      ...refined.extras.map((item) => item.reference)];
+      ...refined.extras.map((item) => item.reference)].filter(
+      (url): url is string => url !== undefined,
+    );
     expect(refs.some((url) => /ozon|market\.yandex|pulscen/u.test(url))).toBe(false);
     const rusarctica = refs.filter((url) => url.includes('rusarctica.ru'));
     expect(rusarctica.sort()).toEqual([CATALOG_URL, PRODUCT_URL].sort());

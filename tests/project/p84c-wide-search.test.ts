@@ -51,7 +51,8 @@ async function worldWith(web: YandexWebSearch | WideWebSearch) {
     maxPerTurn: 100,
     userMaxPerWindow: 1000,
   });
-  world.deps.web = web;
+  // тестовый мир типизирован памятным поиском; подменяем на настоящий адаптер поиска
+  Object.assign(world.deps, { web });
   world.deps.webSearchLimiter = limiter;
   return { deps: world.deps, limiter };
 }
