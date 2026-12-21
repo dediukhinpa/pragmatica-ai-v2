@@ -71,6 +71,21 @@ export function normalizeVerdictText(text: string): string {
   return text.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
 }
 
+/** Знаков хэша устойчивой части контекста в ключе кандидата. */
+const STABLE_KEY_CHARS = 12;
+
+/**
+ * Ключ кандидата в позиции (G9): нормализованный текст и хэш устойчивой части контекста
+ * (источник, поставщик, категории). Один текст у двух поставщиков - два ключа; цена, соседи и
+ * город в ключ не входят, иначе память промахивалась бы при каждом обновлении прайса. Нет
+ * устойчивой части - ключ равен нормализованному тексту (как у вердиктов сайта).
+ */
+export function verdictKeyOf(text: string, stable?: string | undefined): string {
+  const norm = normalizeVerdictText(text);
+  const part = normalizeVerdictText(stable ?? '');
+  return part === '' ? norm : `${norm}\u241f${sha256(part).slice(0, STABLE_KEY_CHARS)}`;
+}
+
 // Схема ответа лежит в kit-домене: её читает и адаптер модели (слой L1 не видит src).
 export { candidateVerdictAnswerSchema, pageVerdictsSchema, verdictBodySchema };
 export type { CandidateVerdictAnswer, VerdictAnswerItem };
@@ -313,6 +328,11 @@ export interface VerdictRequestPosition {
   request?: string | undefined;
   /** Тексты кандидатов в порядке отбора (первые идут в пачку при пределе). */
   texts: readonly string[];
+  /**
+   * Устойчивая часть контекста (G9), параллельно `texts`: источник, поставщик, категории.
+   * Входит в ключ кандидата и памяти: один текст у разных поставщиков оценивается отдельно.
+   */
+  stables?: readonly (string | undefined)[] | undefined;
   /** Контекст кандидатов (E16), параллельно `texts`: не цитируется, в память не входит. */
   contexts?: readonly (string | undefined)[] | undefined;
   /** Предметы других позиций заявки (E16). */
@@ -327,6 +347,11 @@ export interface VerdictRunDeps {
   state: WorkflowStateStore;
   clock: { now(): Date };
   log?: ((event: string, fields?: Record<string, string | number>) => void) | undefined;
+  /**
+   * Общий счётчик вызовов на подбор: вторая пачка (карточки товара с сайта) идёт в пределах тех
+   * же `VERDICT_MAX_CALLS`. Нет - счёт начинается с нуля.
+   */
+  budget?: { used: number } | undefined;
 }
 
 /** Итог оценки: вердикт по каждому тексту каждой позиции и тексты сверх предела входа. */
@@ -473,6 +498,8 @@ interface Pending {
   position: number;
   text: string;
   hash: string;
+  /** Ключ кандидата в позиции (`verdictKeyOf`). */
+  vkey: string;
   ctx?: string | undefined;
 }
 
@@ -552,8 +579,8 @@ export async function evaluateCandidates(
     memories.push(memory);
     const seen = new Set<string>();
     for (const [at, text] of position.texts.entries()) {
-      const norm = normalizeVerdictText(text);
-      if (norm === '' || seen.has(norm)) continue;
+      const norm = verdictKeyOf(text, position.stables?.[at]);
+      if (normalizeVerdictText(text) === '' || seen.has(norm)) continue;
       seen.add(norm);
       if (seen.size > VERDICT_POSITION_MAX) {
         overflow[index]?.add(norm);
@@ -568,7 +595,13 @@ export async function evaluateCandidates(
         summary.memoryHits += 1;
         continue;
       }
-      pending.push({ position: index, text, hash, ctx: position.contexts?.[at] });
+      pending.push({
+        position: index,
+        text,
+        hash,
+        vkey: norm,
+        ctx: position.contexts?.[at],
+      });
     }
   }
   if (pending.length > 0 && deps.checker === undefined) {
@@ -576,16 +609,16 @@ export async function evaluateCandidates(
   }
   const failed = (batch: Batch, code: string): void => {
     for (const item of batch) {
-      verdicts[item.position]?.set(normalizeVerdictText(item.text), unknownVerdict());
+      verdicts[item.position]?.set(item.vkey, unknownVerdict());
     }
     deps.log?.('candidate_verdict_failed', { code, candidates: batch.length });
   };
-  let used = 0;
+  const budget = deps.budget ?? { used: 0 };
   const callBatch = async (batch: Batch, depth: number): Promise<void> => {
     const checker = deps.checker;
     if (checker === undefined) return failed(batch, 'disabled');
-    if (used >= VERDICT_MAX_CALLS) return failed(batch, 'calls_exhausted');
-    used += 1;
+    if (budget.used >= VERDICT_MAX_CALLS) return failed(batch, 'calls_exhausted');
+    budget.used += 1;
     summary.calls += 1;
     const { input, keys } = inputOf(batch, positions);
     const batchNo = batchCounter;
@@ -610,7 +643,7 @@ export async function evaluateCandidates(
     if (answer === undefined) {
       const half = Math.ceil(batch.length / 2);
       // Одна повторная попытка половинами; дальше unknown.
-      if (depth === 0 && batch.length > 1 && used + 2 <= VERDICT_MAX_CALLS) {
+      if (depth === 0 && batch.length > 1 && budget.used + 2 <= VERDICT_MAX_CALLS) {
         deps.log?.('candidate_verdict_split', { code, candidates: batch.length });
         await Promise.all([
           callBatch(batch.slice(0, half), 1),
@@ -624,22 +657,21 @@ export async function evaluateCandidates(
     for (const item of answer.results) if (!byKey.has(item.key)) byKey.set(item.key, item);
     // E16: ключи без ответа - один дозапрос только их, если укладывается в предел вызовов.
     const missing: Batch = [];
-    if (depth === 0 && used < VERDICT_MAX_CALLS) {
+    if (depth === 0 && budget.used < VERDICT_MAX_CALLS) {
       for (const [key, item] of keys) if (!byKey.has(key)) missing.push(item);
     }
     const marks = checkOrder(answer.order, input, batchNo);
     for (const [key, item] of keys) {
       const mark = marks?.get(key);
       if (mark !== undefined && !missing.includes(item)) {
-        orderMarks[item.position]?.set(normalizeVerdictText(item.text), mark);
+        orderMarks[item.position]?.set(item.vkey, mark);
       }
       if (missing.includes(item)) continue;
       const source = positions[item.position];
       // Цитата сверяется с текстом, каким он ушёл модели (после очистки ПДн), E16.
       const sent = checker.sentText?.(item.text) ?? item.text;
       const verdict = checkVerdictItem(byKey.get(key), sent, source?.traits ?? []);
-      const norm = normalizeVerdictText(item.text);
-      verdicts[item.position]?.set(norm, verdict);
+      verdicts[item.position]?.set(item.vkey, verdict);
       if (verdict.source === 'failure') continue;
       const { source: _source, ...body } = verdict;
       fresh[item.position]?.set(item.hash, storedOf(body, now));
@@ -694,6 +726,8 @@ export interface KeyedVerdictInput {
       supplierId?: string | undefined;
       /** Контекст кандидата (E16): не цитируется. */
       ctx?: string | undefined;
+      /** Устойчивая часть контекста (G9): источник, поставщик, категории - входит в ключ. */
+      stable?: string | undefined;
     }>;
   }>;
 }
@@ -724,6 +758,7 @@ export async function evaluateKeyedCandidates(
       traits: position.traits,
       request: position.request,
       texts: position.candidates.map((candidate) => candidate.text),
+      stables: position.candidates.map((candidate) => candidate.stable),
       contexts: position.candidates.map((candidate) => candidate.ctx),
       others: position.others,
     })),
@@ -733,7 +768,7 @@ export async function evaluateKeyedCandidates(
   const order = input.positions.map(() => new Map<string, VerdictOrderMark>());
   input.positions.forEach((position, index) => {
     for (const candidate of position.candidates) {
-      const norm = normalizeVerdictText(candidate.text);
+      const norm = verdictKeyOf(candidate.text, candidate.stable);
       const verdict = run.verdicts[index]?.get(norm);
       if (verdict !== undefined) verdicts[index]?.set(candidate.key, verdict);
       else overflow[index]?.add(candidate.key);

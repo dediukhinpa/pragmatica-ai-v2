@@ -6,7 +6,7 @@ import {
 /** Слова жалоб не должны попадать в подсказку оценки как примеры (Q4). */
 const COMPLAINT_WORDS = [
   'обвес', 'подвес', 'термокруж', 'ежедневник', 'календар', 'ленты', 'брелок', 'брелк',
-  'кружк', 'кашпо', 'кулон',
+  'кружк', 'кашпо', 'кулон', 'паракорд',
 ];
 
 describe('подсказка и вход оценки кандидата', () => {
@@ -29,6 +29,11 @@ describe('подсказка и вход оценки кандидата', () =>
     expect(user).toContain('нужны лампы для офиса');
     expect(system).toContain('рекламно-сувенирной продукции');
     expect(system).toContain('символ в');
+    // Правило E18 (шаги meaning и is) и многоточия в цитате запрещены.
+    expect(system).toContain('Шаг 1. Для каждой позиции сначала напиши meaning');
+    expect(system).toContain('Разное назначение в is и meaning - foreign');
+    expect(system).toContain('без многоточий');
+    expect(user).not.toContain('usage');
     for (const word of COMPLAINT_WORDS) expect(system.toLowerCase()).not.toContain(word);
   });
 });

@@ -1,0 +1,20 @@
+--- src/domain/candidate-verdict-answer.ts
++++ src/domain/candidate-verdict-answer.ts
+@@ -21,7 +21,16 @@
+ 
+ /** Ответ пачки: вердикт на каждый ключ кандидата. */
+ export const candidateVerdictAnswerSchema = z.object({
+-  results: z.array(verdictBodySchema.extend({ key: z.string() })),
++  /**
++   * Шаг 1 подсказки (E22): смысл позиции одной фразой. Только помогает модели рассуждать:
++   * код его не читает и в журнал не пишет.
++   */
++  positions: z
++    .array(z.object({ p: z.number(), meaning: z.string().optional() }))
++    .optional()
++    .catch(undefined),
++  /** `is` (шаг 2) - что за изделие, 2-6 слов: тоже опора рассуждения, кодом не читается. */
++  results: z.array(verdictBodySchema.extend({ key: z.string(), is: z.string().optional() })),
+   /**
+    * Порядок кандидатов по позициям (E17): необязателен и читается мягко - негодная форма не
+    * роняет вердикты, её разбирает и проверяет код (`src/candidate-verdict.ts`).
