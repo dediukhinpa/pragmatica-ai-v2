@@ -31,6 +31,7 @@ import {
   kindGroundedName,
   kindGroundedText,
 } from '../../request-intake-grounding';
+import { assertNoPendingAsk } from '../../ask-guard';
 import { verifySavedRequest } from '../../intake-verify-run';
 import { setActiveRequest } from './active-request';
 import { loadCompleteness, saveCompleteness } from './state';
@@ -692,6 +693,8 @@ export const saveIntakeRequest = defineTool<
       throw new DomainError('invalid_input', SERVICE_REQUEST_REFUSAL);
     }
     if (continuesRequest(raw)) return clarifyRequest(raw, deps, context);
+    // Ждёт ответа вопрос «по прежней заявке или новая?»: новую заявку не сохраняем.
+    await assertNoPendingAsk(deps, context.threadId);
     const draft = await draftOf(
       intakeInputOf(raw),
       deps,
