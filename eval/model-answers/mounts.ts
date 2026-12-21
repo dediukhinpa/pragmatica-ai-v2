@@ -46,7 +46,6 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/agents/prices/script-price-items.ts',
   'src/agents/prices/stage-price-rows.ts',
   'src/agents/prices/table-rows.ts',
-  'src/kit/domain/category-groups.ts',
   'src/kit/domain/price-file-date.ts',
   'src/request-criteria.ts',
   'src/search-mode.ts',
@@ -89,7 +88,6 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/agents/order-calc/prepare-supplier-request-text.ts',
   'src/agents/order-calc/prompt.ts',
   'src/agents/order-calc/request-clarifications.ts',
-  'src/agents/order-calc/row-kind-confirm.ts',
   'src/agents/order-calc/shortlist-profiles.ts',
   'src/agents/order-calc/supplier-source-intent.ts',
   'src/agents/order-calc/save-intake-request.ts',
@@ -379,6 +377,10 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/price-file-supplier.ts',
   'src/price-unit-evidence.ts',
   'src/site-product-proof.ts',
+  'src/agents/order-calc/shortlist-compare.ts',
+  'src/kit/adapters/litellm/contract-offer-kind-model.ts',
+  'src/kit/domain/web-candidate.ts',
+  'src/main-warehouses.ts',
 ];
 
 /** Корень проекта в образе app. */

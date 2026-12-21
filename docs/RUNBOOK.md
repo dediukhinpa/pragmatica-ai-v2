@@ -2175,6 +2175,10 @@ measure() {
   docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
+    -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
+    -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-compare.ts:/app/project/src/agents/order-calc/shortlist-compare.ts:ro" \
     -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro" \
     -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro" \
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
@@ -2241,7 +2245,6 @@ measure() {
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
-    -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
     -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
@@ -2510,7 +2513,6 @@ measure() {
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro" \
-    -v "$SRC/src/kit/domain/category-groups.ts:/app/project/src/kit/domain/category-groups.ts:ro" \
     -v "$SRC/src/agents/documents/employee-messages.ts:/app/project/src/agents/documents/employee-messages.ts:ro" \
     -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
@@ -2617,6 +2619,9 @@ echo "замер порчи псевдонимизатором -> $out"
 docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
   -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
+  -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+  -v "$SRC/src/kit/domain/candidate-verdict-answer.ts:/app/project/src/kit/domain/candidate-verdict-answer.ts:ro" \
+  -v "$SRC/src/candidate-verdict.ts:/app/project/src/candidate-verdict.ts:ro" \
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
   -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
   -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
@@ -2639,14 +2644,8 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/domain/models.ts:/app/project/src/kit/domain/models.ts:ro" \
   -v "$SRC/src/kit/domain/request-supply-kind.ts:/app/project/src/kit/domain/request-supply-kind.ts:ro" \
   -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
-  -v "$SRC/src/kit/domain/category-groups.ts:/app/project/src/kit/domain/category-groups.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
   -v "$SRC/src/price-unit-evidence.ts:/app/project/src/price-unit-evidence.ts:ro" \
-  -v "$SRC/src/product-phrase.ts:/app/project/src/product-phrase.ts:ro" \
-  -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
-  -v "$SRC/src/ru-places-data.ts:/app/project/src/ru-places-data.ts:ro" \
-  -v "$SRC/src/ru-places.ts:/app/project/src/ru-places.ts:ro" \
-  -v "$SRC/src/search-mode.ts:/app/project/src/search-mode.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
   eval/pseudonymizer-damage/measure.ts --out /out --run "$RUN" --limit 30 --max-texts 500
 ```
@@ -2740,6 +2739,10 @@ measure() {
   docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/contract-offer-kind:/app/project/eval/contract-offer-kind:ro" \
+    -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
+    -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-compare.ts:/app/project/src/agents/order-calc/shortlist-compare.ts:ro" \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
     -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro" \
     -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro" \
@@ -2807,7 +2810,6 @@ measure() {
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
-    -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
     -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
@@ -3076,7 +3078,6 @@ measure() {
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro" \
-    -v "$SRC/src/kit/domain/category-groups.ts:/app/project/src/kit/domain/category-groups.ts:ro" \
     -v "$SRC/src/agents/documents/employee-messages.ts:/app/project/src/agents/documents/employee-messages.ts:ro" \
     -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
@@ -3251,6 +3252,10 @@ MOUNTS=(
   -v "$SRC/src/adapters/employee-status-bitrix.ts:/app/project/src/adapters/employee-status-bitrix.ts:ro"
   -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro"
   -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
+  -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
+  -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
+  -v "$SRC/src/agents/order-calc/shortlist-compare.ts:/app/project/src/agents/order-calc/shortlist-compare.ts:ro" \
   -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
   -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
   -v "$SRC/src/agents/order-calc/search-disk-content.ts:/app/project/src/agents/order-calc/search-disk-content.ts:ro" \
@@ -3310,7 +3315,6 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro"
   -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro"
   -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
-  -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
   -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
   -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
   -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro"
@@ -3579,7 +3583,6 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro"
   -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro"
-  -v "$SRC/src/kit/domain/category-groups.ts:/app/project/src/kit/domain/category-groups.ts:ro" \
   -v "$SRC/src/agents/documents/employee-messages.ts:/app/project/src/agents/documents/employee-messages.ts:ro" \
   -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro"

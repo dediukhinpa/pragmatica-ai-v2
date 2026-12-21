@@ -1,0 +1,93 @@
+--- tests/application/agents/order-calc-telegram-source.test.ts
++++ tests/application/agents/order-calc-telegram-source.test.ts
+@@ -347,67 +347,27 @@
+ });
+ 
+ 
+-describe('проверка цен канала (ревью 216, п.1-2)', () => {
+-  async function run(
+-    amounts: readonly number[],
+-    options: { check?: MemoryPriceRelevanceChecker; extra?: Record<string, unknown> } = {},
+-  ) {
++describe('цены канала (ревью 216, .83: вердикт даёт общая оценка)', () => {
++  async function run(amounts: readonly number[]) {
+     const ready = await enable(pricedPosts(amounts), 10);
+-    ready.extractor.replace(priceAnswer(amounts, options.extra));
+-    if (options.check !== undefined) ready.deps.priceRelevance = options.check;
++    ready.extractor.replace(priceAnswer(amounts, undefined));
+     await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, ready.deps, CTX);
+     const stored = await loadSourceResult(ready.deps, REQUEST_ID, 'telegram');
+     return { ready, candidates: stored?.candidates ?? [] };
+   }
+ 
+-  test('цена проверена как «тот же товар»: без «приблизительной», с признаком канала', async () => {
+-    const { candidates, ready } = await run([50], { check: checker(() => 'exact') });
+-    const price = candidates[0]?.prices?.[0];
+-    expect(price).toMatchObject({ item: 'Арматура', amount: 50, fromTelegram: true });
+-    expect(price?.approximate).toBeUndefined();
+-    // Модель проверки видит позицию и название товара из поста, без поставщика и цены.
+-    const sent = JSON.stringify(
+-      (ready.deps.priceRelevance as MemoryPriceRelevanceChecker).seen,
+-    );
+-    expect(sent).toContain('Арматура А500 12 мм');
+-    expect(sent).not.toContain('Поставщик 1');
+-  });
+-
+-  test('нет проверяющего: цена не проверена - приблизительная, в ярус базы не идёт', async () => {
+-    const { candidates } = await run([50]);
+-    expect(candidates[0]?.prices?.[0]).toMatchObject({ approximate: true, fromTelegram: true });
+-  });
+-
+-  test('сбой проверки: цена остаётся, но как непроверенная (приблизительная)', async () => {
+-    const failing = new MemoryPriceRelevanceChecker(() => {
+-      throw new Error('модель недоступна');
+-    });
+-    const { candidates } = await run([50], { check: failing });
+-    expect(candidates[0]?.prices?.[0]).toMatchObject({ approximate: true });
+-  });
+-
+-  test('«не тот товар» - цена убрана, кандидат остаётся без цены', async () => {
+-    const { candidates } = await run([50], { check: checker(() => 'wrong') });
+-    expect(candidates).toHaveLength(1);
+-    expect(candidates[0]?.prices).toBeUndefined();
+-    expect(candidates[0]?.telegramFields ?? []).not.toContain('prices');
+-  });
+-
+-  test('«похожий товар» - приблизительная с пометкой similar', async () => {
+-    const { candidates } = await run([50], { check: checker(() => 'analog') });
+-    expect(candidates[0]?.prices?.[0]).toMatchObject({ approximate: true, similar: true });
+-  });
+-
+-  test('exact=false из разбора поста остаётся приблизительной при ответе exact', async () => {
+-    const { candidates } = await run([50], {
+-      check: checker(() => 'exact'),
+-      extra: { exact: false },
+-    });
+-    expect(candidates[0]?.prices?.[0]).toMatchObject({ approximate: true });
++  test('цена с признаком канала, кандидат несёт текст поста для общей оценки', async () => {
++    const { candidates, ready } = await run([50]);
++    expect(candidates[0]?.prices?.[0]).toMatchObject({ item: 'Арматура', amount: 50 });
++    expect(candidates[0]?.prices?.[0]?.fromTelegram).toBe(true);
++    expect(candidates[0]?.offerText).toContain('Арматура, цена в посте');
++    // Отдельной проверки цен моделью нет: вердикт «тот ли товар» код по словам не выносит.
++    expect(ready.deps.priceRelevance).toBeUndefined();
++    expect(candidates[0]?.siteVerdict).toBeUndefined();
+   });
+ 
+   test('выбросы по медиане отсекаются: цена 5000 при 50 и 55 не проходит', async () => {
+-    const { candidates } = await run([50, 55, 5000], { check: checker(() => 'exact') });
++    const { candidates } = await run([50, 55, 5000]);
+     const amounts = candidates.flatMap((candidate) => candidate.prices ?? []).map((p) => p.amount);
+     expect(amounts.sort((a, b) => a - b)).toEqual([50, 55]);
+     const third = candidates.find((candidate) => candidate.name === 'Поставщик 3');
+@@ -531,10 +491,8 @@
+     expect(result?.status).toBe('ok');
+     const references = result?.candidates.map((candidate) => candidate.reference);
+     expect(references).toEqual([refOf(found[2]), refOf(found[3])]);
+-    // Цены проходят ту же проверку: без неё они только приблизительные.
+     const prices = result?.candidates.flatMap((candidate) => candidate.prices ?? []) ?? [];
+     expect(prices).toHaveLength(2);
+-    expect(prices.every((price) => price.approximate === true)).toBe(true);
+     expect(await loadSourceResult(deps, REQUEST_ID, 'telegram')).toBeNull();
+   });
+ 
