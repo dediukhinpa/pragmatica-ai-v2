@@ -16,7 +16,7 @@
  import { defineTool } from '@business-ai/core';
  import type { ToolContext } from '@business-ai/core';
  import { similarSupplyValues } from '../suppliers/supplier-near-name';
-@@ -364,6 +373,174 @@
+@@ -364,6 +373,183 @@
    return kept;
  }
  
@@ -160,12 +160,21 @@
 +      const card = cards.get(id);
 +      return target !== undefined && card !== undefined && cardInPlace(card, target);
 +    };
-+    // Карточки города без смыслового совпадения: только подтверждённые кодом (малый город).
++    // Новая карточка в пул входит по заметкам (вектор, слова): список категорий только поднимает
++    // уже найденных, а чужой предмет карточки с общим словом в категории решает оценка модели
++    // и прежний отбор по товару (`cardMatchesProduct`), а не пополнение пула.
++    const legacy = new Set([...priceIds, ...cardIds]);
++    const byNotes = new Set(
++      semantic.hits
++        .filter((hit) => hit.via.some((source) => source !== 'category'))
++        .map((hit) => hit.supplierId),
++    );
++    // Карточки города без совпадения по заметкам: только подтверждённые кодом (малый город).
 +    const regionOnly = semantic.hits
-+      .filter((hit) => hit.region && hit.via.length === 0 && !fused.includes(hit.supplierId))
++      .filter((hit) => hit.region && !legacy.has(hit.supplierId) && !byNotes.has(hit.supplierId))
 +      .map((hit) => hit.supplierId)
 +      .filter(local);
-+    const universe = [...fused, ...regionOnly];
++    const universe = [...fused.filter((id) => legacy.has(id) || byNotes.has(id)), ...regionOnly];
 +    const ordered = [...universe.filter(local), ...universe.filter((id) => !local(id))];
 +    const kept = new Set(ordered.slice(0, POSITION_POOL_MAX));
 +    for (const id of kept) if (local(id)) inPlace.add(id);
@@ -191,7 +200,7 @@
  /**
   * Товарные группы фраз позиции (название и короткие запросы), по одной на группу. Фраза
   * попадает в группу, только если она целиком из слов группы («нанесение логотипа»): отдельные
-@@ -1687,7 +1864,14 @@
+@@ -1687,7 +1873,14 @@
                  return new Map<string, string>();
                },
              );
@@ -207,7 +216,7 @@
            },
          );
          // Одна проверка моделью на всю сборку: какие найденные строки - тот же товар. Код после
-@@ -1773,7 +1957,7 @@
+@@ -1773,7 +1966,7 @@
              `Все найденные цены выше бюджета ${budget} ₽: показаны ближайшие по цене с пометкой ` +
              '«дороже бюджета». Скажи об этом сотруднику.';
          }
@@ -216,7 +225,7 @@
            ...found,
            ...settlePrices(
              found.priceSearch,
-@@ -1785,6 +1969,12 @@
+@@ -1785,6 +1978,12 @@
            cards: withoutRejected(found.cards, rejected[index] ?? new Set<string>()),
            articles: articleRowsOf(found.query, found.priceSearch, byCriteria[index] ?? []),
          }));
@@ -229,7 +238,7 @@
          stages.cardsKept = new Set(settled.flatMap((found) => [...found.cards.keys()])).size;
          stages.priceKept = new Set(
            settled.flatMap((found) => found.items.map((price) => price.supplierId)),
-@@ -2014,7 +2204,7 @@
+@@ -2014,7 +2213,7 @@
          const views = await Promise.all(
            drafts.map((draft) => sectionViewOf(deps, draft.card, draft.prices)),
          );
@@ -238,7 +247,7 @@
            const view = views[at];
            if (view === undefined) return candidate;
            const { prices, articles, ...rest } = candidate;
-@@ -2027,6 +2217,11 @@
+@@ -2027,6 +2226,11 @@
              fileOrigin: view.origin,
            };
          });

@@ -554,12 +554,21 @@ async function poolPositions<I extends { supplierId: string }, A extends { row: 
       const card = cards.get(id);
       return target !== undefined && card !== undefined && cardInPlace(card, target);
     };
-    // Карточки города без смыслового совпадения: только подтверждённые кодом (малый город).
+    // Новая карточка в пул входит по заметкам (вектор, слова): список категорий только поднимает
+    // уже найденных, а чужой предмет карточки с общим словом в категории решает оценка модели
+    // и прежний отбор по товару (`cardMatchesProduct`), а не пополнение пула.
+    const legacy = new Set([...priceIds, ...cardIds]);
+    const byNotes = new Set(
+      semantic.hits
+        .filter((hit) => hit.via.some((source) => source !== 'category'))
+        .map((hit) => hit.supplierId),
+    );
+    // Карточки города без совпадения по заметкам: только подтверждённые кодом (малый город).
     const regionOnly = semantic.hits
-      .filter((hit) => hit.region && hit.via.length === 0 && !fused.includes(hit.supplierId))
+      .filter((hit) => hit.region && !legacy.has(hit.supplierId) && !byNotes.has(hit.supplierId))
       .map((hit) => hit.supplierId)
       .filter(local);
-    const universe = [...fused, ...regionOnly];
+    const universe = [...fused.filter((id) => legacy.has(id) || byNotes.has(id)), ...regionOnly];
     const ordered = [...universe.filter(local), ...universe.filter((id) => !local(id))];
     const kept = new Set(ordered.slice(0, POSITION_POOL_MAX));
     for (const id of kept) if (local(id)) inPlace.add(id);
