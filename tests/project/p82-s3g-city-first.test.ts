@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { noMakerInPlaceLines, orderRuleLines } from '../../src/agents/order-calc/shortlist-message';
-import type { ShortlistEntry, ShortlistProposal, ShortlistVerdict } from '../../src/kit/domain/shortlist';
+import type {
+  ShortlistEntry,
+  ShortlistProposal,
+  ShortlistVerdict,
+} from '../../src/kit/domain/shortlist';
 import { placeArranged, shortlistPlaceOf } from '../../src/shortlist-place';
 
 /**
@@ -144,7 +148,11 @@ describe('шапка: строка порядка и пометка об изг�
       [local('a', ['stock']), local('b', [])],
     ]) {
       expect(
-        noMakerInPlaceLines({ entries, placeWhere: 'в Екатеринбурге', supplyKind: decision } as never),
+        noMakerInPlaceLines({
+          entries,
+          placeWhere: 'в Екатеринбурге',
+          supplyKind: decision,
+        } as never),
       ).toEqual([]);
     }
   });

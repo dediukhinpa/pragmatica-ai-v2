@@ -74,7 +74,7 @@ const MIXED = (): ShortlistEntry[] => [
 const EXPECTED_ORDER = ['same', 'same-absent', 'similar', 'contradicts'];
 
 describe('E1: ранг вердикта - первый ключ', () => {
-  test('порядок показа: тот же, тот же с неуказанным, похожий, противоречие, потом не определено', () => {
+  test('порядок показа: тот же, неуказанный, похожий, противоречие, потом не определено', () => {
     const out = shown(MIXED());
     expect(out.slice(0, 4)).toEqual(EXPECTED_ORDER);
     // E10: строка без вердикта - «не определено», как явный unknown.
@@ -83,7 +83,8 @@ describe('E1: ранг вердикта - первый ключ', () => {
 
   test('ключ точности растёт с рангом, цена и категория его не меняют', () => {
     const cheap = entry('cheap', { verdict: SIMILAR, categoryConfirmed: true });
-    const dear = entry('dear', { verdict: SAME, prices: [{ ...(price() as object), amount: 9000 }] as never });
+    const dearPrice = { ...(price() as object), amount: 9000 } as never;
+    const dear = entry('dear', { verdict: SAME, prices: [dearPrice] });
     expect(accuracyKeyOf(dear)).toBeLessThan(accuracyKeyOf(cheap));
     expect(shown([cheap, dear])).toEqual(['dear', 'cheap']);
   });
@@ -167,7 +168,8 @@ describe('E1: foreign не показывается и не считается',
   });
 
   test('план порядка тоже не показывает чужого', () => {
-    const out = orderShortlistByRule([entry('f', { verdict: FOREIGN }), entry('s', { verdict: SAME })], LIMIT);
+    const pool = [entry('f', { verdict: FOREIGN }), entry('s', { verdict: SAME })];
+    const out = orderShortlistByRule(pool, LIMIT);
     expect(ids(out)).toEqual(['s']);
   });
 
@@ -230,17 +232,22 @@ describe('E1: город и вид - после ранга', () => {
     );
     expect(out[0]?.locationGroup).toBeUndefined();
     expect(out[0]?.placeNote).toBeDefined();
-    expect(confirmedCount([entry('x', { city: 'Екатеринбург', verdict: UNKNOWN })], required)).toBe(0);
+    const unknownRow = entry('x', { city: 'Екатеринбург', verdict: UNKNOWN });
+    expect(confirmedCount([unknownRow], required)).toBe(0);
     expect(suitableBySubject(entry('x', { verdict: CONTRADICTS }))).toBe(true);
     expect(suitableBySubject(entry('x', { verdict: UNKNOWN }))).toBe(false);
   });
 
-  test('вид сотрудника (R12) - после ранга и города: при равном ранге изготовитель выше склада', () => {
+  test('вид (R12) - после ранга и города: при равном ранге изготовитель выше склада', () => {
     const out = arrangeByRequiredPlace(
       [
         entry('shop', { city: 'Екатеринбург', kinds: ['stock'], verdict: SAME }),
         entry('maker', { city: 'Екатеринбург', kinds: ['contract'], verdict: SAME }),
-        entry('maker-contradicts', { city: 'Екатеринбург', kinds: ['contract'], verdict: CONTRADICTS }),
+        entry('maker-contradicts', {
+          city: 'Екатеринбург',
+          kinds: ['contract'],
+          verdict: CONTRADICTS,
+        }),
         entry('shop-similar', { city: 'Екатеринбург', kinds: ['stock'], verdict: SIMILAR }),
       ],
       required,
@@ -259,7 +266,7 @@ describe('E1: город и вид - после ранга', () => {
     expect(ids(placeArranged(pool, 0, required))).toEqual(['e', 'u']);
   });
 
-  test('жёсткое условие города стоит до оценки: у строки без вердикта город решает только место', () => {
+  test('жёсткое условие города стоит до оценки: без вердикта город решает только место', () => {
     const split = splitByRequiredCity(
       [entry('l', { city: 'Екатеринбург' }), entry('o', { city: 'Пермь' }), entry('n')],
       required,
@@ -275,7 +282,8 @@ describe('R16: строка «подходящих не нашли» по ран
     entry('p', { locationGroup: 'Екатеринбург', ...extra });
 
   test('в городе только не определено: подходящих нет', () => {
-    expect(placeVerdictLine([entry('o', { placeNote: 'другой город' }), placed({ verdict: UNKNOWN })])).toBe('none');
+    const other = entry('o', { placeNote: 'другой город' });
+    expect(placeVerdictLine([other, placed({ verdict: UNKNOWN })])).toBe('none');
   });
 
   test('в городе только похожие', () => {
@@ -283,13 +291,15 @@ describe('R16: строка «подходящих не нашли» по ран
   });
 
   test('в городе есть тот же', () => {
-    expect(placeVerdictLine([placed({ verdict: SAME }), placed({ verdict: SIMILAR })])).toBe('exact');
+    const rows = [placed({ verdict: SAME }), placed({ verdict: SIMILAR })];
+    expect(placeVerdictLine(rows)).toBe('exact');
   });
 });
 
 describe('E9 и причина строки из вердикта', () => {
   test('причина «не определено» словами владельца, без флагов правил', () => {
-    const text = shortlistReasonText(entry('u', { verdict: UNKNOWN, categoryConfirmed: true }), true);
+    const row = entry('u', { verdict: UNKNOWN, categoryConfirmed: true });
+    const text = shortlistReasonText(row, true);
     expect(text.toLowerCase()).toContain(REASON_VERDICT_UNKNOWN);
     expect(text).not.toContain('по категории');
   });
@@ -307,7 +317,12 @@ describe('E9 и причина строки из вердикта', () => {
 
   test('без цен причина несёт цитату вердикта, а не категорию или группу', () => {
     const text = shortlistReasonText(
-      entry('q', { prices: undefined, verdict: SAME, cardGroup: 'группа', categoryConfirmed: true }),
+      entry('q', {
+        prices: undefined,
+        verdict: SAME,
+        cardGroup: 'группа',
+        categoryConfirmed: true,
+      }),
       true,
     );
     expect(text).toContain('«строка прайса»');
@@ -322,7 +337,10 @@ describe('E9 и причина строки из вердикта', () => {
   });
 });
 
-function proposal(entries: ShortlistEntry[], extra: Partial<ShortlistProposal> = {}): ShortlistProposal {
+function proposal(
+  entries: ShortlistEntry[],
+  extra: Partial<ShortlistProposal> = {},
+): ShortlistProposal {
   return {
     requestId: 'req',
     version: 'v',
@@ -337,7 +355,8 @@ function proposal(entries: ShortlistEntry[], extra: Partial<ShortlistProposal> =
 
 describe('шапка: unknown и «в в»', () => {
   test('при показанных не определённых - строка E9 в шапке', () => {
-    const lines = shortlistHeaderLines(proposal([entry('s', { verdict: SAME }), entry('u', { verdict: UNKNOWN })]));
+    const rows = [entry('s', { verdict: SAME }), entry('u', { verdict: UNKNOWN })];
+    const lines = shortlistHeaderLines(proposal(rows));
     expect(lines).toContain(UNKNOWN_VERDICT_HEAD_TEXT);
     expect(UNKNOWN_VERDICT_HEAD_TEXT).toBe(
       'По части строк модель не смогла определить, тот ли это товар - они в конце списка.',
@@ -357,13 +376,15 @@ describe('шапка: unknown и «в в»', () => {
       supplyKind: { kind: 'contract', basis: 'rule' },
     } as unknown as Partial<ShortlistProposal>;
     const lines = noMakerInPlaceLines(proposal([local('a', SAME)], base));
-    expect(lines).toEqual(['Изготовителей в Екатеринбурге не нашли: из подтверждённых в городе только склады.']);
+    expect(lines).toEqual([
+      'Изготовителей в Екатеринбурге не нашли: из подтверждённых в городе только склады.',
+    ]);
     // Склад без вердикта «тот же/похожий» вид не доказывает.
     expect(noMakerInPlaceLines(proposal([local('b', UNKNOWN)], base))).toEqual([]);
   });
 });
 
-describe('E1: у поставщика со смешанными строками видна лучшая, чужие строки не просачиваются', () => {
+describe('E1: смешанные строки поставщика: видна лучшая, чужие не просачиваются', () => {
   const FOREIGN_MARK = 'ЧУЖАЯ-СТРОКА';
   const mixed = (): ShortlistProposal => {
     const merged = mergeCandidates(
@@ -414,7 +435,8 @@ describe('E1: у поставщика со смешанными строками
       '../../src/agents/order-calc/shortlist-xlsx'
     );
     const proposal = mixed();
-    expect(JSON.stringify((proposal as unknown as { pool?: unknown }).pool ?? [])).not.toContain(FOREIGN_MARK);
+    const pool = (proposal as unknown as { pool?: unknown }).pool ?? [];
+    expect(JSON.stringify(pool)).not.toContain(FOREIGN_MARK);
     const reason = shortlistReasonText(proposal.entries[0] as ShortlistEntry, {} as never);
     expect(reason).not.toContain(FOREIGN_MARK);
     expect(JSON.stringify(buildShortlistSheets(proposal))).not.toContain(FOREIGN_MARK);

@@ -66,7 +66,7 @@ describe('отказ от других регионов: фильтр до со�
     entry('omsk', { city: 'Омск' }),
   ];
 
-  test('разбор: местные, другие города, город не подтверждён (до оценки модели - только место)', () => {
+  test('разбор: местные, другие города, город не подтверждён (до оценки - только место)', () => {
     const split = splitByRequiredCity(pool, required);
     expect(split.local.map((item) => item.supplierId)).toEqual(['here', 'group']);
     expect(split.other.map((item) => item.supplierId)).toEqual(['perm', 'omsk']);
