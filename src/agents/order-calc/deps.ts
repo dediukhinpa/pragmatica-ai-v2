@@ -51,6 +51,7 @@ import type {
   SitePagePicker,
   SupplierDigester,
   SupplierSiteChooser,
+  WebAggregator,
   WebCandidateEnricher,
   WebHitClassifier,
   WebQueryPlanner,
@@ -245,6 +246,11 @@ export interface OrderCalcDeps extends HandoffCapable,
    * становится домен. В боевой сборке - флаг `WEB_HIT_CLASSIFY_ENABLED`.
    */
   webClassifier?: WebHitClassifier | undefined;
+  /**
+   * Сводка выдачи сильной моделью (.84, F22): сначала она, при отсутствии настройки или сбое -
+   * прежний `webClassifier`.
+   */
+  webAggregator?: WebAggregator | undefined;
   /**
    * Проверка строк прайсов моделью: один вызов на сборку отвечает, какие найденные строки - тот
    * же товар, что в позиции заявки (этап 121). Без неё найденные строки принимаются как есть. В

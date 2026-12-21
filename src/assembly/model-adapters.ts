@@ -44,6 +44,7 @@ import {
   ModelSupplierSiteChooser,
   ModelWebCandidateEnricher,
   ModelWebHitClassifier,
+  ModelWebAggregator,
   ModelWebQueryPlanner,
   WEB_HIT_CLASSIFY_THREAD_ID,
   WEB_QUERY_PLAN_THREAD_ID,
@@ -405,9 +406,16 @@ function attachWebModels(
     orderCalc.sitePagePicker = new ModelSitePagePicker(pageModels, orderCalcModel, strip);
   }
   if (project.WEB_HIT_CLASSIFY_ENABLED === 'true') {
-    orderCalc.webClassifier = new ModelWebHitClassifier(
-      threadModels(input, WEB_HIT_CLASSIFY_THREAD_ID),
-      orderCalcModel,
+    const classifyGateway = threadModels(input, WEB_HIT_CLASSIFY_THREAD_ID);
+    orderCalc.webClassifier = new ModelWebHitClassifier(classifyGateway, orderCalcModel);
+    // .84 (F22): сводка выдачи сильной моделью перед этим отбором (тот же шлюз и загрузчик
+    // модели, что у составителя запросов); нет настройки или сбой - отбор классификатором.
+    orderCalc.webAggregator = new ModelWebAggregator(
+      classifyGateway,
+      new ModelCandidateVerdictChecker(plannerGateway, orderCalcModel, {
+        setting: strongSetting,
+        recheck: true,
+      }),
     );
   }
   if (project.SUPPLIER_DIGEST_ENABLED === 'true') {

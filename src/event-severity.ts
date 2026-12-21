@@ -288,6 +288,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   web_enrich_search_failed: 'warning',
   web_query_plan_failed: 'warning',
   web_query_planner_fallback: 'warning',
+  // .84 (F22): сводка выдачи сильной моделью не удалась, отбор хитов - прежним классификатором.
+  web_aggregate_fallback: 'warning',
   // Повтор веб-поиска (R7) оборван лимитом или сбоем поиска: проверяется найденное, ход цел.
   web_retry_search_stopped: 'warning',
   // Классификация хитов: сбой модели оставляет кандидатов как есть (название по домену).
@@ -428,6 +430,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_lookup_decision: 'info',
   supplier_lookup_unavailable: 'warning',
   web_query_plan: 'info',
+  web_aggregate_done: 'info',
   web_hit_classify: 'info',
   web_hit_classify_done: 'info',
   web_hits_refined: 'info',

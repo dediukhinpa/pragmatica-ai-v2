@@ -10,7 +10,11 @@ import { isMarketplaceSite } from '../../kit/domain/marketplace-sites';
 import { type PurchaseRequest } from '../../kit/domain/models';
 import { titleSubjectOf } from '../../product-phrase';
 import { type SupplierCandidate } from '../../kit/domain/shortlist';
-import type { WebHitDigest } from '../../kit/ports/web-candidate-model';
+import type {
+  WebAggregateDomain,
+  WebHitDigest,
+  WebPlanItem,
+} from '../../kit/ports/web-candidate-model';
 import type { ToolContext } from '@business-ai/core';
 import { externalQueryProblem, requirementsForModel } from '@business-ai/core';
 import { industryDomainsOf, type OrderCalcDeps } from './deps';
@@ -135,6 +139,8 @@ interface DomainGroup {
   best: WebFound;
   /** Адреса всех хитов сайта без повторов, лучший первым. */
   urls: string[];
+  /** Все хиты сайта по плановым запросам (для сводки сильной модели, .84 F22). */
+  all: WebFound[];
   score: number;
 }
 
@@ -145,9 +151,16 @@ function groupByDomain(found: readonly WebFound[]): DomainGroup[] {
     const domain = registrableDomain(item.hit.url);
     const group = groups.get(domain);
     if (group === undefined) {
-      groups.set(domain, { domain, best: item, urls: [item.hit.url], score: item.candidate.score });
+      groups.set(domain, {
+        domain,
+        best: item,
+        urls: [item.hit.url],
+        all: [item],
+        score: item.candidate.score,
+      });
       continue;
     }
+    group.all.push(item);
     if (!group.urls.includes(item.hit.url)) group.urls.push(item.hit.url);
     if (item.candidate.score > group.best.candidate.score) {
       group.best = item;
@@ -179,6 +192,97 @@ interface Classified {
   failed: boolean;
 }
 
+/** Пределы входа сводки: ~17 тыс. токенов (около 2,6 знака на токен), не больше хитов на сайт. */
+const AGGREGATE_INPUT_MAX_CHARS = 45_000;
+const AGGREGATE_HITS_PER_DOMAIN = 6;
+/** Порядок силы вердикта сводки при нескольких позициях: лучший по любой позиции. */
+const AGGREGATE_VERDICT_RANK = { same: 0, similar: 1, foreign: 2 } as const;
+
+/** Вход сводки: сайты по порядку оценки, пока входит в предел знаков; ссылки как есть. */
+function aggregateDomainsOf(groups: readonly DomainGroup[]): WebAggregateDomain[] {
+  const result: WebAggregateDomain[] = [];
+  let chars = 0;
+  for (const group of groups) {
+    const hits = group.all.slice(0, AGGREGATE_HITS_PER_DOMAIN).map(({ hit }) => ({
+      title: digestText(hit.title, DIGEST_TITLE_MAX_CHARS),
+      url: hit.url,
+      snippet: digestText(hit.snippet, DIGEST_SNIPPET_MAX_CHARS),
+    }));
+    const size = hits.reduce((sum, hit) => sum + hit.title.length + hit.url.length + hit.snippet.length, 0);
+    if (result.length > 0 && chars + size > AGGREGATE_INPUT_MAX_CHARS) break;
+    chars += size;
+    result.push({ domain: group.domain, hits });
+  }
+  return result;
+}
+
+/** Цитата сводки есть в одном из хитов сайта (без регистра и лишних пробелов). */
+function quoteInHits(quote: string, domain: WebAggregateDomain): boolean {
+  const flat = (text: string): string => text.toLowerCase().replace(WHITESPACE_RUN, ' ').trim();
+  const needle = flat(quote);
+  if (needle === '') return false;
+  return domain.hits.some((hit) => flat(`${hit.title} ${hit.snippet}`).includes(needle));
+}
+
+/**
+ * Сводка выдачи сильной моделью (.84, F22): один вызов на позицию, во вход - все хиты сайтов.
+ * Вердикты складываются в ту же карту, что даёт классификатор (`foreign` - отказ), дальше идёт
+ * прежняя цепочка. `null` - сводки нет: настройки нет, сбой, таймаут или пустой ответ (прежний
+ * классификатор, событие `web_aggregate_fallback`, кроме случая «нет настройки»).
+ */
+async function aggregateDomains(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  items: readonly WebPlanItem[],
+  groups: readonly DomainGroup[],
+): Promise<Map<string, WebHitVerdict> | null> {
+  const aggregator = deps.webAggregator;
+  if (aggregator === undefined || groups.length === 0) return null;
+  const domains = aggregateDomainsOf(groups);
+  const byDomain = new Map(domains.map((domain) => [domain.domain, domain]));
+  try {
+    const answers = await Promise.all(
+      items.map((item) =>
+        withTimeout((signal) => aggregator.aggregate({ item, domains }, { signal }), context.signal),
+      ),
+    );
+    if (answers.some((answer) => answer === null)) return null;
+    const verdicts = new Map<string, WebHitVerdict>();
+    const rank = new Map<string, number>();
+    for (const answer of answers) {
+      for (const candidate of answer ?? []) {
+        const domain = registrableDomain(candidate.domain.trim());
+        const known = byDomain.get(domain);
+        if (known === undefined) continue;
+        // Вердикт «тот же» держится на цитате из выдачи: нет её - только «похожий».
+        const verdict =
+          candidate.verdict === 'same' && !quoteInHits(candidate.quote, known)
+            ? 'similar'
+            : candidate.verdict;
+        const power = AGGREGATE_VERDICT_RANK[verdict];
+        if ((rank.get(domain) ?? Number.POSITIVE_INFINITY) <= power) continue;
+        rank.set(domain, power);
+        const company = cleanCompanyName(candidate.name);
+        verdicts.set(domain, {
+          relevant: verdict !== 'foreign',
+          type: candidate.type,
+          ...(company === undefined ? {} : { company }),
+        });
+      }
+    }
+    if (verdicts.size === 0) throw new Error('empty_answer');
+    deps.log?.('web_aggregate_done', {
+      hits: domains.reduce((sum, domain) => sum + domain.hits.length, 0),
+      candidates: [...verdicts.values()].filter((verdict) => verdict.relevant).length,
+      calls: items.length,
+    });
+    return verdicts;
+  } catch (error) {
+    deps.log?.('web_aggregate_fallback', { code: codeOf(error) });
+    return null;
+  }
+}
+
 /**
  * Классификация доменов одним вызовом. `verdicts: null` - не вызывали (нет классификатора,
  * позиции с ПДн, нет доменов): кандидатов отбирает код. Вызывали, но вердиктов нет совсем -
@@ -206,6 +310,9 @@ async function classifyDomains(
     });
   if (items.length === 0) return notCalled;
   const sent = groups.slice(0, WEB_CLASSIFY_MAX_DOMAINS);
+  // .84 (F22): сначала сводка сильной моделью; нет настройки или сбой - прежний классификатор.
+  const aggregated = await aggregateDomains(deps, context, items, sent);
+  if (aggregated !== null) return { verdicts: aggregated, failed: false };
   const digestOf = (group: DomainGroup): WebHitDigest => ({
     domain: group.domain,
     title: digestText(group.best.hit.title, DIGEST_TITLE_MAX_CHARS),

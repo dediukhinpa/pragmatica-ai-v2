@@ -1,0 +1,80 @@
+--- src/adapters/litellm/web-candidate-model.ts
++++ src/adapters/litellm/web-candidate-model.ts
+@@ -620,24 +620,12 @@
+ 
+ /** Типы сайта в ответе сводки; незнакомое значение читается как «прочее». */
+ const AGGREGATE_TYPES = ['производитель', 'оптовик', 'магазин', 'тара', 'прочее'] as const;
+-const aggregateTypeSchema = z.preprocess(
+-  (value) => (AGGREGATE_TYPES.some((type) => type === value) ? value : 'прочее'),
+-  z.enum(AGGREGATE_TYPES),
+-);
+-const aggregateTraitsSchema = z.preprocess(
+-  (value) => (Array.isArray(value) ? value : []),
+-  z.array(
+-    z.object({
+-      trait: z.string().min(1),
+-      state: z.enum(['confirmed', 'contradicts']),
+-    }),
+-  ),
+-);
+-const aggregateQuoteSchema = z.preprocess(
+-  (value) => (typeof value === 'string' ? value : ''),
+-  z.string(),
+-);
++const aggregateTraitSchema = z.object({
++  trait: z.string().min(1),
++  state: z.enum(['confirmed', 'contradicts']),
++});
+ 
++/** Сырой ответ: необязательные поля принимаются любыми, нормализует `normalizeAggregate`. */
+ const aggregateAnswerSchema = z.object({
+   candidates: z.array(
+     z.object({
+@@ -645,13 +633,35 @@
+       name: z.string().nullish(),
+       url: z.string().min(1),
+       verdict: z.enum(['same', 'similar', 'foreign']),
+-      type: aggregateTypeSchema,
+-      traits: aggregateTraitsSchema,
+-      quote: aggregateQuoteSchema,
++      type: z.unknown(),
++      traits: z.unknown(),
++      quote: z.unknown(),
+     }),
+   ),
+ });
+ 
++/** Привести необязательные поля сводки к типам порта: негодное значение - значение по умолчанию. */
++function normalizeAggregate(
++  answer: z.infer<typeof aggregateAnswerSchema>,
++): WebAggregateCandidate[] {
++  return answer.candidates.map((item) => {
++    const type = AGGREGATE_TYPES.find((known) => known === item.type) ?? 'прочее';
++    const traits = (Array.isArray(item.traits) ? item.traits : []).flatMap((raw: unknown) => {
++      const parsed = aggregateTraitSchema.safeParse(raw);
++      return parsed.success ? [parsed.data] : [];
++    });
++    return {
++      domain: item.domain,
++      name: item.name,
++      url: item.url,
++      verdict: item.verdict,
++      type,
++      traits,
++      quote: typeof item.quote === 'string' ? item.quote : '',
++    };
++  });
++}
++
+ /**
+  * Сводка выдачи сильной моделью (.84, F22). Модель - из настройки повтора подбора (тот же
+  * загрузчик, что у составителя запросов); нет записи - `null`, вызывающий код отбирает хиты по-
+@@ -689,7 +699,7 @@
+       aggregateAnswerSchema,
+       { signal: AbortSignal.any([options.signal, AbortSignal.timeout(AGGREGATE_TIMEOUT_MS)]) },
+     );
+-    return answer.candidates;
++    return normalizeAggregate(answer);
+   }
+ }
+ 
