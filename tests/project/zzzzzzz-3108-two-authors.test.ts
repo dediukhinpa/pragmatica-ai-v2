@@ -104,15 +104,22 @@ describe('уточнение идёт в заявку своего автора'
     expect(forB.join(' ')).not.toContain('800');
   });
 
-  test('у автора своей заявки нет: уточнение идёт в активную общую', async () => {
+  // R37 (.82, ревью 2): прежнее ожидание «у автора своей заявки нет: уточнение идёт в активную
+  // общую» закрепляло смешение: «до 800» автора Б попадало в заявку автора А. Критерии двух
+  // авторов не смешиваются, поэтому слова автора без своей заявки чужую заявку не меняют.
+  test('у автора своей заявки нет: слова не вписываются в чужую заявку', async () => {
     const { loadClarifications } = await import(
       '../../src/agents/order-calc/request-clarifications'
     );
+    await say(AUTHOR_A, 'нужны ручки зелёные');
+    const requestA = await save(AUTHOR_A, ['ручки']);
     await say(AUTHOR_B, 'нужны блокноты в клетку');
-    const requestB = await save(AUTHOR_B, ['блокноты']);
-    await say(AUTHOR_A, 'до 800');
-    const forB = await loadClarifications(deps, requestIdOf(requestB));
-    expect(forB.join(' ')).toContain('до 800');
+    await say(AUTHOR_B, 'до 800');
+    const forA = await loadClarifications(deps, requestIdOf(requestA));
+    expect(forA.join(' ')).not.toContain('800');
+    const savedA = await deps.requests.get(requestIdOf(requestA));
+    expect(savedA?.items[0]?.criteria?.colors).toEqual(['зелёный']);
+    expect(savedA?.items[0]?.criteria?.maxPrice).toBeUndefined();
   });
 
   test('личный чат: уточнение идёт в свою активную заявку, как раньше', async () => {

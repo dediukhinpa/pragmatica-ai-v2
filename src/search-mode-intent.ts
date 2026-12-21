@@ -111,9 +111,13 @@ export async function noteSearchMode(
     [raw.cityOnly, raw.webOnly, raw.madeToOrderOnly, raw.base].some((value) => value !== undefined);
   if (!meaningful && !disputed) return;
   // R37: уточнение автора идёт в его последнюю заявку; своей нет - в активную общую.
-  const requestId =
-    (userId === '' ? null : await activeRequestId(deps, authorTextKey(threadId, userId))) ??
-    (await activeRequestId(deps, threadId));
+  const ownId =
+    userId === '' ? null : await activeRequestId(deps, authorTextKey(threadId, userId));
+  const sharedId = await activeRequestId(deps, threadId);
+  // R37: у автора своей заявки нет, а в треде есть заявка другого автора: его слова в чужую
+  // заявку не вписываются (критерии двух авторов не смешиваются), подбор они не запускают.
+  if (userId !== '' && ownId === null && sharedId !== null) return;
+  const requestId = ownId ?? sharedId;
   if (requestId === null) return;
   await appendClarification(deps, requestId, marked, used);
   // Запасной путь: спорная реплика сохранена в уточнениях, но подбор она не запускает.

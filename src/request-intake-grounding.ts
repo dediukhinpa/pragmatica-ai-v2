@@ -7,6 +7,9 @@ import {
 import type { WorkflowStateStaleScope, WorkflowStateStore } from '@business-ai/core';
 import { NO_READING, type ReadingOf } from './reading-directive';
 import { EMPLOYEE_TEXT_NAMESPACE } from './agents/documents/employee-messages';
+import { ACTIVE_REQUEST_NAMESPACE } from './agents/order-calc/active-request';
+import { REQUEST_CLARIFICATIONS_NAMESPACE } from './agents/order-calc/request-clarifications';
+import { TASK_BOARD_NAMESPACE } from './task-switch-state';
 import { extractRequestCriteria } from './request-criteria';
 
 /**
@@ -406,31 +409,85 @@ export const EMPLOYEE_TEXT_RETENTION_DAYS = 30;
 
 /** Область чистки по сроку: слова треда и слова авторов (одно пространство состояния). */
 export const EMPLOYEE_TEXT_STALE_SCOPE: WorkflowStateStaleScope = {
-  namespaces: [EMPLOYEE_TEXT_NAMESPACE],
+  // Уточнения заявки хранят дословные реплики сотрудника: срок тот же, что у слов треда.
+  namespaces: [EMPLOYEE_TEXT_NAMESPACE, REQUEST_CLARIFICATIONS_NAMESPACE],
   namespacePrefixes: [],
 };
 
 /** Сколько записей авторов треда читаем за раз при удалении. */
 const AUTHOR_KEYS_PAGE = 100;
 
+/** Ключ id заявки в ссылках задачи доски (как `REQUEST_REF_KEY` в task-switch-wiring). */
+const BOARD_REQUEST_REF = 'requestId';
+
+/** Id заявки из значения записи активной заявки; чужая форма записи - null. */
+function activeIdOf(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const id: unknown = Reflect.get(value, 'requestId');
+  return typeof id === 'string' && id !== '' ? id : null;
+}
+
+/** Id заявок треда: активные (тред и авторы) и заявки задач доски. */
+async function threadRequestIds(
+  state: WorkflowStateStore,
+  threadId: string,
+  authorKeys: readonly string[],
+): Promise<string[]> {
+  const ids = new Set<string>();
+  for (const key of [threadId, ...authorKeys]) {
+    const id = activeIdOf(await state.get(ACTIVE_REQUEST_NAMESPACE, key));
+    if (id !== null) ids.add(id);
+  }
+  const board = await state.get(TASK_BOARD_NAMESPACE, threadId);
+  const tasks: unknown[] = [];
+  if (typeof board === 'object' && board !== null) {
+    tasks.push(Reflect.get(board, 'current'), ...(Reflect.get(board, 'parked') as unknown[] ?? []));
+  }
+  for (const task of tasks) {
+    const refs: unknown =
+      typeof task === 'object' && task !== null ? Reflect.get(task, 'refs') : undefined;
+    const ref: unknown =
+      typeof refs === 'object' && refs !== null ? Reflect.get(refs, BOARD_REQUEST_REF) : undefined;
+    if (typeof ref === 'string' && ref !== '') ids.add(ref);
+  }
+  return [...ids];
+}
+
+/** Ключи авторов треда в пространстве `namespace`. */
+async function authorKeysOf(
+  state: WorkflowStateStore,
+  namespace: string,
+  threadId: string,
+): Promise<string[]> {
+  const prefix = authorTextKey(threadId, 'x').slice(0, -1);
+  const keys: string[] = [];
+  let after: string | null = prefix;
+  for (;;) {
+    const page = await state.list(namespace, after, AUTHOR_KEYS_PAGE);
+    const own = page.filter((entry) => entry.key.startsWith(prefix));
+    keys.push(...own.map((entry) => entry.key));
+    if (own.length < AUTHOR_KEYS_PAGE || page.length < AUTHOR_KEYS_PAGE) return keys;
+    after = own[own.length - 1]?.key ?? null;
+    if (after === null) return keys;
+  }
+}
+
 /**
- * Удалить слова сотрудника треда вместе с перепиской (R36): ключ треда и ключи авторов.
- * Зовётся при «Новом диалоге»; по сроку остальное убирает чистка `EMPLOYEE_TEXT_STALE_SCOPE`.
+ * Удалить слова сотрудника треда вместе с перепиской (R36): ключ треда и ключи авторов, а также
+ * уточнения заявок треда (в них дословные реплики). Зовётся при «Новом диалоге»; по сроку
+ * остальное убирает чистка `EMPLOYEE_TEXT_STALE_SCOPE`.
  */
 export async function forgetEmployeeText(
   state: WorkflowStateStore | undefined,
   threadId: string,
 ): Promise<void> {
   if (state === undefined || threadId === '') return;
+  const requestAuthors = await authorKeysOf(state, ACTIVE_REQUEST_NAMESPACE, threadId);
+  for (const id of await threadRequestIds(state, threadId, requestAuthors)) {
+    await state.delete(REQUEST_CLARIFICATIONS_NAMESPACE, id);
+  }
   await state.delete(EMPLOYEE_TEXT_NAMESPACE, threadId);
-  const prefix = authorTextKey(threadId, 'x').slice(0, -1);
-  let after: string | null = prefix;
-  for (;;) {
-    const page = await state.list(EMPLOYEE_TEXT_NAMESPACE, after, AUTHOR_KEYS_PAGE);
-    const own = page.filter((entry) => entry.key.startsWith(prefix));
-    for (const entry of own) await state.delete(EMPLOYEE_TEXT_NAMESPACE, entry.key);
-    if (own.length < AUTHOR_KEYS_PAGE || page.length < AUTHOR_KEYS_PAGE) return;
-    after = own[own.length - 1]?.key ?? null;
-    if (after === null) return;
+  for (const key of await authorKeysOf(state, EMPLOYEE_TEXT_NAMESPACE, threadId)) {
+    await state.delete(EMPLOYEE_TEXT_NAMESPACE, key);
   }
 }
