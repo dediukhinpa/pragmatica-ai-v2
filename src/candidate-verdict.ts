@@ -133,7 +133,14 @@ export function checkVerdictItem(
   const result: CandidateVerdict = { verdict: item.verdict, traits: checked, quote, source };
   // Структурное правило (S2, 21.12): «тот же» с признаком «contradicts» - не тот же. Одно место
   // для основной оценки, повтора и страниц сайтов: вердикт понижается до «похожий».
-  const contradicted = checked.filter((trait) => trait.state === 'contradicts');
+  // Несколько допустимых цветов (объёмов) - альтернативы: годится любой подтверждённый, отказ по
+  // другой альтернативе при этом не считается отличием (F26).
+  const satisfied = satisfiedGroups(checked);
+  const alternativeFound = (trait: string): boolean =>
+    isRequiredTrait(trait) && satisfied.has(groupOf(trait));
+  const contradicted = checked.filter(
+    (trait) => trait.state === 'contradicts' && !alternativeFound(trait.trait),
+  );
   if (item.verdict === 'same' && contradicted.length > 0) {
     result.verdict = 'similar';
     result.differs = trimTo(
@@ -143,15 +150,61 @@ export function checkVerdictItem(
     sameContradicted.add(result);
     return result;
   }
+  // F26 (S2, 21.12): «тот же» - только с подтверждёнными цветом и объёмом заявки. Одно место для
+  // всех источников (интернет, канал, прайс базы, карточка), основной оценки и повтора.
+  if (item.verdict === 'same') {
+    const unconfirmed = checked.filter(
+      (trait) =>
+        isRequiredTrait(trait.trait) &&
+        trait.state !== 'confirmed' &&
+        !satisfied.has(groupOf(trait.trait)),
+    );
+    if (unconfirmed.length > 0) {
+      const anyConfirmed = checked.some(
+        (trait) => isRequiredTrait(trait.trait) && trait.state === 'confirmed',
+      );
+      // Ничего из цвета и объёма не подтверждено - не определено; часть подтверждена - похожий.
+      if (!anyConfirmed) return { verdict: 'unknown', source };
+      result.verdict = 'similar';
+      result.differs = trimTo(
+        `${DIFFERS_UNCONFIRMED_PREFIX}${unconfirmed.map((trait) => trait.trait).join(', ')}`,
+        VERDICT_DIFFERS_MAX_CHARS,
+      );
+      return result;
+    }
+  }
   if (item.verdict === 'similar') result.differs = differs === '' ? DIFFERS_NOT_NAMED : differs;
   else if (differs !== '') result.differs = differs;
   return result;
 }
 
+/** Начало причины у вердикта «тот же», понижённого: цвет или объём заявки не подтверждены. */
+const DIFFERS_UNCONFIRMED_PREFIX = 'не подтверждено: ';
 /** Начало причины у вердикта «тот же», понижённого из-за признака contradicts. */
 const DIFFERS_CONTRADICTS_PREFIX = 'отличается: ';
 /** Вердикты, понижённые из-за contradicts в этом процессе (для счёта в журнале). */
 const sameContradicted = new WeakSet<CandidateVerdict>();
+
+/**
+ * Хвосты признаков цвета и объёма: признаки позиции строятся из полей заявки с этими хвостами
+ * (`traitsOfItem`), по ним правило F26 отличает заданные цвет и объём от прочих требований.
+ */
+export const COLOR_TRAIT_SUFFIX = ' цвет';
+export const VOLUME_TRAIT_SUFFIX = ' мл';
+/** Признак - цвет или объём, названные в заявке. */
+export const isRequiredTrait = (trait: string): boolean =>
+  trait.endsWith(COLOR_TRAIT_SUFFIX) || trait.endsWith(VOLUME_TRAIT_SUFFIX);
+
+/** Группа признака: цвета - одна группа, объёмы - другая (внутри группы альтернативы). */
+const groupOf = (trait: string): string =>
+  trait.endsWith(COLOR_TRAIT_SUFFIX) ? COLOR_TRAIT_SUFFIX : VOLUME_TRAIT_SUFFIX;
+/** Группы цвета и объёма, где подтверждён хотя бы один признак. */
+const satisfiedGroups = (checked: ReadonlyArray<{ trait: string; state: TraitState }>) =>
+  new Set(
+    checked
+      .filter((trait) => isRequiredTrait(trait.trait) && trait.state === 'confirmed')
+      .map((trait) => groupOf(trait.trait)),
+  );
 
 /** Предел длины полей вердикта в списке (знаки): как в схеме сохранённого списка. */
 const VERDICT_FIELD_MAX_CHARS = 400;
