@@ -13,6 +13,8 @@ import {
 } from '../../kit/domain/web-candidate';
 import { registrableDomain } from '@business-ai/core';
 import { type PurchaseRequest } from '../../kit/domain/models';
+import { traitsOfItem } from '../../candidate-verdict-apply';
+import type { WebPlanItem } from '../../kit/ports/web-candidate-model';
 import { ModelAnswerError, modelAnswerLogFields } from '../../kit/domain/model-answer';
 import type { WebSearchHit } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
@@ -452,6 +454,27 @@ function cityStem(city: string): string {
 }
 
 /**
+ * Позиция заявки для модели (составитель запросов, сводка выдачи, классификатор): название,
+ * требования (через проверку на ПДн) и признаки из критериев заявки с уточнениями - те же, что
+ * берёт оценка кандидатов (`traitsOfItem`), без требований, они идут отдельным полем.
+ */
+export function planItemOf(item: PurchaseRequest['items'][number]): WebPlanItem {
+  // Требования идут тем же путём, что и название: проверка на ПДн, затем шлюз.
+  const requirements = requirementsForModel(item.requirements);
+  const traits = traitsOfItem({ ...item, requirements: undefined });
+  const { city, maxPrice } = item.criteria ?? {};
+  return {
+    name: item.name,
+    ...(item.quantity === undefined ? {} : { quantity: item.quantity }),
+    unit: item.unit,
+    ...(requirements === undefined ? {} : { requirements }),
+    ...(traits.length === 0 ? {} : { traits }),
+    ...(city === undefined ? {} : { city }),
+    ...(maxPrice === undefined ? {} : { maxPrice }),
+  };
+}
+
+/**
  * Веб-запросы по заявке и полям формы. Нет составителя, сбой модели или все запросы не
  * прошли проверку - `null`: вызывающий код берёт прежние запросы по названиям позиций.
  */
@@ -522,16 +545,7 @@ async function planQueries(
       (inner) =>
         planner.plan(
           {
-            items: request.items.map((item) => {
-              // Требования идут тем же путём, что и название: проверка на ПДн, затем шлюз.
-              const requirements = requirementsForModel(item.requirements);
-              return {
-                name: item.name,
-                ...(item.quantity === undefined ? {} : { quantity: item.quantity }),
-                unit: item.unit,
-                ...(requirements === undefined ? {} : { requirements }),
-              };
-            }),
+            items: request.items.map(planItemOf),
             ...(completeness === null ? {} : { kind: completeness.kind }),
             fields,
             ...(avoid === undefined ? {} : { avoid: avoid.slice(0, WEB_RETRY_AVOID_MAX) }),

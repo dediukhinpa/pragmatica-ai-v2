@@ -52,6 +52,7 @@ interface Setup {
 async function run(options: {
   setting: boolean;
   strongFails?: boolean;
+  request?: PurchaseRequest;
 }): Promise<Setup> {
   const deps = await buildOrderDeps();
   if (options.setting) {
@@ -71,7 +72,7 @@ async function run(options: {
     chooser,
     log: (event) => events.push(event),
   });
-  const planned = await planWebQueries(deps, REQUEST, undefined);
+  const planned = await planWebQueries(deps, options.request ?? REQUEST, undefined);
   return { planned, requests: gateway.requests, events };
 }
 
@@ -125,5 +126,30 @@ describe('F20: составитель запросов на сильной мо�
     const sent = world.searches.map((search) => String(search));
     expect(sent.filter((query) => query.includes('блокнот'))).toHaveLength(STRONG_MAX);
     expect(world.searches.length).toBeLessThanOrEqual(WEB_SEARCHES_PER_TURN_MAX);
+  });
+
+  test('признаки заявки из критериев попадают во вход, без них - входа нет', async () => {
+    const withCriteria: PurchaseRequest = {
+      ...REQUEST,
+      items: [
+        {
+          name: 'термос',
+          unit: 'шт',
+          criteria: { colors: ['чёрный'], volumesMl: [700], city: 'Пермь', maxPrice: 900 },
+        },
+      ],
+    };
+    const bare: PurchaseRequest = { ...REQUEST, items: [{ name: 'термос', unit: 'шт' }] };
+    const full = await run({ setting: true, request: withCriteria });
+    const sent = full.requests[0]?.messages[1]?.content ?? '';
+    expect(sent).toContain('700 мл');
+    expect(sent).toContain('чёрный цвет');
+    expect(sent).toContain('Пермь');
+    expect(sent).toContain('900');
+    const none = await run({ setting: true, request: bare });
+    const sentBare = none.requests[0]?.messages[1]?.content ?? '';
+    expect(sentBare).not.toMatch(/мл|цвет|traits/u);
+    // Подсказка запрещает домысливать признаки, которых во входе нет.
+    expect(none.requests[0]?.messages[0]?.content).toContain('ТОЛЬКО из входа');
   });
 });
