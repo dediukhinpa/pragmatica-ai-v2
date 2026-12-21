@@ -177,6 +177,18 @@ describe('F20: составитель запросов на сильной мо�
     expect(system.replace(SEARCH_SYNONYMS_FROM_OWNER, '')).not.toMatch(/термос|термобутылк/iu);
   });
 
+  test('H: при городе - он в каждом запросе, короткие запросы по виду продукции', async () => {
+    const { requests } = await run({ setting: true });
+    const system = (requests[0]?.messages[0]?.content ?? '').replace(/\s+/gu, ' ');
+    expect(system).toContain('город обязателен в КАЖДОМ запросе');
+    expect(system).toContain('не меньше двух запросов - короткие');
+    expect(system).toContain('<вид продукции компании из описания компании> <предмет> <город>');
+    expect(system).toContain('производство» или «<предмет> <город> оптом');
+    expect(system).toContain('города нет - этого правила нет');
+    // Вид продукции берётся из описания компании, а не вшит в подсказку.
+    expect(system.replace(SEARCH_SYNONYMS_FROM_OWNER, '')).not.toMatch(/сувенирная продукция/iu);
+  });
+
   test('F24: слова владельца есть в подсказке планировщика и нет в других подсказках', async () => {
     const { requests } = await run({ setting: true });
     expect(requests[0]?.messages[0]?.content).toContain(SEARCH_SYNONYMS_FROM_OWNER);
