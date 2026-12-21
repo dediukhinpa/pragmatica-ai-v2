@@ -131,10 +131,27 @@ export function checkVerdictItem(
   const checked = traitStates(traits, item.traits ?? []);
   const differs = trimTo((item.differs ?? '').trim(), VERDICT_DIFFERS_MAX_CHARS);
   const result: CandidateVerdict = { verdict: item.verdict, traits: checked, quote, source };
+  // Структурное правило (S2, 21.12): «тот же» с признаком «contradicts» - не тот же. Одно место
+  // для основной оценки, повтора и страниц сайтов: вердикт понижается до «похожий».
+  const contradicted = checked.filter((trait) => trait.state === 'contradicts');
+  if (item.verdict === 'same' && contradicted.length > 0) {
+    result.verdict = 'similar';
+    result.differs = trimTo(
+      `${DIFFERS_CONTRADICTS_PREFIX}${contradicted.map((trait) => trait.trait).join(', ')}`,
+      VERDICT_DIFFERS_MAX_CHARS,
+    );
+    sameContradicted.add(result);
+    return result;
+  }
   if (item.verdict === 'similar') result.differs = differs === '' ? DIFFERS_NOT_NAMED : differs;
   else if (differs !== '') result.differs = differs;
   return result;
 }
+
+/** Начало причины у вердикта «тот же», понижённого из-за признака contradicts. */
+const DIFFERS_CONTRADICTS_PREFIX = 'отличается: ';
+/** Вердикты, понижённые из-за contradicts в этом процессе (для счёта в журнале). */
+const sameContradicted = new WeakSet<CandidateVerdict>();
 
 /** Предел длины полей вердикта в списке (знаки): как в схеме сохранённого списка. */
 const VERDICT_FIELD_MAX_CHARS = 400;
@@ -619,6 +636,8 @@ export async function evaluateCandidates(
   const memories: MemoryRecord[] = [];
   const posHashes: string[] = [];
   const fresh = positions.map(() => new Map<string, MemoryRecord[string]>());
+  // Число «тех же», понижённых до «похожих» из-за contradicts (событие журнала).
+  let downgradedSame = 0;
   const pending: Pending[] = [];
   const tag = await memoryTagOf(deps.checker);
   for (const [index, position] of positions.entries()) {
@@ -733,6 +752,7 @@ export async function evaluateCandidates(
       const sent = checker.sentText?.(item.text) ?? item.text;
       const verdict = checkVerdictItem(byKey.get(key), sent, source?.traits ?? []);
       verdicts[item.position]?.set(item.vkey, verdict);
+      if (sameContradicted.has(verdict)) downgradedSame += 1;
       if (verdict.source === 'failure') continue;
       const { source: _source, ...body } = verdict;
       fresh[item.position]?.set(item.hash, storedOf(body, now));
@@ -762,6 +782,9 @@ export async function evaluateCandidates(
       tag,
     );
     if (!stored) deps.log?.('candidate_verdict_memory_failed', {});
+  }
+  if (downgradedSame > 0) {
+    deps.log?.('candidate_verdict_same_contradicted', { downgraded: downgradedSame });
   }
   for (const map of verdicts) {
     for (const verdict of map.values()) {
