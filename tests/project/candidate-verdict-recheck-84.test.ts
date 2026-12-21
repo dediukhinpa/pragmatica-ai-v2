@@ -83,6 +83,7 @@ interface GatewayStub {
 function gatewayStub(
   verdictOf: (text: string) => string,
   mode: 'ok' | 'throw' | 'garbage' | 'partial' | 'truncated' = 'ok',
+  stateOf?: (text: string) => 'confirmed' | 'contradicts',
 ): GatewayStub {
   const stub: GatewayStub = {
     models: [],
@@ -103,11 +104,16 @@ function gatewayStub(
       stub.inputs.push(input);
       const candidates = input.positions.flatMap((position) => position.candidates);
       const used = mode === 'partial' ? candidates.slice(0, 2) : candidates;
+      const wanted = (input.positions as Array<{ traits?: string[] }>).flatMap(
+        (position) => position.traits ?? [],
+      );
       const results = used.map((candidate) => ({
         key: candidate.key,
         verdict: verdictOf(candidate.text),
         differs: 'другая форма',
-        traits: [],
+        traits: stateOf === undefined
+          ? []
+          : wanted.map((trait) => ({ trait, state: stateOf(candidate.text) })),
         quote: candidate.text.split(/\s+/u).slice(0, 2).join(' '),
       }));
       return { content: JSON.stringify({ results }), stopReason: 'end_turn' };
@@ -733,5 +739,67 @@ describe('F17: нет same и нет web-похожих - похожие баз�
     expect(shown.slice(0, 2).every((name) => name.startsWith('Светильник'))).toBe(true);
     expect(shortlistHeaderLines(proposal!).join('\n')).toContain('Тех же нет');
     expect(built.sameShown).toBe(0);
+  });
+});
+
+describe('S2: «тот же» с признаком contradicts понижается до «похожего»', () => {
+  interface VolumeOut {
+    ids: string[];
+    verdicts: Map<string, string>;
+    log: string[];
+  }
+
+  async function runVolume(): Promise<VolumeOut> {
+    const request: PurchaseRequest = {
+      ...ORDER_REQUEST,
+      items: [{ name: 'лампа настольная', unit: 'не указана', criteria: { volumesMl: [700] } }],
+    };
+    const deps = await buildOrderDeps({ request });
+    const log: string[] = [];
+    deps.log = (event) => {
+      log.push(event);
+    };
+    const gateway = gatewayStub(
+      () => 'same',
+      'ok',
+      (text) => (text.includes('Контра') ? 'contradicts' : 'confirmed'),
+    );
+    deps.candidateVerdict = new ModelCandidateVerdictChecker(gateway as never, 'agent');
+    const names = ['Лампа настольная 700', 'Лампа Контра 500', 'Лампа настольная ровная'];
+    for (const [index, name] of names.entries()) {
+      const id = idOf(index + 1);
+      await deps.suppliers.saveCard(card(id, name));
+      await deps.prices.saveImport(
+        id,
+        [{
+          supplierId: id,
+          productName: name,
+          price: 100 + index,
+          currency: 'RUB',
+          date: DATE,
+        }] as never,
+        `seed-${id}`,
+      );
+    }
+    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const entries = (await loadProposal(deps, REQUEST_ID))?.entries ?? [];
+    return {
+      ids: entries.map((entry) => entry.name),
+      verdicts: new Map(entries.map((entry) => [entry.name, entry.verdict?.verdict ?? ''])),
+      log,
+    };
+  }
+
+  test('same + contradicts [объём] -> similar и не в первой десятке', async () => {
+    const out = await runVolume();
+    expect(out.ids).not.toContain('Лампа Контра 500');
+    expect(out.log).toContain('candidate_verdict_same_contradicted');
+  });
+
+  test('same без contradicts остаётся same', async () => {
+    const out = await runVolume();
+    expect(out.verdicts.get('Лампа настольная 700')).toBe('same');
+    expect(out.verdicts.get('Лампа настольная ровная')).toBe('same');
   });
 });
