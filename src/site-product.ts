@@ -418,16 +418,11 @@ const STOCK_NOTES: Readonly<Record<SiteProduct['stock'], string>> = {
   unknown: '',
 };
 
-const money = (value: number): string => `${String(value).replace('.', ',')} ₽`;
-
-/** Строка о товаре для шорт-листа: название, материал, цена, наличие. */
+/**
+ * Строка о товаре для шорт-листа: название, материал, наличие. Цены здесь нет (.84, Q4a): цитата
+ * сайта не цена предложения, она не проходит бюджет и спорит с «цены нет» у карточки базы.
+ */
 export function productSummary(product: SiteProduct): string {
-  const price =
-    product.price === undefined
-      ? 'цена не указана'
-      : product.priceMax === undefined
-        ? money(product.price)
-        : `${money(product.price)} - ${money(product.priceMax)}`;
   const named = product.material ?? materialsOf(product.title).join(', ');
   const material =
     product.otherMaterial === undefined
@@ -435,7 +430,7 @@ export function productSummary(product: SiteProduct): string {
         ? ''
         : `материал: ${product.material}`
       : `другой материал: ${named} (в запросе ${product.otherMaterial})`;
-  return [product.title, material, price, STOCK_NOTES[product.stock]]
+  return [product.title, material, STOCK_NOTES[product.stock]]
     .filter((part) => part !== '')
     .join('; ');
 }
