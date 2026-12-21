@@ -351,10 +351,20 @@ function attachWebModels(
 ): void {
   const { models, services, orderCalc, config } = input;
   const project = config.project;
-  orderCalc.webQueryPlanner = new ModelWebQueryPlanner(
-    threadModels(input, WEB_QUERY_PLAN_THREAD_ID),
-    orderCalcModel,
-  );
+  const plannerGateway = threadModels(input, WEB_QUERY_PLAN_THREAD_ID);
+  // .84 (F20): составитель запросов - на сильной модели из настройки повтора подбора
+  // (`candidate-verdict:recheck-model`), тем же загрузчиком; нет записи - прежняя модель.
+  const strongSetting = {
+    state: orderCalc.state,
+    log: (event: string, fields: Record<string, string | number>) => services.log(event, fields),
+  };
+  orderCalc.webQueryPlanner = new ModelWebQueryPlanner(plannerGateway, orderCalcModel, {
+    chooser: new ModelCandidateVerdictChecker(plannerGateway, orderCalcModel, {
+      setting: strongSetting,
+      recheck: true,
+    }),
+    log: strongSetting.log,
+  });
   orderCalc.webEnrichBudget = {
     maxCandidates: project.WEB_ENRICH_MAX_CANDIDATES,
     maxQueries: project.WEB_ENRICH_MAX_QUERIES,
