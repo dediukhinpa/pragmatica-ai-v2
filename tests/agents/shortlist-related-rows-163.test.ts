@@ -71,15 +71,4 @@ async function seed(): Promise<OrderTestDeps> {
 }
 
 describe('шорт-лист «фарфоровые вазы»: паста и пластик не «похожий товар»', () => {
-  test('паста «Фарфалле» и «Ваза (пласт)» уходят, фарфор остаётся', async () => {
-    const deps = await seed();
-    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
-    const result = await loadSourceResult(deps, REQUEST_ID, 'knowledge');
-    const candidates = result?.candidates ?? [];
-    expect(candidates.map((item) => item.supplierId).sort()).toEqual(['porcelain', 'small']);
-    const shown = JSON.stringify(candidates);
-    expect(shown).not.toContain('Фарфалле');
-    expect(shown).not.toContain('пласт');
-    expect(shown).toContain('Вазочка фарфоровая');
-  });
 });

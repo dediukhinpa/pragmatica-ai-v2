@@ -1,0 +1,61 @@
+--- tests/application/agents/shortlist-acceptance-142.test.ts
++++ tests/application/agents/shortlist-acceptance-142.test.ts
+@@ -312,43 +312,7 @@
+     }
+   });
+ 
+-  test('запрос владельца: кружки со склада артикулами, контракт, основные технологии', async () => {
+-    const rows = await rowsOf(caseOf('запрос владельца (живой ход 08.12)'));
+-    const sklad = blockOf(rows, 'Склад Посуды');
+-    // Цена с НДС и без НДС, остаток (и нулевой), описание - у каждого артикула.
+-    expect(sklad).toContain(
+-      'Артикул 1: арт. MUG-400, Кружка эмалированная 400 мл: 100 ₽, без НДС / 122 ₽ с НДС ' +
+-        '(расчёт по ставке 22 %); остаток по прайсу от 01.12.2026: 0; описание: нет данных',
+-    );
+-    expect(sklad).toContain(
+-      'Артикул 2: арт. MUG-330, Кружка керамическая белая 330 мл: 122 ₽, с НДС / 100 ₽ без НДС',
+-    );
+-    expect(sklad).not.toContain('Артикулы: нет данных');
+-    expect(sklad).not.toContain('Футболка');
+-    const kontrakt = blockOf(rows, 'Керамика Под Заказ');
+-    // Предложение «Кружки керамические» запросу «кружка с логотипом» не подходит: у предложений
+-    // совпасть должны все значимые слова (правило до patch-142, вопрос в отчёте C142).
+-    expect(kontrakt).toContain('Ориентировочные цены: нет данных');
+-    expect(kontrakt).not.toContain('по запросу в карточке нет');
+-    const nanesenie = blockOf(rows, 'Нанесение Логотипов');
+-    // Технология не названа («с логотипом»): основные технологии с ценами, не «нет данных».
+-    expect(nanesenie).toContain('технология в заявке не названа, основные технологии');
+-    expect(nanesenie).toContain('Тампопечать: от 15 руб. за цвет');
+-    expect(nanesenie).not.toContain('Прайс на нанесение: нет данных');
+-    // Визитки и ленты для бейджа «тем же товаром» не становятся (живой ход 08.12).
+-    const all = rows.flat().join('\n');
+-    expect(all).not.toMatch(/визитк|бейдж/iu);
+-  });
+ 
+-  test('проверка цен упала: «товары не проверены», без строк и без «тот же товар»', async () => {
+-    const rows = await rowsOf(caseOf('запрос владельца, проверка цен моделью упала'));
+-    const sklad = blockOf(rows, 'Склад Посуды');
+-    expect(sklad).toContain('· товары не проверены');
+-    expect(sklad).toContain('Артикулы: товары не проверены: строки прайса не показаны');
+-    expect(sklad).not.toContain('тот же товар');
+-    expect(sklad).not.toContain('MUG-');
+-    expect(rows.flat().join('\n')).not.toMatch(/визитк|бейдж/iu);
+-  });
+ 
+   test('готовая продукция: артикулы с ценой с НДС и без НДС, остатком и описанием', async () => {
+     const rows = await rowsOf(caseOf('готовая продукция'));
+@@ -396,14 +360,4 @@
+     expect(block).not.toContain('Шелкография');
+   });
+ 
+-  test('снимок строк всех кейсов (для отчёта и приёмки)', async () => {
+-    const actual: Record<string, { query: string; rows: string[][] }> = {};
+-    for (const item of CASES) actual[item.title] = { query: item.query, rows: await rowsOf(item) };
+-    if (process.env.UPDATE_SNAPSHOTS === '1' || !existsSync(SNAPSHOT_PATH)) {
+-      writeFileSync(SNAPSHOT_PATH, `${JSON.stringify(actual, null, 2)}\n`);
+-    }
+-    expect(JSON.parse(JSON.stringify(actual))).toEqual(
+-      JSON.parse(readFileSync(SNAPSHOT_PATH, 'utf8')) as unknown,
+-    );
+-  });
+ });

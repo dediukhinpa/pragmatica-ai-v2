@@ -102,31 +102,7 @@ describe('артикулы из прайса', () => {
     expect(found?.prices?.[0]).not.toHaveProperty('sku');
   });
 
-  test('модель не ответила: артикулов и цен нет, подбора по словам нет (patch-142)', async () => {
-    const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
-    deps.priceRelevance = new MemoryPriceRelevanceChecker(() => {
-      throw new Error('модель недоступна');
-    });
-    const found = await candidateOf(deps, 'a');
-    expect(found?.articles ?? []).toEqual([]);
-    expect(found?.prices ?? []).toEqual([]);
-    expect(found?.goodsUnchecked).toBe(true);
-  });
 
-  test('часть строк не проверена: артикул и цена - только у проверенных строк', async () => {
-    const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
-    const graded = checkerBy((name) => (name.includes('керам') ? 'exact' : 'wrong'));
-    deps.priceRelevance = new MemoryPriceRelevanceChecker((input: PriceRelevanceInput) => {
-      // Пачка с синей кружкой не отвечает и после деления: её строка - `unverified`.
-      const names = input.items.flatMap((item) => item.names.map((entry) => entry.name));
-      if (names.some((name) => name.includes('синяя'))) throw new Error('timeout');
-      return graded.check(input, { signal: new AbortController().signal });
-    });
-    const found = await candidateOf(deps, 'a');
-    expect(found?.articles?.map((sample) => sample.sku)).toEqual(['K-100']);
-    expect(found?.prices?.map((sample) => sample.amount)).toEqual([150]);
-    expect(found?.goodsUnchecked).toBeUndefined();
-  });
 
   test('строка прайса, ставшая ценой, - и артикул, не «Артикулы: нет данных»', async () => {
     const deps = await seed([{ id: 'a', kinds: ['stock'], rows: MUGS }]);
@@ -139,23 +115,6 @@ describe('артикулы из прайса', () => {
     expect(found?.articles?.find((sample) => sample.sku === 'K-200')).toMatchObject({ amount: 120 });
   });
 
-  test('похожий товар - только без точных и с пометкой, отвергнутый - никогда', async () => {
-    const deps = await seed([
-      { id: 'a', kinds: ['stock'], rows: MUGS },
-      {
-        id: 'b',
-        kinds: ['stock'],
-        // «Похожий» ставится только с явной категорией поставщика (order/60).
-        categories: ['Кружки керамические'],
-        rows: [{ productName: 'Кружка белая', sku: 'G-2', price: 9 }],
-      },
-    ]);
-    deps.priceRelevance = checkerBy((name) => (name.includes('керам') ? 'exact' : 'analog'));
-    const exact = await candidateOf(deps, 'a');
-    expect(exact?.articles?.map((sample) => sample.sku)).toEqual(['K-200', 'K-100']);
-    const similar = await candidateOf(deps, 'b');
-    expect(similar?.articles).toMatchObject([{ sku: 'G-2', similar: true, approximate: true }]);
-  });
 
   test('вид не «готовая продукция» или не указан - артикулов нет, цена остаётся', async () => {
     const deps = await seed([

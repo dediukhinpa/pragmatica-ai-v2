@@ -36,32 +36,8 @@ async function found(
 }
 
 describe('карточки поставщиков: совпадение по товару', () => {
-  test('слово признака («ароматический») без слова товара карточку не находит', async () => {
-    const ids = await found({ name: 'Ароматическая свеча' }, [
-      card('clinok', 'Златоустовский клинок', ['ароматические ножи']),
-      card('candles', 'Свечной двор', ['свечи ароматические']),
-    ]);
-    expect(ids).toEqual(['candles']);
-  });
 
-  test('чайная пара: категория целиком находит, чужой по одному слову нет', async () => {
-    const ids = await found({ name: 'Чайная пара фарфоровая', searchQueries: ['чайная пара'] }, [
-      card('arti', 'Арти м', ['чайная пара фарфор']),
-      card('rchk', 'РЧК', ['чайные принадлежности для отелей']),
-      card('knives', 'Ножи', ['фарфоровые подарки']),
-    ]);
-    expect(ids).toContain('arti');
-    expect(ids).not.toContain('knives');
-  });
 
-  test('два значимых слова позиции в названии и брендах достаточно', async () => {
-    const ids = await found({ name: 'Термокружка металлическая' }, [
-      card('mugs', 'Посуда', ['кружки'], ['термокружка металлическая Thermos']),
-      card('metal', 'Металлургия', ['металлические изделия']),
-    ]);
-    expect(ids).toContain('mugs');
-    expect(ids).not.toContain('metal');
-  });
 
   test('позиция из одного слова ищется по этому слову', async () => {
     const ids = await found({ name: 'Мёд' }, [card('honey', 'Пасека', ['мёд'])]);

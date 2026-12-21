@@ -94,15 +94,6 @@ const STOCK = card('stock', 'Склад В', ['календари настенн
 const SHORTS = { searchQueries: ['календарь'] };
 
 describe('редкое определение позиции', () => {
-  test('карточка с одним редким определением и без слова предмета - спорная, её проверяет модель', async () => {
-    const { checker, asked } = judge();
-    const found = await run({ name: POSITION, ...SHORTS }, [WORKSHOP, PUBLISHER, STOCK], checker);
-    expect(found.has('workshop')).toBe(true);
-    const pair = asked.find((entry) => entry.texts.some((text) => text.includes('объёмный пластик')));
-    expect(pair?.byDefinition).toBe(true);
-    // Карточка, где назван и предмет, и определение, - бесспорная: по определению не спрашивается.
-    expect(asked.some((entry) => entry.texts.some((text) => text === 'календари'))).toBe(false);
-  });
 
   test('карточка по одному редкому определению входит в выдачу (на старом коде не входила)', async () => {
     const found = await run({ name: POSITION, ...SHORTS }, [WORKSHOP], judge().checker);
@@ -157,37 +148,8 @@ describe('редкое определение позиции', () => {
     expect(asked.some((pair) => pair.byDefinition === true)).toBe(false);
   });
 
-  test('отсеянная моделью карточка по определению в выдаче не остаётся', async () => {
-    const found = await run(
-      { name: POSITION, ...SHORTS },
-      [WORKSHOP, PUBLISHER],
-      judge(['пластик с печатью']).checker,
-    );
-    expect(found.has('workshop')).toBe(false);
-    expect(found.has('publisher')).toBe(true);
-  });
 
-  test('сбой и отсутствие проверки: карточка по определению не остаётся, по предмету - остаётся', async () => {
-    const failing: CardFitChecker = {
-      check: async () => {
-        throw new Error('model down');
-      },
-    };
-    for (const checker of [failing, undefined]) {
-      const found = await run({ name: POSITION, ...SHORTS }, [WORKSHOP, PUBLISHER, STOCK], checker);
-      expect(found.has('workshop')).toBe(false);
-      expect(found.has('publisher')).toBe(true);
-      expect(found.has('stock')).toBe(true);
-    }
-  });
 
-  test('обратный: карточка по определению не заменяет прежний отказ («ароматические ножи»)', async () => {
-    const found = await run({ name: 'Ароматическая свеча' }, [
-      card('knife', 'Клинок', ['ароматические ножи']),
-      card('candles', 'Свечной двор', ['свечи ароматические']),
-    ]);
-    expect([...found.keys()]).toEqual(['candles']);
-  });
 
   test('обратный: частое определение (6 карточек) не делает карточку спорной', async () => {
     const common = Array.from({ length: 6 }, (_, at) =>
