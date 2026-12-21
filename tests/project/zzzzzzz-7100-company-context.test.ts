@@ -74,9 +74,8 @@ describe('описание компании в подсказках', () => {
     expect(system).toContain(`${COMPANY_CONTEXT}\n${rule}`);
     expect(system).toContain('другое изделие той же сферы - foreign.');
     // В агенте и разборе реплики правила нет: оно только для оценки.
-    for (const other of [ORDER_CALC_PROMPT, ORDER_CALC_MAIL_PROMPT, INCOMING_READING_SYSTEM_PROMPT]) {
-      expect(other).not.toContain(rule);
-    }
+    const others = [ORDER_CALC_PROMPT, ORDER_CALC_MAIL_PROMPT, INCOMING_READING_SYSTEM_PROMPT];
+    for (const other of others) expect(other).not.toContain(rule);
     // Слов жалоб в самом правиле нет.
     const start = system.indexOf(rule);
     const ruleText = system.slice(start, system.indexOf('\n', start));
