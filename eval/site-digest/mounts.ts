@@ -379,6 +379,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/kit/adapters/litellm/contract-offer-kind-model.ts',
   'src/kit/domain/web-candidate.ts',
   'src/main-warehouses.ts',
+  'src/web-budget.ts',
 ];
 
 /** Корень проекта в образе app. */

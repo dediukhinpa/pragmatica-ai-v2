@@ -102,6 +102,7 @@ import {
   rowCriteriaVerdict,
   type RequestCriteria,
 } from '../../request-criteria';
+import { withWebBudget } from '../../web-budget';
 import { wordInLastReply } from '../../reply-grounding';
 import { confirmCardsOnSite } from '../../card-site-proof';
 import { isSuspiciousFileCard } from './suspicious-file-card';
@@ -2249,7 +2250,11 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
         );
         // .83: «тот же / похожий / чужой» по странице даёт вердикт извлечения (`siteVerdict`), а
         // не заголовок, название или определения позиции: код этих вердиктов не выносит.
-        const candidates = [...enriched.candidates, ...refined.extras].map(markWebFields);
+        // Бюджет заявки: цены интернета дороже `maxPrice` снимаются, как строки прайса базы.
+        const candidates = withWebBudget(
+          request,
+          [...enriched.candidates, ...refined.extras].map(markWebFields),
+        );
         // Время вышло раньше, чем прочитаны все сайты: менеджер увидит это под списком.
         // Признаки взаимоисключающие; сбой проверки сильнее (сайты не видны, а не отвергнуты).
         const rejectedMark = checkFailed
