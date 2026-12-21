@@ -3902,6 +3902,31 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
    namespace='order-calc:main-stock-suppliers' AND key='list'`; иначе записать прежнее значение
    из копии.
 
+## 5й. .83: смена модели оценки кандидатов (только по решению владельца)
+
+Модель оценки кандидатов (E26) по умолчанию - `ORDER_CALC_MODEL`. Сменить её можно записью в
+`workflow_state`, без выкатки кода; менять только по решению владельца, сам агент и дежурный
+модель не меняют.
+
+- Пространство `candidate-verdict:model`, ключ `name`, значение `{"model":"<имя>"}`.
+- Нет записи, она пуста или кривая: остаётся `ORDER_CALC_MODEL`; кривая даёт событие
+  `candidate_verdict_model_invalid` (info). Сбой чтения - тоже прежняя модель.
+- Запись читается при запуске оценки и держится в памяти до 5 минут: новая модель вступает в
+  силу не позже чем через 5 минут, перезапуск не нужен.
+- Имя модели в журнале: поле `model` события `candidate_verdict_summary` (без ключей).
+
+Порядок (бой - только после решения владельца):
+
+1. Сухой прогон: `SELECT value FROM workflow_state WHERE namespace='candidate-verdict:model'
+   AND key='name'`; проверить, что имя есть в списке моделей шлюза.
+2. Копия строки (если есть): результат шага 1 сохранить в файл вне репозитория.
+3. Запись: `INSERT ... ON CONFLICT (namespace, key) DO UPDATE` значением `{"model":"<имя>"}`.
+4. Проверка: через 5 минут в журнале нового подбора `candidate_verdict_summary` с нужным
+   `model`; нет `candidate_verdict_failed` и `candidate_verdict_model_invalid`.
+5. Откат: `DELETE FROM workflow_state WHERE namespace='candidate-verdict:model' AND
+   key='name'` (или записать прежнее значение из копии); через 5 минут `model` в сводке снова
+   `ORDER_CALC_MODEL`.
+
 ## 6. Известные хвосты
 
 - `pragmatika-cert-expiry.service` падает с `203/EXEC` с начала ноября: у

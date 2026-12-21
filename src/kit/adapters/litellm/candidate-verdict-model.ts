@@ -5,6 +5,7 @@ import {
   WEB_PII_KINDS,
 } from '@business-ai/core';
 import type { ModelGateway } from '@business-ai/core';
+import { z } from 'zod';
 import { answerTokenCeiling } from '../../domain/model-answer';
 import { candidateVerdictAnswerSchema } from '../../domain/candidate-verdict-answer';
 import { completeWithSchema } from './model-schema-call';
@@ -14,6 +15,25 @@ import type {
   CandidateVerdictInput,
   CandidateVerdictOptions,
 } from '../../ports/candidate-verdict';
+
+/** Настройка модели оценки в `workflow_state`: значение `{"model":"<имя>"}` (E26). */
+export const CANDIDATE_VERDICT_MODEL_NAMESPACE = 'candidate-verdict:model';
+export const CANDIDATE_VERDICT_MODEL_KEY = 'name';
+/** Как долго держать прочитанную настройку: пять минут. */
+export const CANDIDATE_VERDICT_MODEL_TTL_MS = 5 * 60 * 1000;
+/** Предел длины имени модели: защита от испорченной записи. */
+const MODEL_NAME_MAX_CHARS = 100;
+
+const candidateVerdictModelSettingSchema = z.object({
+  model: z.string().trim().min(1).max(MODEL_NAME_MAX_CHARS),
+});
+
+/** Откуда читать настройку: нужен только `get`; журнал и часы необязательны. */
+export interface CandidateVerdictModelSetting {
+  state: { get(namespace: string, key: string): Promise<unknown> };
+  log?: ((event: string, fields: Record<string, string | number>) => void) | undefined;
+  now?: (() => number) | undefined;
+}
 
 /** Тред запросов оценки: токены псевдонимизации стабильны в его рамках. */
 export const CANDIDATE_VERDICT_THREAD_ID = 'candidate-verdict';
@@ -52,12 +72,19 @@ const SYSTEM_PROMPT = [
   'others - другим позициям той же заявки: соседние слова подсказывают значение.',
   'Многозначное слово понимай в смысле сувенирной продукции, если сотрудник не сказал иного.',
   'meaning называет одно изделие и его назначение, а не перечень всего, что так зовут.',
+  'Если в subject или request несколько изделий через «и» или запятую, они ищутся вместе:',
+  'пойми каждое слово в том значении, которое подходит к соседнему, и назови в meaning их',
+  'общее назначение - куда их крепят, на что вешают, чем пользуются.',
   'У кандидата может быть ctx - откуда он (прайс, карточка, сайт, канал), раздел или файл',
   'прайса, категории поставщика, соседние строки того же прайса. ctx помогает понять, что за',
   'изделие, но цитату бери только из text.',
   'Шаг 2. Для каждого кандидата СНАЧАЛА заполни is: что это за изделие и для чего оно, 2-6 слов',
   'своими словами (например «ёмкость для напитков», «декор интерьера», «деталь крепежа»,',
-  '«страница каталога», «услуга печати»). Затем сравни is с meaning, а не слово со словом:',
+  '«страница каталога», «услуга печати»). is ОБЯЗАТЕЛЬНО называет назначение - где и как',
+  'изделием пользуются; материал и форма назначением не являются. Если text о назначении',
+  'молчит, возьми его из ctx (категории поставщика, файл прайса, соседние строки); не',
+  'понятно и по ctx - verdict "unknown".',
+  'Затем сравни is с meaning, а не слово со словом:',
   'совпавшее слово ничего не доказывает. Разное назначение в is и meaning - foreign.',
   'Вердикт (verdict):',
   '- "same": то самое изделие из meaning; вариации, которые сотрудник не исключил (бренд,',
@@ -167,12 +194,53 @@ function stripVerdictInput(
  * схемой: негодный ответ повторяется один раз, затем `ModelAnswerError`.
  */
 export class ModelCandidateVerdictChecker implements CandidateVerdictChecker {
+  /** Модель из настройки и момент чтения (E26); пусто - читать заново. */
+  private chosen: { model: string; at: number } | undefined;
+
   constructor(
     private readonly models: ModelGateway,
     /** Алиас модели агента «Поиск поставщика» (`ORDER_CALC_MODEL`). */
     private readonly model: string,
-    private readonly options: { strip?: PriceRelevancePiiStrip | undefined } = {},
+    private readonly options: {
+      strip?: PriceRelevancePiiStrip | undefined;
+      /** Необязательная настройка модели оценки в `workflow_state` (E26). */
+      setting?: CandidateVerdictModelSetting | undefined;
+    } = {},
   ) {}
+
+  /** Имя модели последней оценки: из настройки либо `ORDER_CALC_MODEL`. */
+  modelName(): string {
+    return this.chosen?.model ?? this.model;
+  }
+
+  /**
+   * Модель на этот вызов. Настройку читают при каждом запуске, но не чаще раза в пять минут;
+   * нет записи, запись кривая или чтение упало - нынешняя модель агента (поведение прежнее).
+   */
+  private async resolveModel(): Promise<string> {
+    const setting = this.options.setting;
+    if (setting === undefined) return this.model;
+    const now = setting.now?.() ?? Date.now();
+    if (this.chosen !== undefined && now - this.chosen.at < CANDIDATE_VERDICT_MODEL_TTL_MS) {
+      return this.chosen.model;
+    }
+    let model = this.model;
+    try {
+      const raw = await setting.state.get(
+        CANDIDATE_VERDICT_MODEL_NAMESPACE,
+        CANDIDATE_VERDICT_MODEL_KEY,
+      );
+      if (raw !== undefined && raw !== null) {
+        const parsed = candidateVerdictModelSettingSchema.safeParse(raw);
+        if (parsed.success) model = parsed.data.model;
+        else setting.log?.('candidate_verdict_model_invalid', {});
+      }
+    } catch {
+      // Сбой чтения не ломает оценку: остаётся нынешняя модель.
+    }
+    this.chosen = { model, at: now };
+    return model;
+  }
 
   /** Текст так, как он уходит модели: цитата сверяется с ним, а не с исходным (E16). */
   sentText(text: string): string {
@@ -192,10 +260,11 @@ export class ModelCandidateVerdictChecker implements CandidateVerdictChecker {
   async check(input: CandidateVerdictInput, options: CandidateVerdictOptions): Promise<unknown> {
     options.signal.throwIfAborted();
     const sent = stripVerdictInput(input, this.options.strip);
+    const model = await this.resolveModel();
     return completeWithSchema(
       this.models,
       {
-        model: this.model,
+        model,
         threadId: CANDIDATE_VERDICT_THREAD_ID,
         maxTokens: candidateVerdictAnswerTokens(input),
         messages: [

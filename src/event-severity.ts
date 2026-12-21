@@ -64,6 +64,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   candidate_verdict_split: 'info',
   candidate_verdict_retry_missing: 'info',
   candidate_verdict_summary: 'info',
+  // E26: запись о модели оценки кривая, берётся ORDER_CALC_MODEL.
+  candidate_verdict_model_invalid: 'info',
   // E7: настройка главных складов не записана при установке.
   main_stock_suppliers_missing: 'info',
   shortlist_paging_card_lookup_failed: 'warning',

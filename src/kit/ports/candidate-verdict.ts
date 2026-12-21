@@ -56,4 +56,6 @@ export interface CandidateVerdictChecker {
    * не отдаёт расход. Нет метода - считается по JSON входа.
    */
   requestChars?(input: CandidateVerdictInput): number;
+  /** Имя модели, на которой идёт оценка (для журнала). Нет метода - в сводке без имени. */
+  modelName?(): string;
 }
