@@ -64,6 +64,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   candidate_verdict_split: 'info',
   candidate_verdict_retry_missing: 'info',
   candidate_verdict_summary: 'info',
+  // S2 (21.12): «тот же» с признаком contradicts понижен до «похожего» (число понижений).
+  candidate_verdict_same_contradicted: 'info',
   // E26: запись о модели оценки кривая, берётся ORDER_CALC_MODEL.
   candidate_verdict_model_invalid: 'info',
   // .84 F1: повтор оценки сильной моделью перенёс «похожих» - обычный ход, не сбой.
