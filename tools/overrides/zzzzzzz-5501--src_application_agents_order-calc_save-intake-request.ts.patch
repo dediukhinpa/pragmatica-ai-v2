@@ -1,0 +1,14 @@
+--- src/application/agents/order-calc/save-intake-request.ts
++++ src/application/agents/order-calc/save-intake-request.ts
+@@ -283,7 +283,10 @@
+         : await readRecentEmployeeMessages(deps.state, threadId, EMPLOYEE_MESSAGES_FOR_CRITERIA);
+     // D19: чтение реплик из тех же записей, что и слова: автор первым, затем тред.
+     const authorReadings = await readEmployeeReadings(deps.state, authorTextKey(threadId, userId));
+-    const threadReadings = await readEmployeeReadings(deps.state, shared ? undefined : threadId);
++    const threadReadings = await readEmployeeReadings(
++      deps.state,
++      shared ? undefined : threadId,
++    );
+     const readingOf = (message: string) => authorReadings(message) ?? threadReadings(message);
+     // Основание признака вида - все слова сотрудника в треде и прочитанные им присланные файлы.
+     const ownText = await readEmployeeText(deps.state, authorTextKey(threadId, userId));

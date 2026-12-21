@@ -41,7 +41,10 @@ async function say(text: string): Promise<void> {
     log: () => undefined,
   };
   await projectOnIncoming(
-    messageEvent(text, { threadId: THREAD }) as Extract<ChatEvent, { kind: 'message' }>,
+    messageEvent(text, { threadId: THREAD, userId: MAIL_OWNER }) as Extract<
+      ChatEvent,
+      { kind: 'message' }
+    >,
     services,
   );
 }
