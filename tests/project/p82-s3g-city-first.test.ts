@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { noMakerInPlaceLines, orderRuleLines } from '../../src/agents/order-calc/shortlist-message';
-import type { ShortlistEntry, ShortlistProposal } from '../../src/kit/domain/shortlist';
+import type { ShortlistEntry, ShortlistProposal, ShortlistVerdict } from '../../src/kit/domain/shortlist';
 import { placeArranged, shortlistPlaceOf } from '../../src/shortlist-place';
 
 /**
@@ -29,12 +29,12 @@ function order(entries: ShortlistEntry[], wish: typeof MAKER | undefined = MAKER
 }
 
 // .83: порядок задаёт вердикт модели (записанный ответ), а не флаги правил.
-const SAME = { verdict: 'same', source: 'batch', traits: [] } as const;
-const CONTRADICTS = {
+const SAME: ShortlistVerdict = { verdict: 'same', source: 'batch', traits: [] };
+const CONTRADICTS: ShortlistVerdict = {
   verdict: 'same',
   source: 'batch',
   traits: [{ trait: 'цвет', state: 'contradicts' }],
-} as const;
+};
 const elsewhere = (id: string, city: string, kinds: ShortlistEntry['kinds'] = ['contract']) =>
   entry(id, { city, kinds, prices: [price()], verdict: SAME });
 

@@ -362,3 +362,61 @@ describe('шапка: unknown и «в в»', () => {
     expect(noMakerInPlaceLines(proposal([local('b', UNKNOWN)], base))).toEqual([]);
   });
 });
+
+describe('E1: у поставщика со смешанными строками видна лучшая, чужие строки не просачиваются', () => {
+  const FOREIGN_MARK = 'ЧУЖАЯ-СТРОКА';
+  const mixed = (): ShortlistProposal => {
+    const merged = mergeCandidates(
+      [
+        {
+          source: 'knowledge',
+          status: 'ok',
+          candidates: [
+            {
+              name: 'mix',
+              supplierId: 'mix',
+              score: 1,
+              city: 'Чужегород',
+              prices: [{ item: FOREIGN_MARK, amount: 999, currency: 'RUB' } as never],
+              verdict: { ...FOREIGN, quote: FOREIGN_MARK },
+            },
+            {
+              name: 'mix',
+              supplierId: 'mix',
+              score: 1,
+              prices: [{ item: 'Кружка', amount: 50, currency: 'RUB' } as never],
+              verdict: { ...SAME, quote: 'Кружка белая' },
+            },
+            {
+              name: 'mix',
+              supplierId: 'mix',
+              score: 1,
+              prices: [{ item: 'Блюдце', amount: 70, currency: 'RUB' } as never],
+              verdict: { ...SIMILAR, quote: 'Блюдце' },
+            },
+          ],
+        },
+      ],
+      { limit: 1, externalId: (name: string) => `external:${name}` },
+    );
+    return { entries: merged.entries, pool: merged.pool } as unknown as ShortlistProposal;
+  };
+
+  test('вердикт строки и цена - от лучшей, чужая не участвует', () => {
+    const entryOf = mixed().entries[0];
+    expect(entryOf?.verdict?.verdict).toBe('same');
+    expect(JSON.stringify(entryOf)).not.toContain(FOREIGN_MARK);
+    expect(entryOf?.city).toBeUndefined();
+  });
+
+  test('ни пул «ещё 10», ни причина, ни xlsx не содержат чужую строку', async () => {
+    const { buildShortlistSheets } = await import(
+      '../../src/agents/order-calc/shortlist-xlsx'
+    );
+    const proposal = mixed();
+    expect(JSON.stringify((proposal as unknown as { pool?: unknown }).pool ?? [])).not.toContain(FOREIGN_MARK);
+    const reason = shortlistReasonText(proposal.entries[0] as ShortlistEntry, {} as never);
+    expect(reason).not.toContain(FOREIGN_MARK);
+    expect(JSON.stringify(buildShortlistSheets(proposal))).not.toContain(FOREIGN_MARK);
+  });
+});

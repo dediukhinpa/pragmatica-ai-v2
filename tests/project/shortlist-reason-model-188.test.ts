@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import type { ShortlistVerdict } from '../../src/kit/domain/shortlist';
 import { MemoryModelGateway } from '@business-ai/adapters';
 import type { ModelGateway, ModelRequest } from '@business-ai/core';
 
@@ -37,7 +38,7 @@ const rub = (amount: number, extra: Partial<MarketPriceSample> = {}): MarketPric
 });
 
 // .83: у строки есть вердикт модели «тот же» (без вердикта строка - «не определено», E10).
-const SAME = { verdict: 'same', source: 'batch', traits: [] } as const;
+const SAME: ShortlistVerdict = { verdict: 'same', source: 'batch', traits: [] };
 const entry = (id: string, extra: Partial<ShortlistEntry> = {}): ShortlistEntry => ({
   supplierId: id,
   name: `Фирма ${id}`,

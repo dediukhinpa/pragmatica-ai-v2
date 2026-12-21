@@ -27,7 +27,20 @@
    /** Поля, чьё значение взято у веб-кандидата (см. `webFields` строки). */
    webFields: Set<WebField>;
    /** Сайт и срок группы, взятые у карточки с пометкой «из интернета» (`cardWebMarks`). */
-@@ -1060,6 +1066,8 @@
+@@ -979,7 +985,11 @@
+   const pairs = results
+     .filter((result) => result.status === 'ok')
+     .flatMap((result) =>
+-      result.candidates.map((candidate) => ({ source: result.source, candidate })),
++      result.candidates
++        // .83, E1: чужая строка (вердикт foreign) не участвует в слиянии вовсе: её цены, город,
++        // цитата не попадают ни в текст, ни в xlsx, ни в «ещё N»; видна лучшая по рангу строка.
++        .filter((candidate) => verdictRankOf(candidate) !== VERDICT_RANK_FOREIGN)
++        .map((candidate) => ({ source: result.source, candidate })),
+     );
+   // Сначала поставщики из базы: внешние кандидаты с тем же названием присоединяются к ним.
+   const fromBase = (pair: { candidate: SupplierCandidate }): number =>
+@@ -1060,6 +1070,8 @@
          ratingRationale: undefined,
          noContacts: undefined,
          fileOrigin: undefined,
@@ -36,7 +49,7 @@
          webFields: new Set(),
          cardWebMarks: new Set(),
          telegramFields: new Set(),
-@@ -1097,6 +1105,12 @@
+@@ -1097,6 +1109,12 @@
      }
      group.noContacts ??= candidate.noContacts;
      group.fileOrigin ??= candidate.fileOrigin;
@@ -49,7 +62,7 @@
      const hadLeadTime = group.leadTime !== undefined;
      adoptField(group, 'leadTime', candidate.leadTime, origin('leadTime'));
      // Пометка карточки идёт за значением: срок взят у этого кандидата - и пометка его.
-@@ -1145,7 +1159,16 @@
+@@ -1145,7 +1163,16 @@
      }
    }
    const all = [...groups.values()];
@@ -67,7 +80,7 @@
    const entryOf = new Map(active.map((group) => [group.supplierId, toEntry(group)]));
    const accuracyKeyOfGroup = (group: Group): number => {
      // Ключ считается по строке показа, а не по группе: у группы источники - множество, а не список.
-@@ -1201,7 +1224,9 @@
+@@ -1201,7 +1228,9 @@
      ...(pool.length === 0 ? {} : { pool }),
      truncated: ranked.length - kept.length,
      ...(options.screen === undefined ? {} : { hidden }),
@@ -78,7 +91,7 @@
    };
  }
  
-@@ -1261,6 +1286,7 @@
+@@ -1261,6 +1290,7 @@
      ...(group.ratingRationale === undefined ? {} : { ratingRationale: group.ratingRationale }),
      ...(group.noContacts === undefined ? {} : { noContacts: group.noContacts }),
      ...(group.fileOrigin === undefined ? {} : { fileOrigin: group.fileOrigin }),

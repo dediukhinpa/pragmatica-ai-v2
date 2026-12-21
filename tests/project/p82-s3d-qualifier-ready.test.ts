@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { SourceResult, SupplierCandidate } from '../../src/kit/domain/shortlist';
-import type { ShortlistEntry } from '../../src/kit/domain/shortlist';
+import type { ShortlistEntry, ShortlistVerdict } from '../../src/kit/domain/shortlist';
 import { arrangeShortlist, planShortlist } from '../../src/kit/domain/shortlist-compare';
 import { precisionBandOf } from '../../src/kit/domain/shortlist-compare';
 import { refusalScreenOf } from '../../src/agents/order-calc/build-shortlist';
@@ -23,8 +23,13 @@ describe('S6.1: цена «похожий товар» не стоит в пол
   }
 
   // .83: пометка цены «похожий» (слова, оценка правил) полосу не задаёт - её задаёт вердикт.
-  const same = { verdict: 'same', source: 'batch', traits: [] } as const;
-  const similar = { verdict: 'similar', source: 'batch', traits: [], differs: 'другой' } as const;
+  const same: ShortlistVerdict = { verdict: 'same', source: 'batch', traits: [] };
+  const similar: ShortlistVerdict = {
+    verdict: 'similar',
+    source: 'batch',
+    traits: [],
+    differs: 'другой',
+  };
 
   test('полоса по вердикту: «тот же» - 0, «похожий» - 1; пометка цены её не меняет', () => {
     const analog = entry('analog', { prices: [price({ similar: true })], verdict: similar });

@@ -9,7 +9,12 @@ import { z } from 'zod';
 import type { ReadingDirective } from './reading-directive';
 import { parsePlaceRequest } from './ru-places';
 import { makerAskObjects } from './kit/domain/request-supply-kind';
-import { hasCityOnlyTrace, hasMadeToOrderTrace, hasResaleRefusal } from './search-mode';
+import {
+  hasCityOnlyTrace,
+  hasMadeToOrderTrace,
+  hasResaleRefusal,
+  mentionsOtherPlaces,
+} from './search-mode';
 import { overlapCount, subjectOfProduct, type TaskBoard } from './task-switch';
 
 /** Связь реплики с заявкой. */
@@ -278,10 +283,28 @@ export function numbersIn(text: string): Set<number> {
 
 /** Город из цитаты по справочнику ru-places (сокращения и падежи - тем же распознавателем). */
 function cityLabel(quote: unknown, text: string): string | null {
+  const labelOf = (value: string): string | null => {
+    const parsed = parsePlaceRequest(value);
+    return parsed.kind === 'target' && parsed.target.cities.length > 0
+      ? parsed.target.label
+      : null;
+  };
   const quoted = quotedIn(quote, text);
-  if (quoted === null) return null;
-  const parsed = parsePlaceRequest(quoted);
-  return parsed.kind === 'target' && parsed.target.cities.length > 0 ? parsed.target.label : null;
+  if (quoted !== null) return labelOf(quoted);
+  // Падеж у короткого названия мог не совпасть с репликой («Уфе» при «из Уфы», «Уфа» при
+  // «в Уфе»): значение модели сверяется по справочнику - в реплике должен стоять тот же город.
+  if (typeof quote !== 'string' || quote.trim() === '' || quote.length > QUOTE_MAX_CHARS) {
+    return null;
+  }
+  const wanted = labelOf(quote);
+  if (wanted === null) return null;
+  const words = significantWords(text);
+  for (const size of [2, 1]) {
+    for (let at = 0; at + size <= words.length; at += 1) {
+      if (labelOf(words.slice(at, at + size).join(' ')) === wanted) return wanted;
+    }
+  }
+  return null;
 }
 
 function settingOf(value: unknown): ReadingSetting {
@@ -490,7 +513,11 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
   // словом «нужен»; новая просьба с названным городом - только порядок, а не отказ от других.
   if (modes.cityOnly === 'on') {
     const hasRequest = board.current !== null || (context.requestItems ?? []).length > 0;
-    const refined = finalLink === 'clarify' && hasRequest && CITY_NEEDED.test(flat(text));
+    // Уточнение заявки: «нужен X» или речь о «других» местах (форма отказа любая) - след есть.
+    const refined =
+      finalLink === 'clarify' &&
+      hasRequest &&
+      (CITY_NEEDED.test(flat(text)) || mentionsOtherPlaces(text));
     const trace = hasCityOnlyTrace(text) || excluded.length > 0 || refined;
     if (!trace) {
       reject('cityOnly');
