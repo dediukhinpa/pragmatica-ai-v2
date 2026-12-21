@@ -17,6 +17,10 @@ import {
   type DocumentDelivery,
 } from '../../src/fill-report';
 import { FlakyChat, encode } from './document-forms-support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** Список «заполнено / осталось»: текст и доставка, которую проверяет код, а не модель. */
 

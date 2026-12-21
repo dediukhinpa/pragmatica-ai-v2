@@ -29,6 +29,9 @@ import { pickFullParts } from '../../domain/supplier-card-full';
 import { prepareSupplierForWrite } from '../../domain/requisites';
 import { cardInCategoryGroup, categoryGroupOf } from '../../domain/category-groups';
 import {
+  pathMatchesTokens,
+  pathTokensOf,
+  spreadByFile,
   priceSourceRank,
   productMatchesTokens,
   wordStartMatches,
@@ -551,6 +554,20 @@ export class MemoryPriceRepository implements PriceRepository {
           a.price - b.price,
       )
       .slice(0, limit);
+  }
+
+  async searchProductsBySourcePath(query: string, limit: number): Promise<PriceItem[]> {
+    const tokens = pathTokensOf(query);
+    if (tokens.length === 0) return [];
+    const found: PriceItem[] = [];
+    for (const items of this.bySupplier.values()) {
+      for (const item of items) {
+        const path = item.sourceFile;
+        if (path === undefined || path === '') continue;
+        if (pathMatchesTokens(tokens, path)) found.push({ ...item });
+      }
+    }
+    return spreadByFile(found, limit);
   }
 
   async listBySku(sku: string, limit: number): Promise<PriceItem[]> {

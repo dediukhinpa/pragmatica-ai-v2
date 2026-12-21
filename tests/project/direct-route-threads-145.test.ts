@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { MemoryModelGateway, WEB_PAGE_ROUTE } from '@business-ai/adapters';
 import type { ModelRequest } from '@business-ai/core';
 
@@ -41,6 +41,14 @@ import type {
 import type { SiteTextEditRequest } from '../../src/kit/ports/site-text-editor';
 import { sanitizeWebPageText } from '@business-ai/core';
 import { PlatformModelGateway } from '../../src/model-clients';
+import { setIncomingReader } from '../../src/incoming-reading-model';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
+
+// Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
+afterAll(() => setIncomingReader(undefined));
 
 /**
  * patch-145: прямой путь с enforce для четырёх тредов (`MODEL_DIRECT_ROUTE_THREADS`). Шлюзы -

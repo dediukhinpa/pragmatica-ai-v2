@@ -1,0 +1,36 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -262,6 +262,24 @@
+ }
+ 
+ /**
++ * Строка шапки, когда заявка требовала место, а в списке нет ни одного поставщика, подтверждённого
++ * в нём (подтверждённым код ставит метку локации, остальным - пометку места). Названные
++ * сотрудником поставщики идут первыми и без проверки места - они не в счёт.
++ */
++function noPlaceMatchLines(proposal: ShortlistProposal): string[] {
++  const where = proposal.placeWhere;
++  if (where === undefined || proposal.entries.length === 0) return [];
++  const confirmed = proposal.entries.some(
++    (entry) => entry.locationGroup !== undefined && entry.placeNote === undefined,
++  );
++  if (confirmed) return [];
++  return [
++    `Подходящих поставщиков ${where} не найдено: ниже поставщики из других мест, ` +
++      'город каждого указан в строке.',
++  ];
++}
++
++/**
+  * Шапка сообщения о шорт-листе: заголовок, название заявки и строка о числе сравнённых
+  * кандидатов. Средней цены в ней нет (решение владельца 01.12.2026, п.6).
+  */
+@@ -278,6 +296,8 @@
+     ...shortlistTitleLines(label),
+     // Вид запроса (решение 08.12.2026): у записей, сохранённых раньше, его нет - строки нет.
+     ...(proposal.supplyKind === undefined ? [] : [supplyKindLine(proposal.supplyKind)]),
++    // .82: место требовали, а подтверждённых в нём нет - говорит код, не модель.
++    ...noPlaceMatchLines(proposal),
+     // Отказы сотрудника по заявке: он видит, кого код убрал из подбора (order/60).
+     ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
+       ? []

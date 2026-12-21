@@ -114,6 +114,11 @@ export interface MarketPriceSample extends PriceStockFields {
    */
   offer?: string | undefined;
   /**
+   * Имя файла прайса без каталога и расширения (до 80 знаков): контекст для оценки кандидата
+   * (E16), в показ не идёт. Нет - строка без файла.
+   */
+  priceFile?: string | undefined;
+  /**
    * Условия цены своими словами («минимальный заказ 32 кг», «при заказе от 15 кг: 10 275 руб»):
    * показываются рядом с ценой, в единицу и ключ сравнения не входят.
    */
@@ -125,6 +130,9 @@ export interface MarketPriceSample extends PriceStockFields {
    */
   fromTelegram?: true | undefined;
 }
+/** Предел знаков имени файла прайса в строке цены. */
+export const PRICE_FILE_LABEL_MAX_CHARS = 80;
+
 export const marketPriceSampleSchema: z.ZodType<MarketPriceSample, z.ZodTypeDef, unknown> =
   z.object({
     item: z.string().min(1).optional(),
@@ -144,6 +152,7 @@ export const marketPriceSampleSchema: z.ZodType<MarketPriceSample, z.ZodTypeDef,
     sourceState: z.enum(PRICE_SOURCE_STATES).optional(),
     gradeReason: z.string().min(1).max(GRADE_REASON_MAX_CHARS).optional(),
     offer: z.string().min(1).optional(),
+    priceFile: z.string().min(1).max(PRICE_FILE_LABEL_MAX_CHARS).optional(),
     note: z.string().min(1).optional(),
     fromTelegram: z.literal(true).optional(),
     sku: z.string().min(1).optional(),

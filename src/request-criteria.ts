@@ -1,5 +1,7 @@
 import type { RequestCriteria } from './kit/domain/models';
 import { parsePlaceRequest } from './ru-places';
+import type { ReadingDirective } from './reading-directive';
+import { hasRefusal, placeLabelOf, searchModeOf } from './search-mode';
 
 /**
  * Критерии поиска из слов сотрудника (жалобы 1, 2, 3, решение владельца 18.12: «если сотрудник
@@ -131,6 +133,33 @@ export function maxPriceIn(text: string): number | undefined {
   return undefined;
 }
 
+/**
+ * Голый бюджет уточнения: «до 800», «не дороже 900» без валюты. Применяется только к уточнению
+ * заявки, у которой бюджет уже есть (решение 20.12): число без денег в обычном тексте бюджетом
+ * не считается. Если после числа названа другая единица («до 100 шт», «до 5 дней», «до 20 см»,
+ * «до 30%»), это не бюджет.
+ */
+const BARE_BUDGET = new RegExp(
+  String.raw`(?<!\p{L})(?:не\s+дороже|дешевле|не\s+выше|не\s+более|не\s+больше|до|максимум)` +
+    String.raw`[\s:=-]*(\d[\d\s]{0,12}(?:[.,]\d+)?)(?![\d%])(?!\s*%)(\s*[\p{L}/]*)`,
+  'giu',
+);
+/** Слова, после которых число остаётся бюджетом: «до 800 за штуку», «до 800 на единицу». */
+const BARE_BUDGET_TAIL = /^(?:за|на|\/)/u;
+
+/** Голый бюджет в тексте уточнения; нет - `undefined`. */
+export function bareBudgetIn(text: string): number | undefined {
+  for (const match of text.matchAll(BARE_BUDGET)) {
+    const value = Number((match[1] ?? '').replace(/\s+/gu, '').replace(',', '.'));
+    const tail = (match[2] ?? '').trim();
+    // После числа - конец, знак или «за/на»: иное слово - другая единица (шт, дней, мл, см).
+    if (Number.isFinite(value) && value > 0 && (tail === '' || BARE_BUDGET_TAIL.test(tail))) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
 /** Сколько слов после предлога смотрим на город. */
 const CITY_WORDS_MAX = 3;
 const CITY_AFTER_PREPOSITION = /(?<!\p{L})(?:в|во|для)\s+([\p{L}-]+(?:\s+[\p{L}-]+){0,2})/giu;
@@ -164,23 +193,76 @@ export function cityIn(text: string): string | undefined {
   return undefined;
 }
 
-/** Критерии из текста сотрудника; ничего не названо - `undefined`. */
-export function extractRequestCriteria(text: string): RequestCriteria | undefined {
+/**
+ * Критерии из текста сотрудника; ничего не названо - `undefined`. Режимы поиска (`cityOnly`,
+ * `webOnly`) тоже здесь: включает слово сотрудника, снимает обратная просьба - тогда поле
+ * стоит с `undefined`, и при наложении уточнения на заявку прежнее значение затирается.
+ */
+export function extractRequestCriteria(
+  text: string,
+  directive?: ReadingDirective,
+): RequestCriteria | undefined {
   const colors = colorsIn(text);
   const volumesMl = volumesMlIn(text);
-  const maxPrice = maxPriceIn(text);
-  const city = cityIn(text);
+  // D19: после чтения реплики моделью город и бюджет берутся из проверенной пометки, а не из
+  // слов («из Москвы не надо, нужен Екб»: Москва не становится нужной).
+  if (directive?.inert === true) return undefined;
+  const maxPrice = directive?.budget ?? maxPriceIn(text);
+  const mode = searchModeOf(text, cityIn(text) !== undefined, directive);
+  // Запасной путь: город рядом с отказом («из Москвы не надо») нужным не записывается.
+  const cityByWords =
+    directive?.fallback === true && hasRefusal(text) ? undefined : cityIn(text);
+  const city =
+    directive === undefined || directive.fallback === true
+      ? (cityByWords ?? (mode.cityOnly === 'set' ? mode.exclusiveCity : undefined))
+      : (placeLabelOf(directive.place) ?? namedCity(text, directive.excluded));
   const criteria: RequestCriteria = {
     ...(colors.length === 0 ? {} : { colors }),
     ...(volumesMl.length === 0 ? {} : { volumesMl }),
     ...(maxPrice === undefined ? {} : { maxPrice }),
     ...(city === undefined ? {} : { city }),
+    ...(mode.cityOnly === undefined ? {} : { cityOnly: mode.cityOnly === 'set' || undefined }),
+    ...(mode.webOnly === undefined ? {} : { webOnly: mode.webOnly === 'set' || undefined }),
+    ...(mode.madeToOrderOnly === undefined
+      ? {}
+      : { madeToOrderOnly: mode.madeToOrderOnly === 'set' || undefined }),
   };
   return Object.keys(criteria).length === 0 ? undefined : criteria;
 }
 
+/** Город из слов реплики, если сотрудник его не исключил («из Москвы не надо»). */
+function namedCity(text: string, excluded: readonly string[] | undefined): string | undefined {
+  const found = cityIn(text);
+  if (found === undefined) return undefined;
+  const skip = (excluded ?? []).map((name) => placeLabelOf(name) ?? name.toLowerCase());
+  return skip.some((name) => name.toLowerCase() === found.toLowerCase()) ? undefined : found;
+}
+
 /** Допуск сравнения объёма: 0,7 л и 700 мл - один объём, 650 мл - другой. */
 const VOLUME_TOLERANCE = 0.02;
+
+/** Голое число из трёх-четырёх цифр: «Santorini 700», но не «19383.30» и не «2690,5». */
+const BARE_NUMBER = /(?<![\p{L}\d.,-])(\d{3,4})(?![\p{L}\d]|[.,]\d)/gu;
+/** После числа стоит другая единица (штуки, размер, деньги): это не объём. */
+const OTHER_UNIT_AFTER = /^\s*(?:шт|мм|см|гр?(?![\p{L}])|кг|₽|руб|р(?![\p{L}])|%|[xх×])/iu;
+
+/**
+ * Голое число в названии, равное нужному объёму в мл («Термокружка Santorini 700»): когда в
+ * позиции назван объём, такое число у посуды и есть объём. Работает, только если в названии нет
+ * объёма с единицей, а у числа нет другой единицы («700 шт»).
+ */
+export function bareVolumeIn(title: string, wanted: readonly number[]): number | undefined {
+  if (volumesMlIn(title).length > 0) return undefined;
+  for (const match of title.matchAll(BARE_NUMBER)) {
+    const value = Number(match[1]);
+    const rest = title.slice((match.index ?? 0) + match[0].length);
+    if (OTHER_UNIT_AFTER.test(rest)) continue;
+    if (wanted.some((target) => Math.abs(value - target) <= target * VOLUME_TOLERANCE)) {
+      return value;
+    }
+  }
+  return undefined;
+}
 
 /** Итог сверки строки прайса с критериями. */
 export type CriteriaFit = 'confirmed' | 'unknown' | 'conflict';
@@ -227,6 +309,12 @@ export interface CriteriaRow {
   tiers?: readonly CriteriaPriceTier[] | undefined;
   /** Основание порогов ступеней: `order_sum` - суммы заказа в рублях, иначе штуки. */
   tierBasis?: string | undefined;
+  /**
+   * Цена словами («от N», диапазон) или без ясной единицы: это нижняя граница, итог может быть
+   * выше. Бюджет такая цена подтвердить не может: «не проверить»; нижняя граница выше бюджета -
+   * «дороже бюджета».
+   */
+  qualified?: boolean | undefined;
 }
 
 /** Основание ступеней «сумма заказа» (то же значение, что у цены в шорт-листе). */
@@ -273,8 +361,10 @@ export function rowCriteriaVerdict(
     }
   }
   if (criteria.volumesMl !== undefined) {
-    const own = volumesMlIn(text);
     const wanted = criteria.volumesMl;
+    // D30: голое число, равное нужному объёму в мл, у названия без единиц - это объём.
+    const bare = bareVolumeIn(text, wanted);
+    const own = bare === undefined ? volumesMlIn(text) : [bare];
     if (own.length === 0) unknowns.push('объём не указан');
     else if (
       !own.some((value) =>
@@ -298,6 +388,15 @@ export function rowCriteriaVerdict(
   }
   if (unknowns.length > 0) {
     return { fit: 'unknown', overBudget, note: `${unknowns.join(', ')}, уточните`, ...extra };
+  }
+  if (row.qualified === true && criteria.maxPrice !== undefined && inRubles && !overBudget) {
+    // «От N» при бюджете: нижняя граница в бюджете, а итоговая цена может быть выше.
+    return {
+      fit: 'unknown',
+      overBudget,
+      note: `не проверить, цена от ${row.price}`,
+      ...extra,
+    };
   }
   if (budgetCondition !== undefined && !overBudget) {
     // Условная цена не делает строку точной: пометка - с какого тиража/суммы бюджет сходится.
@@ -346,6 +445,7 @@ export function sampleAccuracy(
     currency: sample.currency,
     tiers: sample.tiers,
     tierBasis: sample.tierBasis,
+    qualified: sample.qualified,
   });
   if (verdict.overBudget || verdict.fit === 'conflict') {
     return { rank: ACCURACY_RANKS.conflict, gap: verdict.volumeGap };

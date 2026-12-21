@@ -9,14 +9,20 @@ import { pragmatikaProject, type PragmatikaConfig } from '../../src';
 import { findAddresses } from '../../node_modules/@business-ai/core/vendor/labops-pii/src/detector';
 import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
 import { configureEmptyReplyGuard } from '../../src/assembly/empty-reply-guard';
+import { configureToolSummaryGuard } from '../../src/assembly/tool-summary-guard';
 import { configureTurnRuntimeWrap } from '../../src/assembly/turn-runtime-wrap';
 import { CHECK_CONTRACTORS_IN_REGISTRY_TOOL } from '../../src/minpromtorg-tools';
 import { nullDb, pragmatikaEnv } from './support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 afterAll(removeTempDirs);
 // Сборка с флагами боя включает обёртки рантайма глобально (на весь процесс bun test): без сброса
 // они меняют запросы следующих файлов, и replay-synthetic видит «дрейф» записей.
 afterAll(() => {
+  configureToolSummaryGuard({ enabled: false });
   configureEmptyReplyGuard({ enabled: false });
   configureTurnRuntimeWrap({
     enabled: false,

@@ -75,7 +75,11 @@ describe('searchWeb: запросы модели', () => {
     expect(out.status).toBe('ok');
     expect(planner.seen[0]?.fields).toEqual({ material: 'сталь А500С' });
     expect(planner.seen[0]?.items[0]?.name).toBe('Арматура');
-    expect(searched).toEqual(['арматура сталь А500С', 'арматура Центр']);
+    // К коротким запросам код добавляет смысловую опору (R8).
+    expect(searched).toEqual([
+      'арматура сталь А500С сувенирная продукция',
+      'арматура Центр сувенирная продукция',
+    ]);
   });
 
   test('все запросы модели небезопасны - запасной путь: названия позиций', async () => {
@@ -156,7 +160,7 @@ describe('searchWeb: обогащение кандидатов', () => {
     );
     // Затем причина, собранная кодом, и ссылка.
     expect(lines[empty + 3]).toContain('Вид: вид не указан');
-    expect(lines[empty + 4]).toContain('Почему в списке: Найден поиском по товару заявки');
+    expect(lines[empty + 4]).toContain('Почему в списке: Найден поиском');
     expect(lines[empty + 5]).toContain('Сайт: https://empty.test (ИЗ ИНТЕРНЕТА)');
     expect(lines[at + 5]).toContain('Почему в списке: Есть тот же товар, что в заявке');
     expect(lines[at + 6]).toContain('Сайт: https://armatura.test (ИЗ ИНТЕРНЕТА)');

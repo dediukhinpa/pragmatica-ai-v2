@@ -21,7 +21,17 @@ import {
   cardChangesFromEnrichment,
   type CardEditChanges,
 } from '../../kit/domain/supplier-registry';
-import { regroupByLocation } from '../../kit/domain/shortlist-compare';
+import {
+  SHORTLIST_COMPARE_POOL,
+  orderShortlistByRule,
+  regroupByLocation,
+} from '../../kit/domain/shortlist-compare';
+import {
+  VERDICT_WIDE_POOL,
+  applyCandidateVerdicts,
+  judgeSiteProducts,
+  requestPhrasesOf,
+} from '../../candidate-verdict-apply';
 import { isDomainError } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
@@ -40,8 +50,17 @@ import {
   withChannelCards,
   withWebSiteCards,
 } from '../../channel-cards';
+import {
+  loadMainWarehouseIds,
+  missingMainWarehouseIds,
+  wantsMainWarehouses,
+} from '../../main-warehouses';
 import { assertOrderOwner } from './order-access';
-import { loadClarifications, loadRejectedSuppliers } from './request-clarifications';
+import {
+  loadClarificationReadings,
+  loadClarifications,
+  loadRejectedSuppliers,
+} from './request-clarifications';
 import { wordInLastReply } from '../../reply-grounding';
 import { sourceFromClarifications } from './supplier-source-intent';
 import { orderShortlistPool, webShownCount } from './shortlist-compare';
@@ -65,11 +84,21 @@ import {
 import { withShortlistReasons } from '../../kit/domain/shortlist-reason';
 import { isContractSelection } from './shortlist-message';
 import {
+  cityOnlyOf,
+  madeToOrderOnlyOf,
   placeArranged,
   placeCheckOf,
   shortlistPlaceOf,
+  readyOnlyGrounds,
+  splitByMadeToOrder,
+  splitByRequiredCity,
+  withoutReadyRows,
   type PlaceCheck,
+  type PlaceRequestSource,
+  type RequiredPlace,
 } from '../../shortlist-place';
+import type { ShortlistEntry } from '../../kit/domain/shortlist';
+import type { SupplierKind } from '../../kit/domain/supplier-card-full';
 
 interface BuildShortlistInput {
   requestId: string;
@@ -155,6 +184,15 @@ interface BuildShortlistOutput {
   namedSuppliers?: NamedSupplierOutcome[] | undefined;
   /** Место названо: сколько показанных подтверждено в нём; нет поля - место не проверялось. */
   placeCheck?: PlaceCheck | undefined;
+  /** Отказ от других регионов: сколько скрыто (другой город; город или товар не подтверждены). */
+  hiddenOther?: number | undefined;
+  hiddenUnknown?: number | undefined;
+  /** Отказ от готового: сколько складских скрыто. */
+  hiddenReady?: number | undefined;
+  /** Поиск в интернете отверг все сайты: сказать «в интернете подходящих не нашли». */
+  webAllRejected?: true | undefined;
+  /** Проверка найденных сайтов не сработала: сказать «повторите запрос». */
+  webCheckFailed?: true | undefined;
 }
 
 /** Правка карточки по найденному в интернете (форма входа `prepareSupplierCardEdit`). */
@@ -355,6 +393,11 @@ export const buildShortlist = defineTool<
       }),
     ),
     warnings: z.array(z.string()).optional(),
+    hiddenOther: z.number().int().nonnegative().optional(),
+    hiddenUnknown: z.number().int().nonnegative().optional(),
+    hiddenReady: z.number().int().nonnegative().optional(),
+    webAllRejected: z.literal(true).optional(),
+    webCheckFailed: z.literal(true).optional(),
     placeCheck: z
       .object({
         where: z.string(),
@@ -384,14 +427,21 @@ export const buildShortlist = defineTool<
     // источник должны учитывать новые слова (жалоба order/60). Источник, названный словами
     // («из Битрикса» - наша база), берёт код; явный `source` от модели главнее.
     const clarifications = await loadClarifications(deps, input.requestId);
-    const onlySource = input.source ?? sourceFromClarifications(clarifications);
+    const clarificationReadings = await loadClarificationReadings(deps, input.requestId);
+    const stored = await deps.requests.get(input.requestId);
+    const request = stored === null ? null : await withClarifiedCriteria(deps, stored);
+    // R6: «ищи через интернет» - поле заявки `criteria.webOnly`: база и канал не берутся, в
+    // списке только находки интернета. Явный `source` от модели главнее.
+    const onlySource =
+      input.source ??
+      (requestAsksWebOnly(request)
+        ? 'web'
+        : sourceFromClarifications(clarifications, clarificationReadings));
     const { statuses, results: found } = await sourceStatuses(
       deps,
       input.requestId,
       onlySource,
     );
-    const stored = await deps.requests.get(input.requestId);
-    const request = stored === null ? null : await withClarifiedCriteria(deps, stored);
     // Карточки базы для строк канала, которых поиск по базе не вернул.
     const withChannel = withChannelCards(
       found,
@@ -452,11 +502,41 @@ export const buildShortlist = defineTool<
                 ),
             ),
           }));
-    const merged = mergeCandidates(allowed, {
+    // Названные сотрудником поставщики - первыми и вне лимита: выбрать можно только из
+    // шорт-листа, а ранжирование оставляло дешёвых и вытесняло названного (бой 29.10).
+    // Порядок и состав остальных не меняются, только убирается повтор названного.
+    const namedNames = (input.namedSuppliers ?? []).map((name) =>
+      name.slice(0, NAMED_SUPPLIER_MAX_LENGTH).trim(),
+    );
+    const warnings = [
+      ...(namedNames.some((name, index) => name !== input.namedSuppliers?.[index])
+        ? [`название поставщика длиннее ${NAMED_SUPPLIER_MAX_LENGTH} знаков обрезано: проверьте`]
+        : []),
+      ...(scoped === undefined ? [] : [scoped.note]),
+    ];
+    const namedRaw =
+      namedNames.length === 0
+        ? undefined
+        : await namedSupplierEntries(
+            deps,
+            namedNames,
+            results,
+            request?.items.map((item) => item.name) ?? [],
+          );
+    const namedIds = new Set((namedRaw?.entries ?? []).map((entry) => entry.supplierId));
+    // Фильтры по отказам сотрудника (R16, R29): один общий шаг до сортировки и отсечения по
+    // пределу. Названные сотрудником поставщики не режутся.
+    const refusals = await refusalScreenOf(deps, request, place.required, allowed, namedIds);
+    // .83 (E1): «тот же / похожий / чужой» решает модель. Пул собирается широким (город,
+    // бюджет, тираж, источник уже применены), оценивается одним пачечным вызовом на позицию
+    // (не больше N кандидатов на позицию), затем пул сужается до обычного размера без чужих.
+    const wide = mergeCandidates(refusals.strip(allowed), {
       limit: input.limit,
       locations,
       externalId,
       sharedSiteDomains: siteCards.sharedDomains,
+      screen: refusals.screen,
+      poolSize: VERDICT_WIDE_POOL,
     });
     // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
     // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.
@@ -466,6 +546,7 @@ export const buildShortlist = defineTool<
         request,
         completeness?.source === 'code_guess' ? null : completeness,
         clarifications,
+        clarifications.some((text) => clarificationReadings(text)?.makerFor !== undefined),
       ),
       input.supplyKindHint,
     );
@@ -475,6 +556,73 @@ export const buildShortlist = defineTool<
       markers: supplyKind.markers.length,
       hint: input.supplyKindHint ?? 'none',
     });
+    // R14: главные склады на складской запрос идут в пул ДО оценки, чтобы получить вердикт
+    // (E7: список - настройка состояния; нет записи - главных нет, поведение прежнее).
+    const mainIdsAll =
+      wantsMainWarehouses(supplyKind.kind) && request !== undefined
+        ? await loadMainWarehouseIds(deps.state, deps.log)
+        : new Set<string>();
+    const inPoolIds = new Set([
+      ...namedIds,
+      ...(wide.pool ?? []).map((entry) => entry.supplierId),
+    ]);
+    const mainRaw = missingMainWarehouseIds(mainIdsAll, inPoolIds, rejectedIds);
+    const mainEntries =
+      mainRaw.length === 0
+        ? []
+        : (
+            await namedSupplierEntries(
+              deps,
+              mainRaw,
+              results,
+              request?.items.map((item) => item.name) ?? [],
+            )
+          ).entries.map(({ namedByManager: _named, namedInactive: _inactive, ...entry }) => entry);
+    const mainRawIds = new Set(mainEntries.map((entry) => entry.supplierId));
+    const phrases = await requestPhrasesOf(deps.state, context.threadId, request);
+    const verdictDeps = {
+      checker: deps.candidateVerdict,
+      state: deps.state,
+      clock: deps.clock,
+      log: deps.log,
+      // Вышло время хода - оценка прерывается, кандидаты `unknown` (Q3).
+      signal: reserveSignal(deps.clock, context),
+      // Общий счёт вызовов на подбор: основная пачка и карточки сайта - не больше четырёх.
+      budget: { used: 0 },
+    };
+    const judged = await applyCandidateVerdicts(
+      verdictDeps,
+      request,
+      [...(namedRaw?.entries ?? []), ...(wide.pool ?? []), ...mainEntries],
+      namedIds,
+      phrases,
+    );
+    const namedCountRaw = namedRaw?.entries.length ?? 0;
+    const named =
+      namedRaw === undefined
+        ? undefined
+        : { ...namedRaw, entries: judged.entries.slice(0, namedCountRaw) };
+    // Главные склады вне пула оценены, но в пул сравнения не входят: их место - `mainExtra`.
+    const judgedPool = judged.entries
+      .slice(namedCountRaw)
+      .filter((entry) => !mainRawIds.has(entry.supplierId))
+      .slice(0, SHORTLIST_COMPARE_POOL);
+    const judgedKept = orderShortlistByRule(
+      judgedPool,
+      input.limit,
+      locations,
+      SHORTLIST_COMPARE_POOL,
+    );
+    // Чужие в «ещё N» не считаются; не вошедшие в предел входа оценки - считаются, не показаны.
+    const merged = {
+      ...wide,
+      entries: judgedKept,
+      pool: judgedPool.length === 0 ? undefined : judgedPool,
+      truncated: Math.max(
+        0,
+        wide.truncated + wide.entries.length - judged.foreign - judgedKept.length,
+      ),
+    };
     const pool = merged.pool === undefined ? undefined : await withPoolKinds(deps, merged.pool);
     // Модель (с проверкой кодом) или правило упорядочивает пул: покрытие позиций ценами,
     // стоимость, контакты, город и срок, рейтинг; без пула (кандидатов нет) сравнивать нечего.
@@ -499,33 +647,30 @@ export const buildShortlist = defineTool<
               supplyKind: supplyKind.kind,
             },
           );
-    // Названные сотрудником поставщики - первыми и вне лимита: выбрать можно только из
-    // шорт-листа, а ранжирование оставляло дешёвых и вытесняло названного (бой 29.10).
-    // Порядок и состав остальных не меняются, только убирается повтор названного.
-    const namedNames = (input.namedSuppliers ?? []).map((name) =>
-      name.slice(0, NAMED_SUPPLIER_MAX_LENGTH).trim(),
-    );
-    const warnings = [
-      ...(namedNames.some((name, index) => name !== input.namedSuppliers?.[index])
-        ? [`название поставщика длиннее ${NAMED_SUPPLIER_MAX_LENGTH} знаков обрезано: проверьте`]
-        : []),
-      ...(scoped === undefined ? [] : [scoped.note]),
-    ];
-    const named =
-      namedNames.length === 0
-        ? undefined
-        : await namedSupplierEntries(
-            deps,
-            namedNames,
-            results,
-            request?.items.map((item) => item.name) ?? [],
-          );
-    const namedIds = new Set((named?.entries ?? []).map((entry) => entry.supplierId));
     const ranked = (ordered?.entries ?? merged.entries).filter(
       (entry) => !namedIds.has(entry.supplierId),
     );
     // Обогащение карточек базы через интернет: после отбора, только показанным (платный поиск).
-    const forShow = [...(named?.entries ?? []), ...ranked];
+    // R14: главные складские на складской запрос не пропадают молча - недостающие идут в конце
+    // вне лимита, их сайт проверяет тот же шаг (`withWebDetails`), факт попадает в строку.
+    // .83: главные склады оценены вместе с пулом (вердикт есть у каждого); чужие (foreign) и не
+    // оценённые не показываются, как и остальные кандидаты.
+    const mainMissing =
+      mainIdsAll.size === 0
+        ? []
+        : missingMainWarehouseIds(
+            mainIdsAll,
+            new Set([...namedIds, ...ranked.map((entry) => entry.supplierId)]),
+            rejectedIds,
+          );
+    const judgedById = new Map(judged.entries.map((entry) => [entry.supplierId, entry]));
+    const mainExtra = mainMissing.flatMap((id) => {
+      const entry = judgedById.get(id);
+      if (entry === undefined) return [];
+      const { namedByManager: _named, namedInactive: _inactive, ...rest } = entry;
+      return [rest];
+    });
+    const forShow = [...(named?.entries ?? []), ...ranked, ...mainExtra];
     // Город, найденный в интернете, появляется только здесь (поиск платный и идёт по показанным),
     // поэтому группировка по локации повторяется после обогащения, а метка ставится по тем же
     // данным: иначе «Москва (из интернета)» стояла бы ниже поставщика другого города и без метки.
@@ -546,12 +691,20 @@ export const buildShortlist = defineTool<
     const wanted = offeringRequestOf(request, fields);
     // Названное место - требование: подтверждённые из любого источника первыми, у остальных
     // пометка «другой город»/«город не подтверждён» (order/2466).
-    const placed = placeArranged(located, namedCount, place.required);
+    const placed = placeArranged(located, namedCount, place.required, supplyKind);
     const checked = await checkShownSites(deps, context, placed);
     const profiled = await withSupplierProfiles(deps, checked, wanted, context.signal);
     const contractSelection = isContractSelection(supplyKind.kind);
-    const reasoned = withShortlistReasons(
+    // .83: карточки товара, найденные на сайте уже после оценки, идут второй пачкой в пределах
+    // общего числа вызовов; чужая карточка из строки убирается.
+    const webbed = await judgeSiteProducts(
+      verdictDeps,
+      request,
       await withWebDetails(deps, context, profiled, wanted),
+      phrases,
+    );
+    const reasoned = withShortlistReasons(
+      webbed,
       request?.items.length,
       contractSelection,
     );
@@ -568,7 +721,9 @@ export const buildShortlist = defineTool<
     // Названные не из результатов поиска в найденные не входили - их не вычитаем.
     const truncated = Math.max(
       0,
-      merged.truncated + merged.entries.length - (shown.length - (named?.outsideResults ?? 0)),
+      merged.truncated +
+        merged.entries.length -
+        (shown.length - (named?.outsideResults ?? 0) - mainExtra.length),
     );
     if (named !== undefined) {
       const count = (status: NamedSupplierOutcome['status']): number =>
@@ -628,6 +783,15 @@ export const buildShortlist = defineTool<
         ? {}
         : { compared: ordered.compared, orderMethod: ordered.method }),
       supplyKind,
+      ...(place.required === undefined ? {} : { placeWhere: place.required.target.where }),
+      ...hiddenFieldsOf(refusals, merged.hidden),
+      // Поиск ставит признак в результат веба: модель отвергла все сайты, повтор не помог.
+      ...(found.some((result) => result.source === 'web' && result.webAllRejected === true)
+        ? { webAllRejected: true as const }
+        : {}),
+      ...(found.some((result) => result.source === 'web' && result.webCheckFailed === true)
+        ? { webCheckFailed: true as const }
+        : {}),
       ...(rejectedList.length === 0
         ? {}
         : {
@@ -666,6 +830,12 @@ export const buildShortlist = defineTool<
       ...(named === undefined ? {} : { namedSuppliers: named.outcomes }),
       ...(warnings.length === 0 ? {} : { warnings }),
       ...placeCheckOf(proposal.entries, place.required),
+      // Скрытое фильтрами по отказам и честная первая строка пустого ответа (R16, R29).
+      ...(proposal.hiddenOther === undefined ? {} : { hiddenOther: proposal.hiddenOther }),
+      ...(proposal.hiddenUnknown === undefined ? {} : { hiddenUnknown: proposal.hiddenUnknown }),
+      ...(proposal.hiddenReady === undefined ? {} : { hiddenReady: proposal.hiddenReady }),
+      ...(proposal.webAllRejected === true ? { webAllRejected: true as const } : {}),
+      ...(proposal.webCheckFailed === true ? { webCheckFailed: true as const } : {}),
       ...onlySourceFields(deps, onlySource, statuses),
     };
   },
@@ -749,6 +919,132 @@ async function keepBitrixCandidates(
     results: kept,
     note: `Только из Битрикса: оставлено кандидатов ${after} из ${before}.`,
   };
+}
+
+/** Причины скрытия строки фильтром по отказам сотрудника (ключи `hidden` слияния). */
+const HIDDEN_OTHER = 'other';
+const HIDDEN_UNKNOWN = 'unknown';
+const HIDDEN_READY = 'ready';
+
+/** Фильтр по отказам сотрудника и признаки действующих отказов. */
+export interface RefusalScreen {
+  screen: ((entry: ShortlistEntry) => string | undefined) | undefined;
+  /** Действует отказ от других регионов (место известно коду). */
+  cityOnly: boolean;
+  /** Действует отказ от готового складского. */
+  madeToOrderOnly: boolean;
+  /**
+   * Результаты поиска без строк готового (R29): у поставщика «склад и изготовление» строки прайса
+   * - готовые изделия, под отказ они не показываются. Звать до слияния; без отказа - как есть.
+   */
+  strip: (results: readonly SourceResult[]) => SourceResult[];
+}
+
+/** Результаты без изменений (нет отказа от готового). */
+const keepResults = (results: readonly SourceResult[]): SourceResult[] => [...results];
+
+/** Виды поставщиков кандидатов по карточкам базы (только для отказа от готового). */
+async function candidateKindsOf(
+  deps: OrderCalcDeps,
+  results: readonly SourceResult[],
+): Promise<Map<string, SupplierKind[]>> {
+  const ids = new Set(
+    results.flatMap((result) => result.candidates.map((candidate) => candidate.supplierId)),
+  );
+  const stubs = [...ids]
+    .filter((id): id is string => id !== undefined)
+    .map((supplierId) => ({
+      supplierId,
+      name: supplierId,
+      sources: ['knowledge' as const],
+      score: 0,
+      references: [],
+    }));
+  const withKinds = await withPoolKinds(deps, stubs);
+  return new Map(withKinds.map((entry) => [entry.supplierId, entry.kinds ?? []]));
+}
+
+/**
+ * Общий шаг «фильтры по отказам сотрудника» (R16, R29): строка скрывается, если отказ от других
+ * регионов и город не подтверждён, либо отказ от готового и вид известен только как склад.
+ * Один поставщик считается один раз (город проверяется первым). Поставщики из `exempt`
+ * (названные сотрудником) не режутся. Зовётся и первой выдачей, и страницами «ещё».
+ */
+export async function refusalScreenOf(
+  deps: OrderCalcDeps,
+  request: PlaceRequestSource | null | undefined,
+  required: RequiredPlace | undefined,
+  results: readonly SourceResult[],
+  exempt: ReadonlySet<string>,
+): Promise<RefusalScreen> {
+  const cityRequired = cityOnlyOf(request) ? required : undefined;
+  const madeToOrderOnly = madeToOrderOnlyOf(request);
+  if (cityRequired === undefined && !madeToOrderOnly) {
+    return { screen: undefined, cityOnly: false, madeToOrderOnly: false, strip: keepResults };
+  }
+  const kinds = madeToOrderOnly
+    ? await candidateKindsOf(deps, results)
+    : new Map<string, SupplierKind[]>();
+  const screen = (entry: ShortlistEntry): string | undefined => {
+    if (exempt.has(entry.supplierId)) return undefined;
+    if (cityRequired !== undefined) {
+      const split = splitByRequiredCity([entry], cityRequired);
+      if (split.other.length > 0) return HIDDEN_OTHER;
+      if (split.unknown.length > 0) return HIDDEN_UNKNOWN;
+    }
+    if (madeToOrderOnly) {
+      const sorted = splitByMadeToOrder([{ kinds: kinds.get(entry.supplierId) }]);
+      if (sorted.removed.length > 0) return HIDDEN_READY;
+      // Строки готового сняты, других оснований держать поставщика в списке нет.
+      const own = kinds.get(entry.supplierId);
+      if (own !== undefined && readyOnlyGrounds(entry, own)) return HIDDEN_READY;
+    }
+    return undefined;
+  };
+  const strip = (all: readonly SourceResult[]): SourceResult[] =>
+    !madeToOrderOnly
+      ? keepResults(all)
+      : all.map((result) => ({
+          ...result,
+          candidates: result.candidates.map((candidate) =>
+            candidate.supplierId === undefined || exempt.has(candidate.supplierId)
+              ? candidate
+              : withoutReadyRows(candidate, kinds.get(candidate.supplierId)),
+          ),
+        }));
+  return { screen, cityOnly: cityRequired !== undefined, madeToOrderOnly, strip };
+}
+
+/** Поля шорт-листа о скрытом фильтрами: поле есть, если соответствующий отказ действовал. */
+export function hiddenFieldsOf(
+  refusals: Pick<RefusalScreen, 'cityOnly' | 'madeToOrderOnly'>,
+  hidden: Record<string, number> | undefined,
+): Pick<ShortlistProposal, 'hiddenOther' | 'hiddenUnknown' | 'hiddenReady'> {
+  return {
+    ...(refusals.cityOnly
+      ? {
+          hiddenOther: hidden?.[HIDDEN_OTHER] ?? 0,
+          hiddenUnknown: hidden?.[HIDDEN_UNKNOWN] ?? 0,
+        }
+      : {}),
+    ...(refusals.madeToOrderOnly ? { hiddenReady: hidden?.[HIDDEN_READY] ?? 0 } : {}),
+  };
+}
+
+/** Сотрудник просил искать только в интернете: поле `criteria.webOnly` любой позиции заявки. */
+export function requestAsksWebOnly(
+  request: { items: ReadonlyArray<{ criteria?: unknown }> } | null | undefined,
+): boolean {
+  return (
+    request?.items.some((item) => {
+      const criteria = item.criteria;
+      return (
+        typeof criteria === 'object' &&
+        criteria !== null &&
+        (criteria as { webOnly?: unknown }).webOnly === true
+      );
+    }) ?? false
+  );
 }
 
 /**

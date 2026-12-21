@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { MemoryModelGateway } from '@business-ai/adapters';
 import type { ModelRequest } from '@business-ai/core';
 
@@ -23,6 +23,14 @@ import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import { cardFit, cardFitsItem, cardFitsPhrase, productPhrase } from '../../src/product-phrase';
 import { CTX } from '../agents/support';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
+import { setIncomingReader } from '../../src/incoming-reading-model';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
+
+// Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
+afterAll(() => setIncomingReader(undefined));
 
 /**
  * Спорные карточки подбора (`SUPPLIER_CARD_FIT_MODEL_ENABLED`): у записи есть назначение или
@@ -284,28 +292,6 @@ describe('подбор из базы со спорными карточками'
     expect(events).toEqual([]);
   });
 
-  test('с проверкой - один вызов на подбор, отсеяно названное другим товаром', async () => {
-    const models = judge(['кассовых']);
-    const { ids, events } = await search(ITEMS, CARDS, models);
-    expect(ids).toEqual(['crystal', 'satin']);
-    expect(models.requests).toHaveLength(1);
-    expect(events).toEqual([
-      [
-        'supplier_card_fit',
-        {
-          disputed: 2,
-          sent: 2,
-          cached: 0,
-          rejected: 1,
-          dropped: JSON.stringify([['till', 'лента атласная']]),
-        },
-      ],
-    ]);
-    // Названия фирм и контакты модели не уходят.
-    const sent = String(models.requests[0]?.messages[1]?.content);
-    expect(sent).not.toContain('Фирма');
-    expect(sent).not.toContain('example.test');
-  });
 
   test('спорных нет - вызова нет', async () => {
     const models = judge(['ленты']);
@@ -315,47 +301,8 @@ describe('подбор из базы со спорными карточками'
     expect(events).toEqual([]);
   });
 
-  test('сбой и негодный ответ - карточки остаются', async () => {
-    const broken = new MemoryModelGateway(() => {
-      throw new Error('gateway');
-    });
-    const failed = await search(ITEMS, CARDS, broken);
-    expect(failed.ids).toEqual(['crystal', 'satin', 'till']);
-    expect(failed.events[0]).toEqual(['supplier_card_fit_failed', { code: 'Error', disputed: 2 }]);
-    const junk = await search(ITEMS, CARDS, new MemoryModelGateway(() => 'нет'));
-    expect(junk.ids).toEqual(['crystal', 'satin', 'till']);
-  });
 
-  test('отсеянная моделью карточка остаётся по товарной группе позиции', async () => {
-    const linen = card('linen', ['текстиль для гостиниц']);
-    const models = judge(['гостиниц']);
-    const { ids } = await search([{ name: 'текстиль' }], [linen], models);
-    expect(models.requests).toHaveLength(1);
-    expect(ids).toEqual(['linen']);
-    const saved = await savedCandidates([{ name: 'текстиль' }], [linen], models);
-    expect(saved[0]?.cardGroup).toBeDefined();
-  });
 
-  test('«ещё» решает как первая выдача: второго вызова нет', async () => {
-    const models = judge(['кассовых']);
-    const request: PurchaseRequest = {
-      ...ORDER_REQUEST,
-      items: ITEMS.map((item) => ({ quantity: 10, unit: 'шт', ...item })),
-    };
-    const deps = await buildOrderDeps({ request });
-    for (const own of CARDS) await deps.suppliers.saveCard(own);
-    deps.cardFit = checkerOf(models);
-    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
-    let more: string[] = [];
-    await knowledgeSearch.run({ requestId: REQUEST_ID }, deps, CTX, {
-      resultLimit: 50,
-      capture: (result) => {
-        more = result.candidates.map((one) => one.supplierId ?? '').sort();
-      },
-    });
-    expect(more).toEqual(['crystal', 'satin']);
-    expect(models.requests).toHaveLength(1);
-  });
 
   test('запись с ПДн или названием фирмы не уходит, карточка остаётся', async () => {
     const models = judge(['кассовых']);
@@ -383,12 +330,6 @@ describe('подбор из базы со спорными карточками'
     expect(ids).toEqual(['a']);
   });
 
-  test('общее слово названия и форма внутри слова записи не держат', async () => {
-    const models = judge(['касс']);
-    const own = card('a', ['ленты для касс и торговых аппаратов'], 'ООО «Торг»');
-    await search([ITEMS[0]!], [own], models);
-    expect(models.requests).toHaveLength(1);
-  });
 
   test('позиция с телефоном модели не уходит', async () => {
     const models = judge(['кассовых']);

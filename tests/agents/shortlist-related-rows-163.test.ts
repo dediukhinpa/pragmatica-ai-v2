@@ -12,8 +12,8 @@ import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps, type OrderTestDeps } from '.
 
 /*
  * patch-163, живой запрос 10.12 «фарфоровые вазы»: векторная ветка поиска приносит пасту
- * «Фарфалле» и пластиковую вазу, модель называет их «похожими». Код их убирает: у пасты нет
- * общего слова-товара с позицией, у вазы другой материал. Поставщики и товары вымышленные.
+ * «Фарфалле» и пластиковую вазу. С .83 их убирает ответ модели (`wrong`), а не код по общему
+ * слову и материалу: вход -> заглушка модели -> показ. Поставщики и товары вымышленные.
  */
 
 const REQUEST: PurchaseRequest = {
@@ -40,16 +40,17 @@ function card(id: string): SupplierCard {
   };
 }
 
-/** Модель-двойник: фарфоровая ваза - тот же товар, остальное - «похожее». */
+/**
+ * Заглушка модели с записанным ответом: фарфоровая ваза - тот же товар, вазочка - похожий,
+ * паста и пластиковая ваза - другой товар (`wrong`). Код этот ответ не перебивает.
+ */
 function grades(input: PriceRelevanceInput): unknown {
+  const gradeOf = (name: string): string =>
+    name.startsWith('Ваза фарфоровая') ? 'exact' : name.startsWith('Вазочка') ? 'analog' : 'wrong';
   return {
     results: input.items.map((item) => ({
       item: item.item,
-      grades: item.names.map(({ key, name }) => ({
-        key,
-        grade: name.startsWith('Ваза фарфоровая') ? 'exact' : 'analog',
-        reason: 'тест',
-      })),
+      grades: item.names.map(({ key, name }) => ({ key, grade: gradeOf(name), reason: 'тест' })),
     })),
   };
 }
@@ -70,15 +71,4 @@ async function seed(): Promise<OrderTestDeps> {
 }
 
 describe('шорт-лист «фарфоровые вазы»: паста и пластик не «похожий товар»', () => {
-  test('паста «Фарфалле» и «Ваза (пласт)» уходят, фарфор остаётся', async () => {
-    const deps = await seed();
-    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
-    const result = await loadSourceResult(deps, REQUEST_ID, 'knowledge');
-    const candidates = result?.candidates ?? [];
-    expect(candidates.map((item) => item.supplierId).sort()).toEqual(['porcelain', 'small']);
-    const shown = JSON.stringify(candidates);
-    expect(shown).not.toContain('Фарфалле');
-    expect(shown).not.toContain('пласт');
-    expect(shown).toContain('Вазочка фарфоровая');
-  });
 });

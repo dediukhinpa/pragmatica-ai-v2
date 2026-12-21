@@ -1,5 +1,15 @@
 import type { RequestCriteria } from './kit/domain/models';
-import { kindMarkerFamilies, type KindMarkerFamily } from './kit/domain/request-supply-kind';
+import {
+  kindMarkerFamilies,
+  makerAskObjects,
+  type KindMarkerFamily,
+} from './kit/domain/request-supply-kind';
+import type { WorkflowStateStaleScope, WorkflowStateStore } from '@business-ai/core';
+import { NO_READING, type ReadingOf } from './reading-directive';
+import { EMPLOYEE_TEXT_NAMESPACE } from './agents/documents/employee-messages';
+import { ACTIVE_REQUEST_NAMESPACE } from './agents/order-calc/active-request';
+import { REQUEST_CLARIFICATIONS_NAMESPACE } from './agents/order-calc/request-clarifications';
+import { TASK_BOARD_NAMESPACE } from './task-switch-state';
 import { extractRequestCriteria } from './request-criteria';
 
 /**
@@ -120,13 +130,75 @@ function wordsOf(text: string): string[] {
 function stemsOf(name: string): string[] {
   return wordsOf(name)
     .filter((word) => word.length >= STEM_MIN_WORD)
-    .map((word) => word.slice(0, STEM_LENGTH));
+    // Пятибуквенное слово теряет последнюю букву: «ручка» находит «ручки», «сумка» - «сумки».
+    .map((word) => word.slice(0, Math.min(STEM_LENGTH, Math.max(STEM_MIN_WORD, word.length - 1))));
+}
+
+/**
+ * Запасное окно, когда ни одна реплика не называет позиции заявки: только последняя реплика.
+ * Предыдущая обычно - прошлая заявка, её признаки («кто делает») новой не принадлежат. Если
+ * последняя реплика сама уточнение без предмета («в екатеринбурге», «нет, до 800»), заявка та же
+ * и незавершённая - тогда берётся и предыдущая.
+ */
+function fallbackWindow(messages: readonly string[]): string[] {
+  const last = messages[messages.length - 1];
+  if (last === undefined) return [];
+  const refinement = wordsOf(last).length < MIN_REQUEST_WORDS;
+  return messages.slice(refinement ? -2 : -1);
+}
+
+/**
+ * Реплики текущей заявки: от самой ранней из последних реплик, называющих позиции заявки, и до
+ * конца треда (уточнения «изготовить под заказ» идут следом за репликой с товаром). Реплики
+ * прежних заявок, где названы другие товары, вида новой заявки не подтверждают. Ни одна реплика
+ * позиций не называет (модель переименовала товар) - берётся последняя реплика
+ * (`fallbackWindow`). Без позиций -
+ * все реплики, как прежде.
+ */
+export function currentRequestMessages(
+  messages: readonly string[],
+  itemNames: readonly string[],
+): string[] {
+  const stems = itemNames.map(stemsOf).filter((own) => own.length > 0);
+  if (stems.length === 0) return [...messages];
+  const starts = stems.map((own) => {
+    for (let at = messages.length - 1; at >= 0; at -= 1) {
+      if (mentions(messages[at] ?? '', own)) return at;
+    }
+    return -1;
+  });
+  const named = starts.filter((index) => index >= 0);
+  if (named.length === 0) return fallbackWindow(messages);
+  return messages.slice(Math.min(...named));
 }
 
 /** Сообщение называет позицию (хотя бы одно значимое слово названия). */
 function mentions(message: string, stems: readonly string[]): boolean {
   const words = wordsOf(message);
   return stems.some((stem) => words.some((word) => word.startsWith(stem)));
+}
+
+/**
+ * Просил ли сотрудник найти изготовителя этой позиции («кто делает ...»). Реплики - текущей
+ * заявки (`currentRequestMessages`). Одна позиция - любая такая просьба относится к ней;
+ * несколько - просьба должна называть позицию (её основа есть в объекте просьбы).
+ */
+export function makerAskForItem(
+  itemName: string,
+  allNames: readonly string[],
+  messages: readonly string[],
+  readingOf: ReadingOf = NO_READING,
+): boolean {
+  // Вид запроса из проверенного чтения (поле maker), а не из слов реплики; нет чтения - правила.
+  const objects = messages.flatMap((message) => {
+    const read = readingOf(message);
+    if (read === undefined || read.fallback === true) return makerAskObjects(message);
+    return read.makerFor === undefined ? [] : [read.makerFor];
+  });
+  if (objects.length === 0) return false;
+  if (allNames.length <= 1) return true;
+  const stems = stemsOf(itemName);
+  return objects.some((object) => mentions(object, stems));
 }
 
 /** Конец предложения; точка внутри числа («0.7 л») предложение не заканчивает. */
@@ -150,6 +222,7 @@ export function criteriaForItem(
   itemName: string,
   allNames: readonly string[],
   messages: readonly string[],
+  readingOf: ReadingOf = NO_READING,
 ): RequestCriteria | undefined {
   const stems = stemsOf(itemName);
   const pool = [...messages].reverse();
@@ -159,8 +232,13 @@ export function criteriaForItem(
       ? pool.find((text) => wordsOf(text).length >= MIN_REQUEST_WORDS)
       : undefined;
   const message = named ?? lastRequest;
-  if (message === undefined) return undefined;
-  if (allNames.length === 1) return extractRequestCriteria(message);
+  if (message === undefined) {
+    // Одна реплика без названия позиции - уточнение к заявке: общие признаки берутся из неё.
+    return messages.length === 1
+      ? requestWideCriteria(messages[0] ?? '', readingOf)
+      : undefined;
+  }
+  if (allNames.length === 1) return extractRequestCriteria(message, readingOf(message));
   const all = allNames.map(stemsOf);
   const mine = Math.max(0, allNames.indexOf(itemName));
   const parts: string[] = [];
@@ -172,9 +250,25 @@ export function criteriaForItem(
     }
   }
   const own = extractRequestCriteria(parts.join(' '));
-  const city = extractRequestCriteria(message)?.city;
-  const merged: RequestCriteria = { ...(own ?? {}), ...(city === undefined ? {} : { city }) };
+  const wide = requestWideCriteria(message, readingOf);
+  const merged: RequestCriteria = { ...(own ?? {}), ...(wide ?? {}) };
   return Object.keys(merged).length === 0 ? undefined : merged;
+}
+
+/** Критерии, общие для всех позиций заявки. */
+const REQUEST_WIDE_KEYS = ['city', 'cityOnly', 'webOnly', 'madeToOrderOnly'] as const;
+
+/**
+ * Признаки всей заявки из реплики: город и режимы поиска. Режим, снятый обратной просьбой,
+ * приходит ключом без значения и затирает прежний при наложении уточнения.
+ */
+function requestWideCriteria(message: string, readingOf: ReadingOf): RequestCriteria | undefined {
+  const whole = extractRequestCriteria(message, readingOf(message));
+  const wide: RequestCriteria = {};
+  for (const key of REQUEST_WIDE_KEYS) {
+    if (whole !== undefined && key in whole) Object.assign(wide, { [key]: whole[key] });
+  }
+  return Object.keys(wide).length === 0 ? undefined : wide;
 }
 
 /** Длина начала слова при сверке требований со словами сотрудника. */
@@ -299,4 +393,137 @@ function anchorsOf(text: string): Set<string> {
   if (criteria?.maxPrice !== undefined) anchors.add(`n:${criteria.maxPrice}`);
   if (criteria?.city !== undefined) anchors.add(`g:${criteria.city}`);
   return anchors;
+}
+
+/**
+ * Ключ слов одного автора в треде (R37): в общем чате слова двух авторов не смешиваются.
+ * Пустой автор - ключ треда. Лежит в том же пространстве, что слова треда, поэтому чистится по
+ * тому же сроку.
+ */
+export function authorTextKey(threadId: string, userId: string): string {
+  return userId === '' ? threadId : `${threadId}#author:${userId}`;
+}
+
+/** Срок хранения слов сотрудника (R36), дней без новой реплики: не дольше самой переписки. */
+export const EMPLOYEE_TEXT_RETENTION_DAYS = 30;
+
+/** Область чистки по сроку: слова треда и слова авторов (одно пространство состояния). */
+export const EMPLOYEE_TEXT_STALE_SCOPE: WorkflowStateStaleScope = {
+  // Уточнения заявки хранят дословные реплики сотрудника: срок тот же, что у слов треда.
+  namespaces: [EMPLOYEE_TEXT_NAMESPACE, REQUEST_CLARIFICATIONS_NAMESPACE],
+  namespacePrefixes: [],
+};
+
+/** Сколько записей авторов треда читаем за раз при удалении. */
+const AUTHOR_KEYS_PAGE = 100;
+
+/** Ключ id заявки в ссылках задачи доски (как `REQUEST_REF_KEY` в task-switch-wiring). */
+const BOARD_REQUEST_REF = 'requestId';
+
+/** Id заявки из значения записи активной заявки; чужая форма записи - null. */
+function activeIdOf(value: unknown): string | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const id: unknown = Reflect.get(value, 'requestId');
+  return typeof id === 'string' && id !== '' ? id : null;
+}
+
+/** Id заявок треда: активные (тред и авторы) и заявки задач доски. */
+async function threadRequestIds(
+  state: WorkflowStateStore,
+  threadId: string,
+  authorKeys: readonly string[],
+): Promise<string[]> {
+  const ids = new Set<string>();
+  for (const key of [threadId, ...authorKeys]) {
+    const id = activeIdOf(await state.get(ACTIVE_REQUEST_NAMESPACE, key));
+    if (id !== null) ids.add(id);
+  }
+  const board = await state.get(TASK_BOARD_NAMESPACE, threadId);
+  const tasks: unknown[] = [];
+  if (typeof board === 'object' && board !== null) {
+    tasks.push(Reflect.get(board, 'current'), ...(Reflect.get(board, 'parked') as unknown[] ?? []));
+  }
+  for (const task of tasks) {
+    const refs: unknown =
+      typeof task === 'object' && task !== null ? Reflect.get(task, 'refs') : undefined;
+    const ref: unknown =
+      typeof refs === 'object' && refs !== null ? Reflect.get(refs, BOARD_REQUEST_REF) : undefined;
+    if (typeof ref === 'string' && ref !== '') ids.add(ref);
+  }
+  return [...ids];
+}
+
+/** Ключи авторов треда в пространстве `namespace`. */
+async function authorKeysOf(
+  state: WorkflowStateStore,
+  namespace: string,
+  threadId: string,
+): Promise<string[]> {
+  const prefix = authorTextKey(threadId, 'x').slice(0, -1);
+  const keys: string[] = [];
+  let after: string | null = prefix;
+  for (;;) {
+    const page = await state.list(namespace, after, AUTHOR_KEYS_PAGE);
+    const own = page.filter((entry) => entry.key.startsWith(prefix));
+    keys.push(...own.map((entry) => entry.key));
+    if (own.length < AUTHOR_KEYS_PAGE || page.length < AUTHOR_KEYS_PAGE) return keys;
+    after = own[own.length - 1]?.key ?? null;
+    if (after === null) return keys;
+  }
+}
+
+/**
+ * Удалить слова сотрудника треда вместе с перепиской (R36): ключ треда и ключи авторов, а также
+ * уточнения заявок треда (в них дословные реплики). Зовётся при «Новом диалоге»; по сроку
+ * остальное убирает чистка `EMPLOYEE_TEXT_STALE_SCOPE`.
+ */
+export async function forgetEmployeeText(
+  state: WorkflowStateStore | undefined,
+  threadId: string,
+): Promise<void> {
+  if (state === undefined || threadId === '') return;
+  const requestAuthors = await authorKeysOf(state, ACTIVE_REQUEST_NAMESPACE, threadId);
+  for (const id of await threadRequestIds(state, threadId, requestAuthors)) {
+    await state.delete(REQUEST_CLARIFICATIONS_NAMESPACE, id);
+  }
+  await state.delete(EMPLOYEE_TEXT_NAMESPACE, threadId);
+  for (const key of await authorKeysOf(state, EMPLOYEE_TEXT_NAMESPACE, threadId)) {
+    await state.delete(EMPLOYEE_TEXT_NAMESPACE, key);
+  }
+}
+
+/**
+ * В треде есть слова другого автора (R37). Тогда слова одного автора не подтверждают критерии
+ * другого: у автора без своих слов критерий не подтверждён. Тред с единственным автором ведёт
+ * себя как прежде. Пустой автор (личный чат без автора) - всегда один автор.
+ */
+export async function hasOtherAuthors(
+  state: WorkflowStateStore | undefined,
+  threadId: string,
+  userId: string,
+): Promise<boolean> {
+  if (state === undefined || threadId === '' || userId === '') return false;
+  const own = authorTextKey(threadId, userId);
+  const keys = await authorKeysOf(state, EMPLOYEE_TEXT_NAMESPACE, threadId);
+  return keys.some((key) => key !== own);
+}
+
+/**
+ * Заявку треда ведёт другой автор (R37): ключ другого автора указывает на эту заявку, а ключа
+ * самого автора нет. Заявка без автора (старая или заведённая не человеком) чужой не считается.
+ */
+export async function requestOwnedByOtherAuthor(
+  state: WorkflowStateStore,
+  threadId: string,
+  userId: string,
+  requestId: string,
+): Promise<boolean> {
+  if (threadId === '' || userId === '') return false;
+  const own = authorTextKey(threadId, userId);
+  for (const key of await authorKeysOf(state, ACTIVE_REQUEST_NAMESPACE, threadId)) {
+    if (key !== own && activeIdOf(await state.get(ACTIVE_REQUEST_NAMESPACE, key)) === requestId) {
+      return true;
+    }
+  }
+  return false;
 }

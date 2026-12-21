@@ -23,6 +23,14 @@ import {
   mapPool,
   runAuditedWebSearch,
 } from '@business-ai/core';
+import {
+  UNKNOWN_VERDICT_TEXT,
+  checkVerdictItem,
+  unknownVerdict,
+  verdictRankOf,
+  type CandidateVerdict,
+} from '../../candidate-verdict';
+import { UNIT_UNCLEAR_NOTE, unitUnclearOnPage } from '../../price-unit-evidence';
 import { loadCompleteness } from './state';
 import type { OrderCalcDeps, WebEnrichBudget } from './deps';
 import { pageFactsCoverKeyFields, readCandidatePageTexts } from './web-page-facts';
@@ -112,6 +120,8 @@ export function webItemNames(itemNames: readonly string[]): string[] {
 export interface WebItemRequirements {
   name: string;
   requirements: string;
+  /** Названные сотрудником признаки (`traitsOfItem`, те же, что у общей оценки); по ним модель отвечает в `verdicts`. */
+  traits?: readonly string[] | undefined;
 }
 
 /** Ключ сравнения позиции: без регистра, «ё» как «е». */
@@ -167,9 +177,56 @@ function positionOfPrice(
  * заявки: точно либо по словам названия и предложения; чужие позиции отбрасываются), иначе
  * прежняя одна цена без позиции. По одной цене на позицию - первая в ответе страницы.
  */
+/**
+ * Вердикты модели по страницам сайта, проверенные кодом (E1): по каждой позиции один вердикт.
+ * Цитата должна буквально быть в текстах страницы, иначе `unknown`; позиции без ответа - тоже
+ * `unknown`. Код вердикт по словам не меняет. Ответ без поля `verdicts` - `undefined`: вердикта
+ * страницы нет, кандидата оценит общая пачка (не «тот же» молча).
+ */
+export function pageVerdictsOf(
+  facts: WebPageFacts,
+  positions: readonly string[],
+  pageTexts: readonly string[],
+  traitsOf: ReadonlyMap<string, readonly string[]> = new Map(),
+): Map<string, CandidateVerdict> | undefined {
+  const answered = facts.verdicts;
+  if (answered === undefined || positions.length === 0) return undefined;
+  const text = pageTexts.join('\n');
+  const verdicts = new Map<string, CandidateVerdict>();
+  for (const position of positions) {
+    const raw = answered.find((entry) => itemKey(entry.item) === itemKey(position));
+    const checked =
+      raw === undefined
+        ? unknownVerdict('site')
+        : checkVerdictItem(raw, text, traitsOf.get(position) ?? [], 'site');
+    verdicts.set(position, { ...checked, source: 'site' });
+  }
+  return verdicts;
+}
+
+/**
+ * Вердикт кандидата по вердиктам его позиций: лучший по рангу (E1), `foreign` - только если чужая
+ * каждая позиция. Выбор среди ответов модели, а не новое решение кода.
+ */
+export function bestPageVerdict(
+  verdicts: ReadonlyMap<string, CandidateVerdict>,
+): CandidateVerdict | undefined {
+  let best: CandidateVerdict | undefined;
+  for (const verdict of verdicts.values()) {
+    if (best === undefined || verdictRankOf({ verdict }) < verdictRankOf({ verdict: best })) {
+      best = verdict;
+    }
+  }
+  return best;
+}
+
 export function webPricesFields(
   facts: WebPageFacts,
   positions: readonly string[],
+  /** Вердикты страницы по позициям (`pageVerdictsOf`); нет - цена без вердикта, как ответила. */
+  verdicts: ReadonlyMap<string, CandidateVerdict> | undefined = undefined,
+  /** Тексты страницы: по ним проверяется, названа ли единица у суммы «от N». */
+  pageTexts: readonly string[] = [],
 ): Pick<SupplierCandidate, 'webPrice' | 'webPrices'> {
   const byKey = new Map(positions.map((name) => [itemKey(name), name]));
   const taken = new Set<string>();
@@ -179,9 +236,34 @@ export function webPricesFields(
       positionOfPrice(price, positions);
     if (item === undefined || taken.has(item)) return [];
     taken.add(item);
-    return [{ ...price, item }];
+    // .83 (E1): «тот же / похожий / чужой» решает вердикт модели по странице, а не слова
+    // названия. Нет вердикта (ответ прежней формы) - цена как ответила страница: оценку даст
+    // общая пачка.
+    const verdict = verdicts?.get(item);
+    if (verdict === undefined) return [{ ...price, item }];
+    // Чужое (другой товар, услуга, статья, категория сайта) цены в список не даёт.
+    if (verdict.verdict === 'foreign') return [];
+    if (verdict.verdict === 'same') {
+      const { approximate: _approximate, ...exact } = price;
+      return [{ ...exact, item }];
+    }
+    // Похожий - причина отличия от модели; `unknown` - честная формулировка (E9).
+    const gradeReason =
+      verdict.verdict === 'similar'
+        ? (verdict.differs ?? UNKNOWN_VERDICT_TEXT)
+        : UNKNOWN_VERDICT_TEXT;
+    return [{ ...price, item, approximate: true as const, similar: true as const, gradeReason }];
   });
-  if (prices.length > 0) return { webPrices: prices };
+  // Сумма стоит после «от», а «за шт» рядом нет: единицу назвала модель, страница её не называет.
+  // Цена показывается как «от N» без единицы и в сравнение цен не входит (есть признак «от»).
+  const checked = prices.map((price): typeof price => {
+    if (!unitUnclearOnPage(price.amount, pageTexts)) return price;
+    const { unit: _unit, ...rest } = price;
+    const note =
+      price.note === undefined ? UNIT_UNCLEAR_NOTE : `${UNIT_UNCLEAR_NOTE}; ${price.note}`;
+    return { ...rest, qualifier: 'from' as const, note };
+  });
+  if (checked.length > 0) return { webPrices: checked };
   return facts.price === undefined ? {} : { webPrice: facts.price };
 }
 
@@ -247,6 +329,48 @@ export function validateWebQueries(raw: unknown): string[] {
   return result;
 }
 
+/** Слова, по которым запрос уже говорит о сувенирах и корпоративных подарках. */
+const SOUVENIR_CONTEXT = /сувенир|подар|рекламн|корпоратив|промо/iu;
+/** Смысловая опора запроса: многозначное слово («обвес», «пин») читается как сувенир (R8). */
+export const SOUVENIR_CONTEXT_WORDS = 'сувенирная продукция';
+/** Сколько букв города достаточно, чтобы узнать его в другой падежной форме. */
+const CITY_STEM_CHARS = 5;
+
+/**
+ * Опорные слова запросов: (1) смысл сувениров и корпоративных подарков, если запрос его не
+ * называет (R8: «обвесы» - не автотюнинг, «подвесы» - не мебельная фурнитура); (2) город из
+ * критериев, когда сотрудник просит только свой город или только интернет (R6). Запрос не
+ * удлиняется сверх предела; не прошедший проверку остаётся прежним.
+ */
+export function withQueryContext(queries: readonly string[], request: PurchaseRequest): string[] {
+  const criteria = request.items.map((item) => item.criteria).find((c) => c?.city !== undefined);
+  const city = criteria?.cityOnly === true || criteria?.webOnly === true ? criteria?.city : undefined;
+  return queries.map((query) => {
+    let result = query;
+    const extend = (extra: string): void => {
+      const next = `${result} ${extra}`;
+      if (externalQueryProblem(next) === null) result = next;
+    };
+    if (!SOUVENIR_CONTEXT.test(result) && isShortQuery(result)) extend(SOUVENIR_CONTEXT_WORDS);
+    if (city !== undefined && !result.toLowerCase().includes(cityStem(city))) extend(city);
+    return result;
+  });
+}
+
+/** Служебные слова запроса, которые предмет не уточняют. */
+const QUERY_NOISE = new Set(['оптом', 'купить', 'цена', 'цены', 'заказать']);
+/** Короткий запрос (до трёх слов предмета) многозначен; длинный уже уточнён материалом и т. п. */
+const SHORT_QUERY_MAX_WORDS = 3;
+
+function isShortQuery(query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/u).filter((word) => !QUERY_NOISE.has(word));
+  return words.length <= SHORT_QUERY_MAX_WORDS;
+}
+
+function cityStem(city: string): string {
+  return city.toLowerCase().slice(0, CITY_STEM_CHARS);
+}
+
 /**
  * Веб-запросы по заявке и полям формы. Нет составителя, сбой модели или все запросы не
  * прошли проверку - `null`: вызывающий код берёт прежние запросы по названиям позиций.
@@ -255,6 +379,53 @@ export async function planWebQueries(
   deps: OrderCalcDeps,
   request: PurchaseRequest,
   signal: AbortSignal | undefined,
+): Promise<string[] | null> {
+  return planQueries(deps, request, signal, undefined);
+}
+
+/** Сколько прежних запросов показываем модели при повторе. */
+const WEB_RETRY_AVOID_MAX = 10;
+/** Сколько запросов даёт повтор поиска: поиск платный. */
+export const WEB_RETRY_MAX_QUERIES = 2;
+
+/** Ключ запроса для сравнения с прежними: без регистра, знаков, служебных слов и опоры смысла. */
+function queryKey(query: string): string {
+  const context = new Set(SOUVENIR_CONTEXT_WORDS.split(' '));
+  return (query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+    .filter((word) => !QUERY_NOISE.has(word) && !context.has(word))
+    .sort()
+    .join(' ');
+}
+
+/**
+ * Повтор поиска, когда все найденные сайты отвергнуты (R7): другие слова для того же предмета, смысл
+ * сувениров, город из критериев, для просьбы об изготовителе - слова производства. Запрос,
+ * повторяющий уже выполненный (после нормализации), отбрасывается. `null` - других слов нет
+ * (повтора не будет, ответ честный) или нет планировщика.
+ */
+export async function planRetryWebQueries(
+  deps: OrderCalcDeps,
+  request: PurchaseRequest,
+  usedQueries: readonly string[],
+  signal: AbortSignal | undefined,
+): Promise<string[] | null> {
+  const planned = await planQueries(deps, request, signal, usedQueries);
+  if (planned === null) return null;
+  const used = new Set(usedQueries.map(queryKey));
+  const fresh = planned.filter((query) => {
+    const key = queryKey(query);
+    if (used.has(key)) return false;
+    used.add(key);
+    return true;
+  });
+  return fresh.length === 0 ? null : fresh.slice(0, WEB_RETRY_MAX_QUERIES);
+}
+
+async function planQueries(
+  deps: OrderCalcDeps,
+  request: PurchaseRequest,
+  signal: AbortSignal | undefined,
+  avoid: readonly string[] | undefined,
 ): Promise<string[] | null> {
   const planner = deps.webQueryPlanner;
   if (planner === undefined) return null;
@@ -266,6 +437,7 @@ export async function planWebQueries(
         value.slice(0, FIELD_VALUE_MAX_CHARS),
       ]),
     );
+    const makerAsk = request.items.some((item) => item.makerAsk === true);
     const raw = await withTimeout(
       (inner) =>
         planner.plan(
@@ -282,15 +454,18 @@ export async function planWebQueries(
             }),
             ...(completeness === null ? {} : { kind: completeness.kind }),
             fields,
+            ...(avoid === undefined ? {} : { avoid: avoid.slice(0, WEB_RETRY_AVOID_MAX) }),
+            ...(makerAsk && avoid !== undefined ? { makerAsk: true as const } : {}),
           },
           { signal: inner },
         ),
       signal,
     );
-    const queries = validateWebQueries(raw);
+    const queries = withQueryContext(validateWebQueries(raw), request);
     deps.log?.('web_query_plan', {
       proposed: Array.isArray(raw) ? raw.length : 0,
       kept: queries.length,
+      retry: avoid !== undefined,
     });
     return queries.length === 0 ? null : queries;
   } catch (error) {
@@ -372,11 +547,22 @@ export async function enrichWebCandidates(
   // Требования только тех позиций, что остались после усечения списка названий.
   const needs = itemRequirements.flatMap(({ name, requirements }) => {
     const [item] = webItemNames([name]);
-    return item !== undefined && positions.includes(item) ? [{ item, requirements }] : [];
+    return item !== undefined && positions.includes(item) && requirements !== ''
+      ? [{ item, requirements }]
+      : [];
+  });
+  // Признаки, названные сотрудником, - по ним модель отвечает в вердикте (E1).
+  const traitsOf = new Map<string, readonly string[]>();
+  const itemTraits = itemRequirements.flatMap(({ name, traits }) => {
+    const [item] = webItemNames([name]);
+    if (item === undefined || !positions.includes(item) || (traits ?? []).length === 0) return [];
+    traitsOf.set(item, traits ?? []);
+    return [{ item, traits: [...(traits ?? [])] }];
   });
   const productField = {
     ...(positions.length === 0 ? {} : { items: positions }),
     ...(needs.length === 0 ? {} : { itemRequirements: needs }),
+    ...(itemTraits.length === 0 ? {} : { itemTraits }),
   };
   const enricher = deps.webEnricher;
   if (enricher === undefined) return found.map((item) => item.candidate);
@@ -462,7 +648,11 @@ export async function enrichWebCandidates(
           );
       const facts = parseWebPageFacts(raw);
       const contacts = webContactsLine(facts);
-      const priceFields = webPricesFields(facts, positions);
+      // Вердикты страницы пришли в том же ответе, что цена и контакты: отдельного вызова нет.
+      // Цитата сверяется с текстами, которые видела модель (`allTexts`).
+      const verdicts = pageVerdictsOf(facts, positions, allTexts, traitsOf);
+      const siteVerdict = verdicts === undefined ? undefined : bestPageVerdict(verdicts);
+      const priceFields = webPricesFields(facts, positions, verdicts, allTexts);
       // Модель могла вернуть заметку не о сроке («ожидалась в сентябре 2025») - не показываем.
       const leadTime = leadTimeOrUndefined(facts.leadTime, deps.clock.now());
       // Только счётчики, без текстов: видно, вернула ли модель цены и сколько отбросил код
@@ -478,6 +668,7 @@ export async function enrichWebCandidates(
         ...(contacts === undefined ? {} : { contacts }),
         ...(leadTime === undefined ? {} : { leadTime }),
         ...priceFields,
+        ...(siteVerdict === undefined ? {} : { siteVerdict }),
       });
     } catch (error) {
       log?.('web_enrich_model_failed', { code: codeOf(error) });

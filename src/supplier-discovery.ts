@@ -1553,7 +1553,7 @@ export const SUPPLIER_DISCOVERY_PROMPT = `
   askManagerToChoose, searchWeb, searchKnowledgeSuppliers, расчёт заказа и запрос к
   поставщику: это не заказ, а пополнение базы.
 - Без слов о базе это заявка, а не этот режим: «найди поставщиков по кружкам с логотипом
-  300 шт», «подбери поставщика ручек», «кто делает термокружки» - приём заявки и шорт-лист
+  300 шт», «подбери поставщика ручек», «кто делает стаканы с нанесением» - приём заявки и шорт-лист
   (saveIntakeRequest source=text, searchKnowledgeSuppliers и searchWeb, buildShortlist).
   Сомневаетесь - это заявка; про базу не переспрашивайте. Ответ not_base_request значит то
   же: findSuppliersForBase больше не вызывайте, сразу ведите заявку до шорт-листа.

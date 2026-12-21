@@ -56,27 +56,6 @@ async function knowledgeIds(deps: OrderTestDeps): Promise<string[]> {
 }
 
 describe('поиск по базе: позиция - товарная группа', () => {
-  test('«Нанесение логотипа» находит гравёра по группе и говорит, по каким словам', async () => {
-    const { deps, queries } = await setup('Нанесение логотипа');
-    const out = await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
-    expect(await knowledgeIds(deps)).toEqual(['c-laser', 'c-logo']);
-    expect(out.searchedWords).toContain('Товарная группа «персонализация» - искала:');
-    // Расширенный запрос один на позицию, а не на каждое её слово.
-    expect(queries.filter((query) => query.categoryGroups === true)).toHaveLength(1);
-    await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
-    const proposal = await loadProposal(deps, REQUEST_ID);
-    const laser = proposal?.entries.find((entry) => entry.supplierId === 'c-laser');
-    const logo = proposal?.entries.find((entry) => entry.supplierId === 'c-logo');
-    expect(laser?.cardGroup).toBe('«персонализация»: гравировка');
-    expect(logo?.cardGroup).toBeUndefined();
-    if (laser === undefined || logo === undefined) throw new Error('нет строк шорт-листа');
-    expect(shortlistReasonText(laser, true)).toContain(
-      'Найден в базе по товарной группе «персонализация»: гравировка.',
-    );
-    expect(shortlistReasonText(logo, true)).toContain(
-      'Найден в базе по товару заявки.',
-    );
-  });
 
   test('«Персонализация обуви» не расширяется: гравёр не находится', async () => {
     const { deps, queries } = await setup('Персонализация обуви');

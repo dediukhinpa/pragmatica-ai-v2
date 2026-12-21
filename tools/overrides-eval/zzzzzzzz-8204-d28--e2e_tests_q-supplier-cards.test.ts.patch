@@ -1,0 +1,130 @@
+--- e2e/tests/q-supplier-cards.test.ts
++++ e2e/tests/q-supplier-cards.test.ts
+@@ -53,7 +53,7 @@
+  *  q1 - свободным текстом: карточка и подсказки ответа, до ответа база пуста, запись и автор,
+  *       чужой сотрудник, повтор, поправка в ответе, право на подтверждение;
+  *  q2 - дубли: «обнови существующую», «создай новую», «отмена»;
+- *  q3 - правка через агента (новый показ вместо «Изменить»), заметка к карточке;
++ *  q3 - две правки одной карточки: переспрос и выбор (D28), заметка к карточке;
+  *  q4 - пачка xlsx с ошибочными строками: отчёт, одно подтверждение, итог;
+  *  q5 - приветствие без кнопок; старая кнопка «Помощь» ещё работает, «Шаблон» устарела;
+  *  q6 - личный слой связки: чужой сотрудник и чужой бот записей не видят;
+@@ -160,12 +160,17 @@
+ /** Телефон в карточке: код приводит российские номера к `+7XXXXXXXXXX`. */
+ const CONTACT_PHONE_STORED = '+79214001122';
+ const NEW_PHONE_STORED = '+79215003344';
++/** Второй номер для двух правок одной карточки (D28). */
++const OTHER_PHONE = '+7 (921) 600-44-55';
++const OTHER_PHONE_STORED = '+79216004455';
++/** Начало переспроса, когда по одной карточке ждут несколько правок. */
++const ASK_WHICH_EDIT = 'По одной карточке ждут';
+ const NEW_NAME = 'ООО Новая-Ромашка';
+ const PERSONAL_MARK = 'зефирбокс';
+ 
+ const MODEL_PII: PiiSet = {
+   names: ['Кузнецов', 'Андрей', 'Петрович'],
+-  phones: [CONTACT_PHONE, NEW_PHONE],
++  phones: [CONTACT_PHONE, NEW_PHONE, OTHER_PHONE],
+   emails: [CONTACT_EMAIL, SEEDED_EMAIL],
+ };
+ 
+@@ -986,7 +991,7 @@
+ // -------------------------------------------------------------------------------------------
+ 
+ describe('сценарий q3: исправить карточку и добавить заметку', () => {
+-  test('правка через агента: новый показ вытесняет прежний, запись по последнему', async () => {
++  test('две правки одной карточки: переспрос, выбор, в базе ровно выбранное', async () => {
+     await seedCard();
+     const run = await start(rulesAll);
+     const threadA = threadOf(BOT_PRICES, USER_A);
+@@ -997,24 +1002,49 @@
+     expect(first).toContain(HINT_SAVE);
+     expectNoButtons(run, threadA);
+     // До ответа карточка прежняя.
+-    const before = await new PostgresSupplierRepository(db).getCard(SEEDED_ID);
++    const repo = new PostgresSupplierRepository(db);
++    const before = await repo.getCard(SEEDED_ID);
+     expect(before?.updatedBy).toBe('seed');
+     expect(before?.contacts.some((contact) => contact.phone !== undefined)).toBe(false);
+ 
+-    // «Изменить» теперь текстом: сотрудник просит поправить, агент готовит новый показ.
+-    await say(run, BOT_PRICES, USER_A, `поменяй у Ромашки телефон на ${NEW_PHONE}`);
++    // Вторая правка того же поля с другим номером: теперь по карточке ждут две разные правки.
++    await say(run, BOT_PRICES, USER_A, `поменяй у Ромашки телефон на ${OTHER_PHONE}`);
+     await waitCount(run, threadA, 'после правки', 2);
+-    expect((await new PostgresSupplierRepository(db).getCard(SEEDED_ID))?.updatedBy).toBe('seed');
++    expect((await repo.getCard(SEEDED_ID))?.updatedBy).toBe('seed');
+ 
+-    // Ответ относится к последнему показу: правка записана с автором и временем.
+-    const saved = await decide(run, BOT_PRICES, USER_A, TEXT_SAVE);
+-    expect(saved['status']).toBe('saved');
+-    expect(String(saved['message'])).toContain(CARD_UPDATED);
+-    const after = await new PostgresSupplierRepository(db).getCard(SEEDED_ID);
++    // D28: «да» не берёт последнюю молча. Бот переспрашивает и по каждой правке показывает
++    // карточку, поле, было и стало. В базе ничего не записано.
++    await say(run, BOT_PRICES, USER_A, TEXT_YES);
++    await waitCount(run, threadA, ASK_WHICH_EDIT);
++    const asked = lastWith(run, threadA, ASK_WHICH_EDIT);
++    expect(asked).toContain('«Ромашка»');
++    expect(asked).toContain('телефон');
++    expect(asked).toContain(NEW_PHONE_STORED);
++    expect(asked).toContain(OTHER_PHONE_STORED);
++    expect(asked).toContain('->');
++    expect(asked).toContain('1.');
++    expect(asked).toContain('2.');
++    // Оба варианта меняют одно поле: «обе» записать нельзя.
++    expect(asked).toContain('Обе записать нельзя');
++    const unchanged = await repo.getCard(SEEDED_ID);
++    expect(unchanged?.updatedBy).toBe('seed');
++    expect(unchanged?.contacts.some((contact) => contact.phone !== undefined)).toBe(false);
++
++    // Выбор «вторую»: в базе ровно её номер, первая правка не записана (проверяем базу).
++    await say(run, BOT_PRICES, USER_A, 'вторую');
++    await waitFor('запись выбранной правки', async () => {
++      const card = await repo.getCard(SEEDED_ID);
++      return card?.contacts.some((contact) => contact.phone === OTHER_PHONE_STORED) === true;
++    });
++    const after = await repo.getCard(SEEDED_ID);
+     expect(after?.updatedBy).toBe(USER_A);
+     expect(after?.createdBy).toBe('seed');
+-    expect(after?.contacts.some((contact) => contact.phone === NEW_PHONE_STORED)).toBe(true);
++    const phones = (after?.contacts ?? []).flatMap((contact) => contact.phone ?? []);
++    expect(phones).toContain(OTHER_PHONE_STORED);
++    expect(phones).not.toContain(NEW_PHONE_STORED);
+     expect(after?.supplies.categories.sort()).toEqual(['крепёж', 'метизы']);
++    // Невыбранная правка не отменена и не записана: ждёт слова сотрудника.
++    expect(lastWith(run, threadA, 'Остаётся ждать')).toContain('правка 1');
+     expectNoLeak();
+   });
+ 
+@@ -1140,11 +1170,16 @@
+ 
+   test('«записать и обновить дубли» обновляет существующую; «отмена» пачку отменяет', async () => {
+     await seedCard();
++    // Бренды карточки заданы в базе: файл нового шаблона их не содержит и затирать не должен.
++    await new PostgresSupplierRepository(db).saveCard({
++      ...seededCard(),
++      supplies: { categories: ['крепёж'], brands: ['Bosch'], regions: ['Москва'] },
++    });
+     const run = await start(rulesAll);
+     const threadA = threadOf(BOT_PRICES, USER_A);
+     const rows: TemplateRow[] = [
+       { name: 'ООО Зета Трейд', email: 'zeta@zeta-trade.example' },
+-      { name: 'Ромашка Тест Групп', inn: INN_MAIN, phone: '+7 495 777-88-99', brands: 'Bosch' },
++      { name: 'Ромашка Тест Групп', inn: INN_MAIN, phone: '+7 495 777-88-99' },
+     ];
+     await sendFile(run, BOT_PRICES, USER_A, 'Пачка.xlsx', await buildBatchFile(rows));
+     await waitCount(run, threadA, REPORT_MARK);
+@@ -1161,7 +1196,12 @@
+     expect(await supplierCount()).toBe(2);
+     const updated = await new PostgresSupplierRepository(db).getCard(SEEDED_ID);
+     expect(updated?.updatedBy).toBe(USER_A);
++    // D28: колонка «Бренды» скрыта из шаблона (решение владельца 08.12): бренды карточки в базе
++    // не затираются, поиск по бренду её по-прежнему находит.
+     expect(updated?.supplies.brands).toEqual(['Bosch']);
++    const repo = new PostgresSupplierRepository(db);
++    const byBrand = await repo.searchCards({ brand: 'Bosch', limit: 5 });
++    expect(byBrand.map((card) => card.id)).toContain(SEEDED_ID);
+     expect(updated?.name).toBe('Ромашка Тест Групп');
+     expectNoLeak();
+   });

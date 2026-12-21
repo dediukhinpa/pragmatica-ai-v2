@@ -28,6 +28,10 @@ import {
 } from '../../src/assembly/model-stream-diag';
 import { buildTemplateWorld, THREAD_ID } from '../agents/site-template-support';
 import { MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /** Сбой модели посреди хода: частичный файл и честный текст; один повтор формата. */
 

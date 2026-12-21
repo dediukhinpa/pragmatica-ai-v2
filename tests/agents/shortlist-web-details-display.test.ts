@@ -86,7 +86,7 @@ describe('найденное на сайтах в чате и Excel', () => {
     const found = entry({ webDetails });
     expect(textOf(found)).toContain(`Срок: «Кружки отгружаем за 2 дня» ${SOURCE}`);
     expect(textOf(found)).not.toContain(FOUND_LABEL);
-    expect(shortlistReasonText(found, true)).toContain('На сайте указан срок');
+    expect(shortlistReasonText(found, true)).toContain('на сайте указан срок');
     expect(shortlistReasonText(entry(), true)).not.toContain('срок');
     const own = textOf(entry({ webDetails, leadTime: '5 дней' }));
     expect(own).toContain('Срок: 5 дней');

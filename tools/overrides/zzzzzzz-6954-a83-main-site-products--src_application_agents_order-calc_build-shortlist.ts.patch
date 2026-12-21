@@ -1,0 +1,181 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -11,6 +11,7 @@
+ import {
+   VERDICT_WIDE_POOL,
+   applyCandidateVerdicts,
++  judgeSiteProducts,
+   requestPhrasesOf,
+ } from '../../candidate-verdict-apply';
+ import { isDomainError } from '@business-ai/core';
+@@ -509,26 +510,75 @@
+       screen: refusals.screen,
+       poolSize: VERDICT_WIDE_POOL,
+     });
++    // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
++    // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.
++    const supplyKind = decideRequestSupplyKind(
++      // Форма, угаданная кодом, вида не определяет: только выбранная моделью или сотрудником.
++      supplyTextOf(
++        request,
++        completeness?.source === 'code_guess' ? null : completeness,
++        clarifications,
++        clarifications.some((text) => clarificationReadings(text)?.makerFor !== undefined),
++      ),
++      input.supplyKindHint,
++    );
++    deps.log?.('shortlist_supply_kind', {
++      kind: supplyKind.kind,
++      basis: supplyKind.basis,
++      markers: supplyKind.markers.length,
++      hint: input.supplyKindHint ?? 'none',
++    });
++    // R14: главные склады на складской запрос идут в пул ДО оценки, чтобы получить вердикт
++    // (E7: список - настройка состояния; нет записи - главных нет, поведение прежнее).
++    const mainIdsAll =
++      wantsMainWarehouses(supplyKind.kind) && request !== undefined
++        ? await loadMainWarehouseIds(deps.state)
++        : [];
++    const inPoolIds = new Set([
++      ...namedIds,
++      ...(wide.pool ?? []).map((entry) => entry.supplierId),
++    ]);
++    const mainRaw = missingMainWarehouseIds(mainIdsAll, inPoolIds, rejectedIds);
++    const mainEntries =
++      mainRaw.length === 0
++        ? []
++        : (
++            await namedSupplierEntries(
++              deps,
++              mainRaw,
++              results,
++              request?.items.map((item) => item.name) ?? [],
++            )
++          ).entries.map(({ namedByManager: _named, namedInactive: _inactive, ...entry }) => entry);
++    const mainRawIds = new Set(mainEntries.map((entry) => entry.supplierId));
++    const phrases = await requestPhrasesOf(deps.state, context.threadId, request);
++    const verdictDeps = {
++      checker: deps.candidateVerdict,
++      state: deps.state,
++      clock: deps.clock,
++      log: deps.log,
++      // Вышло время хода - оценка прерывается, кандидаты `unknown` (Q3).
++      signal: reserveSignal(deps.clock, context),
++      // Общий счёт вызовов на подбор: основная пачка и карточки сайта - не больше четырёх.
++      budget: { used: 0 },
++    };
+     const judged = await applyCandidateVerdicts(
+-      {
+-        checker: deps.candidateVerdict,
+-        state: deps.state,
+-        clock: deps.clock,
+-        log: deps.log,
+-        // Вышло время хода - оценка прерывается, кандидаты `unknown` (Q3).
+-        signal: reserveSignal(deps.clock, context),
+-      },
++      verdictDeps,
+       request,
+-      [...(namedRaw?.entries ?? []), ...(wide.pool ?? [])],
++      [...(namedRaw?.entries ?? []), ...(wide.pool ?? []), ...mainEntries],
+       namedIds,
+-      await requestPhrasesOf(deps.state, context.threadId, request),
++      phrases,
+     );
+     const namedCountRaw = namedRaw?.entries.length ?? 0;
+     const named =
+       namedRaw === undefined
+         ? undefined
+         : { ...namedRaw, entries: judged.entries.slice(0, namedCountRaw) };
+-    const judgedPool = judged.entries.slice(namedCountRaw).slice(0, SHORTLIST_COMPARE_POOL);
++    // Главные склады вне пула оценены, но в пул сравнения не входят: их место - `mainExtra`.
++    const judgedPool = judged.entries
++      .slice(namedCountRaw)
++      .filter((entry) => !mainRawIds.has(entry.supplierId))
++      .slice(0, SHORTLIST_COMPARE_POOL);
+     const judgedKept = orderShortlistByRule(
+       judgedPool,
+       input.limit,
+@@ -545,24 +595,6 @@
+         wide.truncated + wide.entries.length - judged.foreign - judgedKept.length,
+       ),
+     };
+-    // Вид запроса решает код (решение 08.12.2026); виды поставщиков пула читаются до отбора,
+-    // чтобы места шорт-листа доставались нужному виду, а не только показ шёл по виду.
+-    const supplyKind = decideRequestSupplyKind(
+-      // Форма, угаданная кодом, вида не определяет: только выбранная моделью или сотрудником.
+-      supplyTextOf(
+-        request,
+-        completeness?.source === 'code_guess' ? null : completeness,
+-        clarifications,
+-        clarifications.some((text) => clarificationReadings(text)?.makerFor !== undefined),
+-      ),
+-      input.supplyKindHint,
+-    );
+-    deps.log?.('shortlist_supply_kind', {
+-      kind: supplyKind.kind,
+-      basis: supplyKind.basis,
+-      markers: supplyKind.markers.length,
+-      hint: input.supplyKindHint ?? 'none',
+-    });
+     const pool = merged.pool === undefined ? undefined : await withPoolKinds(deps, merged.pool);
+     // Модель (с проверкой кодом) или правило упорядочивает пул: покрытие позиций ценами,
+     // стоимость, контакты, город и срок, рейтинг; без пула (кандидатов нет) сравнивать нечего.
+@@ -593,26 +625,23 @@
+     // Обогащение карточек базы через интернет: после отбора, только показанным (платный поиск).
+     // R14: главные складские на складской запрос не пропадают молча - недостающие идут в конце
+     // вне лимита, их сайт проверяет тот же шаг (`withWebDetails`), факт попадает в строку.
++    // .83: главные склады оценены вместе с пулом (вердикт есть у каждого); чужие (foreign) и не
++    // оценённые не показываются, как и остальные кандидаты.
+     const mainMissing =
+-      wantsMainWarehouses(supplyKind.kind) && request !== undefined
+-        ? missingMainWarehouseIds(
+-            // E7: список - настройка состояния; нет записи - главных нет, поведение прежнее.
+-            await loadMainWarehouseIds(deps.state),
++      mainIdsAll.length === 0
++        ? []
++        : missingMainWarehouseIds(
++            mainIdsAll,
+             new Set([...namedIds, ...ranked.map((entry) => entry.supplierId)]),
+             rejectedIds,
+-          )
+-        : [];
+-    const mainExtra =
+-      mainMissing.length === 0
+-        ? []
+-        : (
+-            await namedSupplierEntries(
+-              deps,
+-              mainMissing,
+-              results,
+-              request?.items.map((item) => item.name) ?? [],
+-            )
+-          ).entries.map(({ namedByManager: _named, namedInactive: _inactive, ...entry }) => entry);
++          );
++    const judgedById = new Map(judged.entries.map((entry) => [entry.supplierId, entry]));
++    const mainExtra = mainMissing.flatMap((id) => {
++      const entry = judgedById.get(id);
++      if (entry === undefined) return [];
++      const { namedByManager: _named, namedInactive: _inactive, ...rest } = entry;
++      return [rest];
++    });
+     const forShow = [...(named?.entries ?? []), ...ranked, ...mainExtra];
+     // Город, найденный в интернете, появляется только здесь (поиск платный и идёт по показанным),
+     // поэтому группировка по локации повторяется после обогащения, а метка ставится по тем же
+@@ -638,8 +667,16 @@
+     const checked = await checkShownSites(deps, context, placed);
+     const profiled = await withSupplierProfiles(deps, checked, wanted, context.signal);
+     const contractSelection = isContractSelection(supplyKind.kind);
+-    const reasoned = withShortlistReasons(
++    // .83: карточки товара, найденные на сайте уже после оценки, идут второй пачкой в пределах
++    // общего числа вызовов; чужая карточка из строки убирается.
++    const webbed = await judgeSiteProducts(
++      verdictDeps,
++      request,
+       await withWebDetails(deps, context, profiled, wanted),
++      phrases,
++    );
++    const reasoned = withShortlistReasons(
++      webbed,
+       request?.items.length,
+       contractSelection,
+     );

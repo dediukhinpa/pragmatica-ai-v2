@@ -2175,6 +2175,11 @@ measure() {
   docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
+    -v "$SRC/src/web-budget.ts:/app/project/src/web-budget.ts:ro" \
+    -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
+    -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-compare.ts:/app/project/src/agents/order-calc/shortlist-compare.ts:ro" \
     -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro" \
     -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro" \
     -v "$SRC/src/adapters/digest-page-picker-model.ts:/app/project/src/adapters/digest-page-picker-model.ts:ro" \
@@ -2190,8 +2195,19 @@ measure() {
     -v "$SRC/src/agents/prices/script-price-items.ts:/app/project/src/agents/prices/script-price-items.ts:ro" \
     -v "$SRC/src/agents/prices/stage-price-rows.ts:/app/project/src/agents/prices/stage-price-rows.ts:ro" \
     -v "$SRC/src/agents/prices/table-rows.ts:/app/project/src/agents/prices/table-rows.ts:ro" \
+    -v "$SRC/src/assembly/refine-rebuild.ts:/app/project/src/assembly/refine-rebuild.ts:ro" \
+    -v "$SRC/src/card-edit-diff.ts:/app/project/src/card-edit-diff.ts:ro" \
+    -v "$SRC/src/card-site-proof.ts:/app/project/src/card-site-proof.ts:ro" \
+    -v "$SRC/src/file-origin-note.ts:/app/project/src/file-origin-note.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/web-candidate-model.ts:/app/project/src/kit/adapters/litellm/web-candidate-model.ts:ro" \
     -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro" \
+    -v "$SRC/src/kit/domain/price-stock.ts:/app/project/src/kit/domain/price-stock.ts:ro" \
+    -v "$SRC/src/kit/domain/product-search.ts:/app/project/src/kit/domain/product-search.ts:ro" \
+    -v "$SRC/src/knowledge-section.ts:/app/project/src/knowledge-section.ts:ro" \
+    -v "$SRC/src/price-file-supplier.ts:/app/project/src/price-file-supplier.ts:ro" \
+    -v "$SRC/src/price-unit-evidence.ts:/app/project/src/price-unit-evidence.ts:ro" \
     -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
+    -v "$SRC/src/search-mode.ts:/app/project/src/search-mode.ts:ro" \
     -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
     -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
@@ -2200,7 +2216,12 @@ measure() {
     -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/candidate-verdict-model.ts:/app/project/src/kit/adapters/litellm/candidate-verdict-model.ts:ro" \
+    -v "$SRC/src/kit/domain/candidate-verdict-answer.ts:/app/project/src/kit/domain/candidate-verdict-answer.ts:ro" \
+    -v "$SRC/src/candidate-verdict.ts:/app/project/src/candidate-verdict.ts:ro" \
+    -v "$SRC/src/candidate-verdict-apply.ts:/app/project/src/candidate-verdict-apply.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+    -v "$SRC/src/site-product-proof.ts:/app/project/src/site-product-proof.ts:ro" \
     -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
@@ -2225,7 +2246,6 @@ measure() {
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
-    -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
     -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
@@ -2310,6 +2330,11 @@ measure() {
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
+    -v "$SRC/src/search-mode-intent.ts:/app/project/src/search-mode-intent.ts:ro" \
+    -v "$SRC/src/incoming-reading.ts:/app/project/src/incoming-reading.ts:ro" \
+    -v "$SRC/src/incoming-reading-flow.ts:/app/project/src/incoming-reading-flow.ts:ro" \
+    -v "$SRC/src/incoming-reading-model.ts:/app/project/src/incoming-reading-model.ts:ro" \
+    -v "$SRC/src/reading-directive.ts:/app/project/src/reading-directive.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
     -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
@@ -2451,6 +2476,7 @@ measure() {
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
     -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
+    -v "$SRC/src/assembly/voice-incoming.ts:/app/project/src/assembly/voice-incoming.ts:ro" \
     -v "$SRC/src/task-switch-wiring.ts:/app/project/src/task-switch-wiring.ts:ro" \
     -v "$SRC/src/task-switch.ts:/app/project/src/task-switch.ts:ro" \
     -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro" \
@@ -2488,6 +2514,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro" \
+    -v "$SRC/src/agents/documents/employee-messages.ts:/app/project/src/agents/documents/employee-messages.ts:ro" \
     -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
@@ -2593,12 +2620,18 @@ echo "замер порчи псевдонимизатором -> $out"
 docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
   -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
   -v "$SRC/eval/pseudonymizer-damage:/app/project/eval/pseudonymizer-damage:ro" \
+  -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+  -v "$SRC/src/kit/domain/candidate-verdict-answer.ts:/app/project/src/kit/domain/candidate-verdict-answer.ts:ro" \
+  -v "$SRC/src/candidate-verdict.ts:/app/project/src/candidate-verdict.ts:ro" \
   -v "$SRC/src/agents/order-calc/deps.ts:/app/project/src/agents/order-calc/deps.ts:ro" \
   -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
   -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
   -v "$SRC/src/agents/order-calc/web-enrichment.ts:/app/project/src/agents/order-calc/web-enrichment.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/shortlist-model-comparer.ts:/app/project/src/kit/adapters/litellm/shortlist-model-comparer.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/web-candidate-model.ts:/app/project/src/kit/adapters/litellm/web-candidate-model.ts:ro" \
+  -v "$SRC/src/kit/domain/price-stock.ts:/app/project/src/kit/domain/price-stock.ts:ro" \
+  -v "$SRC/src/kit/domain/product-search.ts:/app/project/src/kit/domain/product-search.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-web-details.ts:/app/project/src/kit/domain/shortlist-web-details.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist.ts:/app/project/src/kit/domain/shortlist.ts:ro" \
   -v "$SRC/src/kit/domain/supplier-card-full.ts:/app/project/src/kit/domain/supplier-card-full.ts:ro" \
@@ -2613,6 +2646,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/domain/request-supply-kind.ts:/app/project/src/kit/domain/request-supply-kind.ts:ro" \
   -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
+  -v "$SRC/src/price-unit-evidence.ts:/app/project/src/price-unit-evidence.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
   eval/pseudonymizer-damage/measure.ts --out /out --run "$RUN" --limit 30 --max-texts 500
 ```
@@ -2706,6 +2740,11 @@ measure() {
   docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -g)" \
     -e HOME=/tmp --env-file <deploy>/.env --env-file <deploy>/secrets.env \
     -v "$SRC/eval/contract-offer-kind:/app/project/eval/contract-offer-kind:ro" \
+    -v "$SRC/src/web-budget.ts:/app/project/src/web-budget.ts:ro" \
+    -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
+    -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
+    -v "$SRC/src/agents/order-calc/shortlist-compare.ts:/app/project/src/agents/order-calc/shortlist-compare.ts:ro" \
     -v "$SRC/eval/model-answers:/app/project/eval/model-answers:ro" \
     -v "$SRC/src/adapters/decoding-web-page-reader.ts:/app/project/src/adapters/decoding-web-page-reader.ts:ro" \
     -v "$SRC/src/adapters/digest-http-embedder.ts:/app/project/src/adapters/digest-http-embedder.ts:ro" \
@@ -2722,8 +2761,19 @@ measure() {
     -v "$SRC/src/agents/prices/script-price-items.ts:/app/project/src/agents/prices/script-price-items.ts:ro" \
     -v "$SRC/src/agents/prices/stage-price-rows.ts:/app/project/src/agents/prices/stage-price-rows.ts:ro" \
     -v "$SRC/src/agents/prices/table-rows.ts:/app/project/src/agents/prices/table-rows.ts:ro" \
+    -v "$SRC/src/assembly/refine-rebuild.ts:/app/project/src/assembly/refine-rebuild.ts:ro" \
+    -v "$SRC/src/card-edit-diff.ts:/app/project/src/card-edit-diff.ts:ro" \
+    -v "$SRC/src/card-site-proof.ts:/app/project/src/card-site-proof.ts:ro" \
+    -v "$SRC/src/file-origin-note.ts:/app/project/src/file-origin-note.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/web-candidate-model.ts:/app/project/src/kit/adapters/litellm/web-candidate-model.ts:ro" \
     -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro" \
+    -v "$SRC/src/kit/domain/price-stock.ts:/app/project/src/kit/domain/price-stock.ts:ro" \
+    -v "$SRC/src/kit/domain/product-search.ts:/app/project/src/kit/domain/product-search.ts:ro" \
+    -v "$SRC/src/knowledge-section.ts:/app/project/src/knowledge-section.ts:ro" \
+    -v "$SRC/src/price-file-supplier.ts:/app/project/src/price-file-supplier.ts:ro" \
+    -v "$SRC/src/price-unit-evidence.ts:/app/project/src/price-unit-evidence.ts:ro" \
     -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
+    -v "$SRC/src/search-mode.ts:/app/project/src/search-mode.ts:ro" \
     -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
     -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
@@ -2732,7 +2782,12 @@ measure() {
     -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
     -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
     -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+    -v "$SRC/src/kit/adapters/litellm/candidate-verdict-model.ts:/app/project/src/kit/adapters/litellm/candidate-verdict-model.ts:ro" \
+    -v "$SRC/src/kit/domain/candidate-verdict-answer.ts:/app/project/src/kit/domain/candidate-verdict-answer.ts:ro" \
+    -v "$SRC/src/candidate-verdict.ts:/app/project/src/candidate-verdict.ts:ro" \
+    -v "$SRC/src/candidate-verdict-apply.ts:/app/project/src/candidate-verdict-apply.ts:ro" \
     -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+    -v "$SRC/src/site-product-proof.ts:/app/project/src/site-product-proof.ts:ro" \
     -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
     -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro" \
     -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro" \
@@ -2757,7 +2812,6 @@ measure() {
     -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro" \
     -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro" \
     -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
-    -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
     -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
     -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
     -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro" \
@@ -2842,6 +2896,11 @@ measure() {
     -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro" \
     -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro" \
     -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
+    -v "$SRC/src/search-mode-intent.ts:/app/project/src/search-mode-intent.ts:ro" \
+    -v "$SRC/src/incoming-reading.ts:/app/project/src/incoming-reading.ts:ro" \
+    -v "$SRC/src/incoming-reading-flow.ts:/app/project/src/incoming-reading-flow.ts:ro" \
+    -v "$SRC/src/incoming-reading-model.ts:/app/project/src/incoming-reading-model.ts:ro" \
+    -v "$SRC/src/reading-directive.ts:/app/project/src/reading-directive.ts:ro" \
     -v "$SRC/src/config.ts:/app/project/src/config.ts:ro" \
     -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro" \
     -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro" \
@@ -2983,6 +3042,7 @@ measure() {
     -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro" \
     -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro" \
     -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
+    -v "$SRC/src/assembly/voice-incoming.ts:/app/project/src/assembly/voice-incoming.ts:ro" \
     -v "$SRC/src/task-switch-wiring.ts:/app/project/src/task-switch-wiring.ts:ro" \
     -v "$SRC/src/task-switch.ts:/app/project/src/task-switch.ts:ro" \
     -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro" \
@@ -3020,6 +3080,7 @@ measure() {
     -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro" \
+    -v "$SRC/src/agents/documents/employee-messages.ts:/app/project/src/agents/documents/employee-messages.ts:ro" \
     -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro" \
     -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
@@ -3193,6 +3254,11 @@ MOUNTS=(
   -v "$SRC/src/adapters/employee-status-bitrix.ts:/app/project/src/adapters/employee-status-bitrix.ts:ro"
   -v "$SRC/src/adapters/zip-parts.ts:/app/project/src/adapters/zip-parts.ts:ro"
   -v "$SRC/src/agents/order-calc/declaration.ts:/app/project/src/agents/order-calc/declaration.ts:ro" \
+  -v "$SRC/src/web-budget.ts:/app/project/src/web-budget.ts:ro" \
+  -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
+  -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/contract-offer-kind-model.ts:/app/project/src/kit/adapters/litellm/contract-offer-kind-model.ts:ro" \
+  -v "$SRC/src/agents/order-calc/shortlist-compare.ts:/app/project/src/agents/order-calc/shortlist-compare.ts:ro" \
   -v "$SRC/src/agents/order-calc/digest-switch.ts:/app/project/src/agents/order-calc/digest-switch.ts:ro" \
   -v "$SRC/src/agents/order-calc/find-supplier-files.ts:/app/project/src/agents/order-calc/find-supplier-files.ts:ro" \
   -v "$SRC/src/agents/order-calc/search-disk-content.ts:/app/project/src/agents/order-calc/search-disk-content.ts:ro" \
@@ -3201,8 +3267,19 @@ MOUNTS=(
   -v "$SRC/src/agents/prices/script-price-items.ts:/app/project/src/agents/prices/script-price-items.ts:ro"
   -v "$SRC/src/agents/prices/stage-price-rows.ts:/app/project/src/agents/prices/stage-price-rows.ts:ro"
   -v "$SRC/src/agents/prices/table-rows.ts:/app/project/src/agents/prices/table-rows.ts:ro"
+  -v "$SRC/src/assembly/refine-rebuild.ts:/app/project/src/assembly/refine-rebuild.ts:ro"
+  -v "$SRC/src/card-edit-diff.ts:/app/project/src/card-edit-diff.ts:ro"
+  -v "$SRC/src/card-site-proof.ts:/app/project/src/card-site-proof.ts:ro"
+  -v "$SRC/src/file-origin-note.ts:/app/project/src/file-origin-note.ts:ro"
+  -v "$SRC/src/kit/adapters/litellm/web-candidate-model.ts:/app/project/src/kit/adapters/litellm/web-candidate-model.ts:ro"
   -v "$SRC/src/kit/domain/price-file-date.ts:/app/project/src/kit/domain/price-file-date.ts:ro"
+  -v "$SRC/src/kit/domain/price-stock.ts:/app/project/src/kit/domain/price-stock.ts:ro"
+  -v "$SRC/src/kit/domain/product-search.ts:/app/project/src/kit/domain/product-search.ts:ro"
+  -v "$SRC/src/knowledge-section.ts:/app/project/src/knowledge-section.ts:ro"
+  -v "$SRC/src/price-file-supplier.ts:/app/project/src/price-file-supplier.ts:ro"
+  -v "$SRC/src/price-unit-evidence.ts:/app/project/src/price-unit-evidence.ts:ro"
   -v "$SRC/src/request-criteria.ts:/app/project/src/request-criteria.ts:ro" \
+  -v "$SRC/src/search-mode.ts:/app/project/src/search-mode.ts:ro" \
   -v "$SRC/src/request-intake-grounding.ts:/app/project/src/request-intake-grounding.ts:ro" \
   -v "$SRC/src/agents/order-calc/request-criteria-update.ts:/app/project/src/agents/order-calc/request-criteria-update.ts:ro" \
   -v "$SRC/src/agents/order-calc/state.ts:/app/project/src/agents/order-calc/state.ts:ro" \
@@ -3211,7 +3288,12 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/orders-digest.ts:/app/project/src/agents/order-calc/orders-digest.ts:ro" \
   -v "$SRC/src/agents/order-calc/price-relevance.ts:/app/project/src/agents/order-calc/price-relevance.ts:ro" \
   -v "$SRC/src/kit/adapters/litellm/price-relevance-model.ts:/app/project/src/kit/adapters/litellm/price-relevance-model.ts:ro" \
+  -v "$SRC/src/kit/adapters/litellm/candidate-verdict-model.ts:/app/project/src/kit/adapters/litellm/candidate-verdict-model.ts:ro" \
+  -v "$SRC/src/kit/domain/candidate-verdict-answer.ts:/app/project/src/kit/domain/candidate-verdict-answer.ts:ro" \
+  -v "$SRC/src/candidate-verdict.ts:/app/project/src/candidate-verdict.ts:ro" \
+  -v "$SRC/src/candidate-verdict-apply.ts:/app/project/src/candidate-verdict-apply.ts:ro" \
   -v "$SRC/src/secret-file-guard.ts:/app/project/src/secret-file-guard.ts:ro" \
+  -v "$SRC/src/site-product-proof.ts:/app/project/src/site-product-proof.ts:ro"
   -v "$SRC/src/supplier-search-closed.ts:/app/project/src/supplier-search-closed.ts:ro" \
   -v "$SRC/src/agents/documents/amend-counterparty-contract.ts:/app/project/src/agents/documents/amend-counterparty-contract.ts:ro"
   -v "$SRC/src/agents/documents/contract-registry.ts:/app/project/src/agents/documents/contract-registry.ts:ro"
@@ -3236,7 +3318,6 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/prepare-supplier-request-text.ts:/app/project/src/agents/order-calc/prepare-supplier-request-text.ts:ro"
   -v "$SRC/src/agents/order-calc/prompt.ts:/app/project/src/agents/order-calc/prompt.ts:ro"
   -v "$SRC/src/agents/order-calc/request-clarifications.ts:/app/project/src/agents/order-calc/request-clarifications.ts:ro" \
-  -v "$SRC/src/agents/order-calc/row-kind-confirm.ts:/app/project/src/agents/order-calc/row-kind-confirm.ts:ro" \
   -v "$SRC/src/agents/order-calc/shortlist-profiles.ts:/app/project/src/agents/order-calc/shortlist-profiles.ts:ro" \
   -v "$SRC/src/agents/order-calc/supplier-source-intent.ts:/app/project/src/agents/order-calc/supplier-source-intent.ts:ro" \
   -v "$SRC/src/agents/order-calc/save-intake-request.ts:/app/project/src/agents/order-calc/save-intake-request.ts:ro"
@@ -3320,7 +3401,12 @@ MOUNTS=(
   -v "$SRC/src/assembly/direct-lookup-plan.ts:/app/project/src/assembly/direct-lookup-plan.ts:ro"
   -v "$SRC/src/assembly/turn-runtime-wrap.ts:/app/project/src/assembly/turn-runtime-wrap.ts:ro"
   -v "$SRC/src/blank-specification.ts:/app/project/src/blank-specification.ts:ro"
-  -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro"
+  -v "$SRC/src/chat-hooks.ts:/app/project/src/chat-hooks.ts:ro" \
+  -v "$SRC/src/search-mode-intent.ts:/app/project/src/search-mode-intent.ts:ro" \
+  -v "$SRC/src/incoming-reading.ts:/app/project/src/incoming-reading.ts:ro" \
+  -v "$SRC/src/incoming-reading-flow.ts:/app/project/src/incoming-reading-flow.ts:ro" \
+  -v "$SRC/src/incoming-reading-model.ts:/app/project/src/incoming-reading-model.ts:ro" \
+  -v "$SRC/src/reading-directive.ts:/app/project/src/reading-directive.ts:ro"
   -v "$SRC/src/config.ts:/app/project/src/config.ts:ro"
   -v "$SRC/src/documents-forms-prompt.ts:/app/project/src/documents-forms-prompt.ts:ro"
   -v "$SRC/src/documents-template-sender.ts:/app/project/src/documents-template-sender.ts:ro"
@@ -3461,7 +3547,8 @@ MOUNTS=(
   -v "$SRC/src/template-blank.ts:/app/project/src/template-blank.ts:ro"
   -v "$SRC/src/template-fill-report.ts:/app/project/src/template-fill-report.ts:ro"
   -v "$SRC/src/unfilled-field-marker.ts:/app/project/src/unfilled-field-marker.ts:ro"
-  -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro"
+  -v "$SRC/src/assembly/suspended-thread-release.ts:/app/project/src/assembly/suspended-thread-release.ts:ro" \
+  -v "$SRC/src/assembly/voice-incoming.ts:/app/project/src/assembly/voice-incoming.ts:ro"
   -v "$SRC/src/task-switch-wiring.ts:/app/project/src/task-switch-wiring.ts:ro"
   -v "$SRC/src/task-switch.ts:/app/project/src/task-switch.ts:ro"
   -v "$SRC/src/task-switch-state.ts:/app/project/src/task-switch-state.ts:ro"
@@ -3499,6 +3586,7 @@ MOUNTS=(
   -v "$SRC/src/agents/order-calc/suspicious-file-card.ts:/app/project/src/agents/order-calc/suspicious-file-card.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-supplier.ts:/app/project/src/agents/prices/disk-sync-supplier.ts:ro"
   -v "$SRC/src/kit/adapters/postgres/rows.owned.ts:/app/project/src/kit/adapters/postgres/rows.owned.ts:ro"
+  -v "$SRC/src/agents/documents/employee-messages.ts:/app/project/src/agents/documents/employee-messages.ts:ro" \
   -v "$SRC/src/kit/domain/latest-price.ts:/app/project/src/kit/domain/latest-price.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-file-name.ts:/app/project/src/agents/prices/disk-sync-file-name.ts:ro"
   -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro"
@@ -3792,6 +3880,55 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
 - Проверка после первого прохода: `SELECT source_state, count(*) FROM price_items GROUP BY 1`;
   журнал: `SELECT value FROM workflow_state WHERE namespace='prices:disk-sync' AND
   key='source-state'`.
+
+## 5ь. .83: запись главных складов (установка)
+
+Главные складские поставщики (E7) - настройка в `workflow_state`, код никого не называет.
+
+- Пространство `order-calc:main-stock-suppliers`, ключ `list`, значение `{"ids":[...]}`
+  (id карточек поставщиков, до 20 штук).
+- Список: Gifts.ru, Оазис, Океан, Happy Gifts. Id в документ не вписаны: при установке их
+  ищут в боевой базе по имени, дубли и однофамильцев сверяют вручную.
+- Нет записи или она пуста: подбор идёт как прежде, в журнал пишется одно событие
+  `main_stock_suppliers_missing` (info) за подбор - так на бою видно, что настройку не записали.
+
+Порядок (бой - только по согласованию, перед записью копия):
+
+1. Сухой прогон, только чтение: найти id по имени (`SELECT id, name FROM suppliers WHERE
+   name ILIKE ...` для каждого из четырёх) и посмотреть текущее значение: `SELECT value FROM
+   workflow_state WHERE namespace='order-calc:main-stock-suppliers' AND key='list'`.
+2. Копия строки (если она есть): сохранить результат шага 1 в файл вне репозитория.
+3. Запись: `INSERT ... ON CONFLICT (namespace, key) DO UPDATE` значением `{"ids":[...]}`.
+4. Проверка: повторный `SELECT` из шага 1; в журнале нового подбора на складской запрос нет
+   `main_stock_suppliers_missing`.
+5. Откат: если строки раньше не было - `DELETE FROM workflow_state WHERE
+   namespace='order-calc:main-stock-suppliers' AND key='list'`; иначе записать прежнее значение
+   из копии.
+
+## 5й. .83: смена модели оценки кандидатов (только по решению владельца)
+
+Модель оценки кандидатов (E26) по умолчанию - `ORDER_CALC_MODEL`. Сменить её можно записью в
+`workflow_state`, без выкатки кода; менять только по решению владельца, сам агент и дежурный
+модель не меняют.
+
+- Пространство `candidate-verdict:model`, ключ `name`, значение `{"model":"<имя>"}`.
+- Нет записи, она пуста или кривая: остаётся `ORDER_CALC_MODEL`; кривая даёт событие
+  `candidate_verdict_model_invalid` (info). Сбой чтения - тоже прежняя модель.
+- Запись читается при запуске оценки и держится в памяти до 5 минут: новая модель вступает в
+  силу не позже чем через 5 минут, перезапуск не нужен.
+- Имя модели в журнале: поле `model` события `candidate_verdict_summary` (без ключей).
+
+Порядок (бой - только после решения владельца):
+
+1. Сухой прогон: `SELECT value FROM workflow_state WHERE namespace='candidate-verdict:model'
+   AND key='name'`; проверить, что имя есть в списке моделей шлюза.
+2. Копия строки (если есть): результат шага 1 сохранить в файл вне репозитория.
+3. Запись: `INSERT ... ON CONFLICT (namespace, key) DO UPDATE` значением `{"model":"<имя>"}`.
+4. Проверка: через 5 минут в журнале нового подбора `candidate_verdict_summary` с нужным
+   `model`; нет `candidate_verdict_failed` и `candidate_verdict_model_invalid`.
+5. Откат: `DELETE FROM workflow_state WHERE namespace='candidate-verdict:model' AND
+   key='name'` (или записать прежнее значение из копии); через 5 минут `model` в сводке снова
+   `ORDER_CALC_MODEL`.
 
 ## 6. Известные хвосты
 

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { isDomainError } from '@business-ai/core';
 import type { ChatFile, Clock, FileSource } from '@business-ai/core';
-import { isSecretFilePath } from './secret-file-guard';
+import { isSecretFilePath, isServiceFilePath } from './secret-file-guard';
 import { isClosedForSupplierSearch } from './supplier-search-closed';
 
 /**
@@ -132,10 +132,71 @@ export function isDeliverablePath(path: string): boolean {
   if (parts.some((part) => part === '' || part === '.' || part === '..')) return false;
   if (parts.length < 2 || parts[0] !== DISK_FILE_ROOT) return false;
   if (isTempName(diskFileName(path)) || isSecretFilePath(path)) return false;
+  // R20 (.82): служебные файлы (журналы, Thumbs.db, ярлыки) ни кнопкой, ни просьбой.
+  if (isServiceFilePath(path)) return false;
   // D10: закрытое для «Поиска поставщика» (договоры, реестры, отчётность) не отправляется ни
   // кнопкой, ни просьбой, даже если связь выдана раньше или поддельна: проверка здесь одна.
   if (isClosedForSupplierSearch(path)) return false;
   return true;
+}
+
+/** Год 20xx в имени файла: «2027_презентация», «Портобелло 2026». */
+const NAME_YEAR = /(?<!\d)(20\d{2})(?!\d)/gu;
+
+/** Самый поздний год в имени файла; нет года - 0. */
+function newestYearOf(path: string): number {
+  const years = [...diskFileName(path).matchAll(NAME_YEAR)].map((match) => Number(match[1]));
+  return years.length === 0 ? 0 : Math.max(...years);
+}
+
+/** Копия и номер копии в имени: «(1)», «- копия», «copy». */
+const COPY_MARK = /\(\d+\)|(?<!\p{L})(?:копия|copy)(?!\p{L})/giu;
+
+/**
+ * Ключ версий одного документа: папка и имя без расширения, дат, чисел, пометок копии и
+ * знаков. «Прайс_25.09.2026» и «Прайс_12.10.2027» в одной папке - версии одного документа;
+ * «Прайс на связки» и «Каталог» - разные документы, даже если лежат рядом.
+ */
+function versionKey(path: string): string {
+  const name = diskFileName(path).replace(/\.[^./]{1,8}$/u, '');
+  const words = name
+    .toLowerCase()
+    .replace(COPY_MARK, ' ')
+    .replace(/[^\p{L}]+/gu, ' ')
+    .trim();
+  return `${path.split('/').slice(0, -1).join('/')}|${words}`;
+}
+
+/**
+ * Порядок файлов для кнопок (R20, S10, D35): сначала файлы в порядке результата, но из версий
+ * одного документа (см. `versionKey`) - только новейшая, остальные версии идут после. Новейшая
+ * определяется по дате файла; год в имени решает только при равной дате или без неё. Разные
+ * документы одной папки не отсекаются: нашёл поиск - получит кнопку. Состав файлов не меняется,
+ * только порядок.
+ */
+export function orderForButtons(
+  paths: readonly string[],
+  mtimeOf: (path: string) => number,
+): string[] {
+  const groups = new Map<string, string[]>();
+  for (const path of paths) {
+    const key = versionKey(path);
+    groups.set(key, [...(groups.get(key) ?? []), path]);
+  }
+  const newest = (list: readonly string[]): string =>
+    [...list].sort(
+      (a, b) =>
+        mtimeOf(b) - mtimeOf(a) ||
+        newestYearOf(b) - newestYearOf(a) ||
+        paths.indexOf(a) - paths.indexOf(b),
+    )[0] ?? '';
+  const leaders = new Set(
+    [...groups.values()].map((list) => newest(list)),
+  );
+  return [
+    ...paths.filter((path) => leaders.has(path)),
+    ...paths.filter((path) => !leaders.has(path)),
+  ];
 }
 
 /** Идентификатор кнопки по идентификатору связи. */

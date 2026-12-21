@@ -2,10 +2,16 @@ import { z } from 'zod';
 import { defineTool, findExternalQueryRisks } from '@business-ai/core';
 import { normalizeSupplierName } from '../../kit/domain/shortlist';
 import { withDiskFileIds } from '../../disk-file-tool';
-import { isSecretFilePath, normalizeFileText } from '../../secret-file-guard';
+import { isSecretFilePath, isServiceFilePath, normalizeFileText } from '../../secret-file-guard';
 import type { OrderCalcDeps } from './deps';
 import { DEFAULT_DISK_LABEL, queryStems } from './find-supplier-files';
 import { isCatalogGroupFolder } from '../prices/disk-sync-supplier';
+import {
+  asksAboutPrice,
+  sectionExcerpt,
+  maskPrices,
+  type SectionAwareKnowledge,
+} from '../../knowledge-section';
 
 /**
  * Поиск по СОДЕРЖИМОМУ диска вне заявки (жалоба 11, 18.12): «на диске К цены на календарь с
@@ -23,8 +29,21 @@ export const DISK_CONTENT_DEFAULT_LIMIT = 8;
 export const DISK_CONTENT_MAX_LIMIT = 15;
 /** Длина отрывка в ответе, знаков. */
 const SNIPPET_MAX_CHARS = 400;
+/** Отрывок раздела (слайд, лист) целиком, знаков: потолок на один файл. */
+const SECTION_MAX_CHARS = 1400;
+/**
+ * Общий потолок добавки к отрывкам на один ответ, знаков: сверх прежних 400 на файл. Файлы
+ * идут по порядку выдачи; когда бюджет выбран, остальные получают прежний короткий отрывок.
+ */
+const SECTION_EXTRA_TOTAL_CHARS = 2400;
 /** Сколько файлов по имени и пути добавляется к содержимому. */
-const NAME_MATCH_MAX = 5;
+const NAME_MATCH_MAX = 12;
+/**
+ * Слово запроса, которое есть в стольких путях диска или меньше, называет конкретный товар:
+ * файл с ним попадает в ответ и при одном совпавшем слове («Прайс на связки» в папке
+ * «Паракорды обвесы»).
+ */
+const RARE_STEM_MAX_PATHS = 30;
 /** Отрывок с ПДн или токенами в ответ не идёт (как запросы во внешние сервисы). */
 const SNIPPET_HIDDEN = '[отрывок скрыт: в нём персональные данные или токены]';
 /** Расширение файла: отличает файл диска от заметки базы. */
@@ -133,15 +152,29 @@ async function pathMatches(
   const stems = queryStems(query);
   if (entries.length === 0 || stems.length === 0) return [];
   const need = Math.max(1, Math.ceil(stems.length / 2));
-  return entries
+  const folded = entries
     .map((entry) => entry.path)
-    .filter((path) => !isSecretFilePath(path))
-    .map((path) => {
-      const folded = normalizeFileText(path).replaceAll('ъ', 'ь');
-      return { path, hits: stems.filter((stem) => folded.includes(stem)).length };
+    .filter((path) => !isSecretFilePath(path) && !isServiceFilePath(path))
+    .map((path) => ({ path, text: normalizeFileText(path).replaceAll('ъ', 'ь') }));
+  // D35: слово, которое есть в малой доле путей («обвесы»), весомее общего («изготовление»):
+  // иначе общие слова вытесняют файлы по самому товару из пяти мест.
+  const counts = new Map(
+    stems.map((stem) => [stem, folded.filter((item) => item.text.includes(stem)).length] as const),
+  );
+  const weight = new Map(
+    stems.map(
+      (stem) => [stem, Math.log((folded.length + 1) / ((counts.get(stem) ?? 0) + 1))] as const,
+    ),
+  );
+  return folded
+    .map(({ path, text }) => {
+      const matched = stems.filter((stem) => text.includes(stem));
+      const rare = matched.some((stem) => (counts.get(stem) ?? 0) <= RARE_STEM_MAX_PATHS);
+      const score = matched.reduce((sum, stem) => sum + (weight.get(stem) ?? 0), 0);
+      return { path, hits: matched.length, score, rare };
     })
-    .filter((item) => item.hits >= need)
-    .sort((a, b) => b.hits - a.hits || a.path.length - b.path.length)
+    .filter((item) => item.hits >= need || item.rare)
+    .sort((a, b) => b.score - a.score || a.path.length - b.path.length)
     .slice(0, NAME_MATCH_MAX)
     .map((item) => item.path);
 }
@@ -149,7 +182,51 @@ async function pathMatches(
 /** Отрывок в ответ: пробелы схлопнуты, длина ограничена; с ПДн или токенами - скрыт. */
 function snippetOf(text: string): string {
   const flat = text.replace(/\s+/gu, ' ').trim().slice(0, SNIPPET_MAX_CHARS);
-  return findExternalQueryRisks(flat).length > 0 ? SNIPPET_HIDDEN : flat;
+  return hasRisks(flat) ? SNIPPET_HIDDEN : flat;
+}
+
+/** Есть ли в отрывке ПДн или токены; ряд цен с копейками за телефон не считается. */
+function hasRisks(text: string): boolean {
+  const masked = maskPrices(text);
+  return masked.doubtful || findExternalQueryRisks(masked.text).length > 0;
+}
+
+/**
+ * Отрывки найденных файлов: раздел (слайд, лист) целиком из соседних фрагментов с тем же
+ * заголовком, а не один лучший фрагмент: цена может лежать в соседнем. Спрашивают о цене -
+ * строка цены не отрезается. Добавка к прежним 400 знакам на файл ограничена общим потолком
+ * `SECTION_EXTRA_TOTAL_CHARS`. Порт без раздела или ошибка чтения - прежний короткий отрывок.
+ * Проверка на ПДн и токены идёт по готовому отрывку.
+ */
+async function snippetsOf(
+  knowledge: SectionAwareKnowledge,
+  query: string,
+  picked: ReadonlyArray<{ path: string; snippet: string }>,
+): Promise<string[]> {
+  const wantsPrice = asksAboutPrice(query);
+  let extra = SECTION_EXTRA_TOTAL_CHARS;
+  const result: string[] = [];
+  for (const { path, snippet } of picked) {
+    const section =
+      knowledge.sectionOf === undefined || extra <= 0
+        ? undefined
+        : await knowledge.sectionOf(path, snippet).catch(() => undefined);
+    if (section === undefined) {
+      result.push(snippetOf(snippet));
+      continue;
+    }
+    const room = Math.min(SECTION_MAX_CHARS, SNIPPET_MAX_CHARS + extra);
+    const text = sectionExcerpt(section, room, wantsPrice);
+    // Раздел рискован (даты, длинные числа, ссылки таблицы) - показываем прежний одиночный
+    // отрывок и проверяем его как раньше; скрыт он только если рискован и сам отрывок.
+    if (hasRisks(text)) {
+      result.push(snippetOf(snippet));
+      continue;
+    }
+    extra -= Math.max(0, text.length - SNIPPET_MAX_CHARS);
+    result.push(text);
+  }
+  return result;
 }
 
 /** Поиск по содержимому и по имени файлов диска; чтение, ничего не пишет. */
@@ -164,20 +241,22 @@ export async function searchDiskContentOn(deps: OrderCalcDeps, input: Input): Pr
   const picked: Array<{ path: string; snippet: string }> = [];
   for (const hit of hits) {
     if (seen.has(hit.documentId) || isSecretFilePath(hit.documentId)) continue;
+    if (isServiceFilePath(hit.documentId)) continue;
     if (!FILE_EXTENSION.test(hit.documentId)) continue;
     seen.add(hit.documentId);
     picked.push({ path: hit.documentId, snippet: hit.snippet });
     if (picked.length >= limit) break;
   }
   const byName = (await pathMatches(input.query, listing)).filter((path) => !seen.has(path));
+  const snippets = await snippetsOf(deps.knowledge, input.query, picked);
   const content = await Promise.all(
-    picked.map(async ({ path, snippet }): Promise<Output['files'][number]> => {
+    picked.map(async ({ path }, at): Promise<Output['files'][number]> => {
       const supplier = await supplierOf(path);
       return {
         name: path.replaceAll('\\', '/').split('/').at(-1) ?? path,
         path: shownPath(label, path, listed),
         ...(supplier === undefined ? {} : { supplier }),
-        snippet: snippetOf(snippet),
+        snippet: snippets[at] ?? '',
         found: 'content',
       };
     }),

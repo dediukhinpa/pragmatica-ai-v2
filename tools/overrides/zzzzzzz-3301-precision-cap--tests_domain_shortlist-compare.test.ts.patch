@@ -1,0 +1,42 @@
+--- tests/domain/shortlist-compare.test.ts
++++ tests/domain/shortlist-compare.test.ts
+@@ -679,7 +679,7 @@
+     expect(outcome.entries.map((item) => item.name)).toEqual(['база', 'сайт']);
+   });
+ 
+-  test('конфликт ниже неизвестного, ближайший объём выше дальнего', () => {
++  test('подтверждённый конфликт выше неизвестного (D17), ближайший объём выше дальнего', () => {
+     const outcome = run([
+       {
+         source: 'knowledge',
+@@ -693,10 +693,10 @@
+       },
+     ]);
+     expect(outcome.entries.map((item) => item.name)).toEqual([
+-      'неизвестно',
+       'ближний',
+       'средний',
+       'дальний',
++      'неизвестно',
+     ]);
+   });
+ 
+@@ -716,8 +716,8 @@
+     expect(shown.map((item) => item.name)).toEqual([
+       'точный',
+       'сайт точный',
+-      'неясный',
+       'неточный',
++      'неясный',
+     ]);
+   });
+ 
+@@ -798,7 +798,7 @@
+         card('конфликт', 'active', { definitionConfirmed: true, accuracy: 2, accuracyGap: 0.1, prices: priced }),
+         card('неизвестно', 'other', { accuracy: 1, prices: priced }),
+       ]),
+-    ).toEqual(['неизвестно', 'конфликт']);
++    ).toEqual(['конфликт', 'неизвестно']);
+   });
+ 
+   test('строка с ценой, подтверждённая названием товара, не проигрывает карточке', () => {

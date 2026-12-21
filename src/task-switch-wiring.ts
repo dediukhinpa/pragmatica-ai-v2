@@ -1,3 +1,5 @@
+import type { IncomingReading } from './incoming-reading';
+import { authorTextKey } from './request-intake-grounding';
 import { writeState } from '@business-ai/core';
 import type { SystemContextBlock, WorkflowStateStore } from '@business-ai/core';
 import { ORDER_CALC_AGENT_ID } from './agents/order-calc';
@@ -10,6 +12,7 @@ import { SITE_EXPORT_AGENT_ID } from './agents/site-export/deps';
 import { subjectOf, type TaskBoard } from './task-switch';
 import {
   attachTaskRef,
+  type IncomingOutcome,
   loadBoard,
   noteIncoming,
   saveBoard,
@@ -97,7 +100,8 @@ async function syncOrderTask(
 /**
  * Хук входящих: классифицировать реплику и применить смену. Агент заказов: новая задача
  * отключает прежнюю заявку (модель заведёт новую), возврат включает отложенную. Бот не из
- * списка - ничего не делает.
+ * списка - ничего не делает. Возвращает итог классификации (для режимов поиска), `null` - реплика
+ * доску не трогала.
  */
 export async function noteTaskSwitch(
   store: WorkflowStateStore,
@@ -106,22 +110,31 @@ export async function noteTaskSwitch(
   threadId: string,
   text: string,
   now: Date,
-): Promise<void> {
+  userId = '',
+  reading?: IncomingReading,
+): Promise<IncomingOutcome | null> {
   const agent = TASK_SWITCH_AGENTS[agentId];
-  if (agent === undefined) return;
+  if (agent === undefined) return null;
   const isOrder = agentId === ORDER_CALC_AGENT_ID && orderDeps !== undefined;
   if (isOrder) await syncOrderTask(orderDeps, threadId, now);
   const outcome = await noteIncoming(store, threadId, text, now, {
     ...(agent.ignoreWords === undefined ? {} : { ignoreWords: agent.ignoreWords }),
+    ...(reading === undefined ? {} : { reading }),
   });
-  if (!isOrder || outcome === null) return;
+  if (!isOrder || outcome === null) return outcome;
   const { change } = outcome;
+  // R37: смену задачи делает автор реплики, поэтому его запись о своей заявке идёт за тредом:
+  // в личном чате они совпадают, а в общем чужая заявка автора не подменяется.
+  const authorKey = userId === '' ? null : authorTextKey(threadId, userId);
   if (change.kind === 'switched') {
     await writeActiveRequest(store, threadId, NO_ACTIVE_REQUEST, now);
+    if (authorKey !== null) await writeActiveRequest(store, authorKey, NO_ACTIVE_REQUEST, now);
   } else if (change.kind === 'resumed') {
     const target = change.to.refs[REQUEST_REF_KEY] ?? NO_ACTIVE_REQUEST;
     await writeActiveRequest(store, threadId, target, now);
+    if (authorKey !== null) await writeActiveRequest(store, authorKey, target, now);
   }
+  return outcome;
 }
 
 /** Блоки хода по смене задачи: предмет текущей, отложенные, объявление смены. */

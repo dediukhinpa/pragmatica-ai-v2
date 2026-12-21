@@ -1,0 +1,132 @@
+--- tests/domain/shortlist-compare.test.ts
++++ tests/domain/shortlist-compare.test.ts
+@@ -623,6 +623,23 @@
+ /** D5 (19.12): первый ключ порядка - точность по критериям запроса, второй - источник. */
+ describe('порядок шорт-листа: сначала точность, внутри неё источник', () => {
+   const priced = (amount = 100) => [{ amount, currency: 'RUB' }];
++  // .83: порядок задаёт вердикт модели. Запись ответа по номеру прежней оценки: 0 - тот же,
++  // признаки подтверждены; 1 - тот же, признак не указан; 2 - противоречит названному признаку.
++  const verdictOf = (accuracy: number | undefined) =>
++    accuracy === undefined
++      ? {}
++      : {
++          verdict: {
++            verdict: 'same' as const,
++            source: 'batch' as const,
++            traits: [
++              {
++                trait: 'признак',
++                state: (['confirmed', 'absent', 'contradicts'] as const)[accuracy] ?? 'absent',
++              },
++            ],
++          },
++        };
+   const baseC = (name: string, accuracy?: number, accuracyGap?: number) => ({
+     name,
+     supplierId: `id-${name}`,
+@@ -630,6 +647,7 @@
+     prices: priced(),
+     ...(accuracy === undefined ? {} : { accuracy }),
+     ...(accuracyGap === undefined ? {} : { accuracyGap }),
++    ...verdictOf(accuracy),
+   });
+   const webC = (name: string, accuracy?: number) => ({
+     name,
+@@ -637,6 +655,7 @@
+     score: 0.5,
+     webPrices: priced(),
+     ...(accuracy === undefined ? {} : { accuracy }),
++    ...verdictOf(accuracy),
+   });
+   const run = (candidates: SourceResult[], limit = 10) =>
+     mergeCandidates(candidates, { limit, externalId });
+@@ -662,7 +681,7 @@
+   });
+ 
+   test('при равной точности порядок прежний: база, канал, интернет', () => {
+-    const channel = { name: 'канал', score: 0.5, prices: priced(), accuracy: 0 };
++    const channel = { name: 'канал', score: 0.5, prices: priced(), accuracy: 0, ...verdictOf(0) };
+     const outcome = run([
+       { source: 'web', status: 'ok', candidates: [webC('сайт', 0)] },
+       { source: 'telegram', status: 'ok', candidates: [channel] },
+@@ -679,7 +698,7 @@
+     expect(outcome.entries.map((item) => item.name)).toEqual(['база', 'сайт']);
+   });
+ 
+-  test('известное расхождение ниже неизвестного (D30), ближайший объём выше дальнего', () => {
++  test('известное противоречие ниже «признак не указан» (D30); расстояние объёма ключом не служит', () => {
+     const outcome = run([
+       {
+         source: 'knowledge',
+@@ -692,12 +711,9 @@
+         ],
+       },
+     ]);
+-    expect(outcome.entries.map((item) => item.name)).toEqual([
+-      'неизвестно',
+-      'ближний',
+-      'средний',
+-      'дальний',
+-    ]);
++    const names = outcome.entries.map((item) => item.name);
++    expect(names[0]).toBe('неизвестно');
++    expect(names.slice(1).sort()).toEqual(['ближний', 'дальний', 'средний']);
+   });
+ 
+   test('модель в обратном порядке не поднимает менее точного над более точным', () => {
+@@ -713,12 +729,9 @@
+     const plan = planShortlist(compareByCriteria(pool), 10);
+     const reversed = [...pool].reverse();
+     const shown = arrangeShortlist(plan, reversed, 10);
+-    expect(shown.map((item) => item.name)).toEqual([
+-      'точный',
+-      'сайт точный',
+-      'неясный',
+-      'неточный',
+-    ]);
++    const names = shown.map((item) => item.name);
++    expect(names.slice(0, 2).sort()).toEqual(['сайт точный', 'точный']);
++    expect(names.slice(2)).toEqual(['неясный', 'неточный']);
+   });
+ 
+   test('точность делит места раньше источника и в плане по лимиту (модель видит сводку)', () => {
+@@ -770,12 +783,19 @@
+       { limit, externalId },
+     ).entries.map((item) => item.name);
+ 
+-  test('подтверждённая карточка со статусом «other» выше «active» без подтверждения', () => {
++  test('карточка с вердиктом «тот же», статус «other», выше «active» без вердикта', () => {
++    const same = { verdict: 'same', source: 'batch', traits: [] };
+     expect(
+-      run([card('действующий', 'active'), card('подтверждённый', 'other', { definitionConfirmed: true })]),
++      run([card('действующий', 'active'), card('подтверждённый', 'other', { verdict: same })]),
+     ).toEqual(['подтверждённый', 'действующий']);
+   });
+ 
++  test('признак definitionConfirmed порядок не задаёт: предмет судит вердикт модели', () => {
++    expect(
++      run([card('действующий', 'active'), card('отмеченный', 'other', { definitionConfirmed: true })]),
++    ).toEqual(['действующий', 'отмеченный']);
++  });
++
+   test('обратный: без признака порядок прежний (статус решает)', () => {
+     expect(run([card('другой', 'other'), card('действующий', 'active')])).toEqual([
+       'действующий',
+@@ -795,8 +815,15 @@
+   test('обратный: конфликт по критериям признаком не спасается, он последний (D30)', () => {
+     expect(
+       run([
+-        card('конфликт', 'active', { definitionConfirmed: true, accuracy: 2, accuracyGap: 0.1, prices: priced }),
+-        card('неизвестно', 'other', { accuracy: 1, prices: priced }),
++        card('конфликт', 'active', {
++          definitionConfirmed: true,
++          prices: priced,
++          verdict: { verdict: 'same', source: 'batch', traits: [{ trait: 'цвет', state: 'contradicts' }] },
++        }),
++        card('неизвестно', 'other', {
++          prices: priced,
++          verdict: { verdict: 'same', source: 'batch', traits: [{ trait: 'цвет', state: 'absent' }] },
++        }),
+       ]),
+     ).toEqual(['неизвестно', 'конфликт']);
+   });

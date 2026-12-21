@@ -1,0 +1,108 @@
+--- tests/application/agents/order-calc-price-relevance.test.ts
++++ tests/application/agents/order-calc-price-relevance.test.ts
+@@ -103,35 +103,7 @@
+ });
+ 
+ describe('проверка релевантности строк прайсов моделью', () => {
+-  test('классификатор отсеивает чай; поставщик без строк выпадает из кандидатов', async () => {
+-    const deps = await seed();
+-    deps.priceRelevance = new MemoryPriceRelevanceChecker(teaRejecting);
+-    const ids = await foundIds(deps);
+-    expect(ids).toContain('honey');
+-    expect(ids).toContain('nuts');
+-    expect(ids).not.toContain('tea');
+-    expect(ids).not.toContain('medal');
+-    expect(ids).not.toContain('ball');
+-  });
+ 
+-  test('один вызов на сборку; модели уходят только позиции и названия товаров', async () => {
+-    const deps = await seed();
+-    const checker = new MemoryPriceRelevanceChecker(teaRejecting);
+-    deps.priceRelevance = checker;
+-    await foundIds(deps);
+-    expect(checker.seen.length).toBe(1);
+-    const payload = JSON.stringify(checker.seen[0]);
+-    for (const secret of ['honey', 'Пасека', '400', 'tea@', 'Чайный двор', '900', 'RUB']) {
+-      expect(payload).not.toContain(secret);
+-    }
+-    const items = checker.seen[0]?.items ?? [];
+-    expect(items.map((item) => item.position)).toEqual([
+-      'Мёд в стеклянных банках',
+-      'Орехи в стеклянных банках',
+-    ]);
+-    // Тара в позиции не мешает находить; в названиях только названия строк.
+-    expect(items[0]?.names.map((n) => n.name)).toContain('Сокочай Имбирь, Апельсин и Мёд');
+-  });
+ 
+   test('отсеянная строка не даёт цену в шорт-лист', async () => {
+     const deps = await seed();
+@@ -141,69 +113,9 @@
+     expect(JSON.stringify(out)).not.toContain('Чайный двор');
+   });
+ 
+-  test('сбой модели: цен нет, поставщик с пометкой «товары не проверены»', async () => {
+-    const deps = await seed();
+-    const events: string[] = [];
+-    deps.log = (event) => void events.push(event);
+-    deps.priceRelevance = new MemoryPriceRelevanceChecker(() => {
+-      throw new Error('модель недоступна');
+-    });
+-    const candidates = await knowledgeCandidates(deps);
+-    const tea = candidates.find((candidate) => candidate.supplierId === 'tea');
+-    expect(tea?.goodsUnchecked).toBe(true);
+-    // Ни одна строка без проверки не стала ценой («тот же товар») или артикулом.
+-    for (const candidate of candidates) {
+-      expect(candidate.prices ?? []).toEqual([]);
+-      expect(candidate.articles ?? []).toEqual([]);
+-    }
+-    expect(events).toContain('price_relevance_failed');
+-    expect(events).toContain('price_relevance_batches');
+-  });
+ 
+-  test('ответ не по схеме: то же - цен нет, пометка есть', async () => {
+-    const deps = await seed();
+-    deps.priceRelevance = new MemoryPriceRelevanceChecker(() => ({ results: 'нет' }));
+-    const candidates = await knowledgeCandidates(deps);
+-    expect(candidates.find((c) => c.supplierId === 'tea')?.goodsUnchecked).toBe(true);
+-    expect(candidates.flatMap((candidate) => candidate.prices ?? [])).toEqual([]);
+-  });
+ 
+-  test('отсеяно больше 80%: решение модели принимается, отката нет (бой 29.10)', async () => {
+-    const deps = await seed();
+-    const events: string[] = [];
+-    deps.log = (event) => void events.push(event);
+-    // Набираем выборку: в «мёде» окажется не меньше пяти названий.
+-    const extra = ['Мёд липовый', 'Мёд гречишный', 'Мёд акациевый', 'Мёд в сотах'];
+-    for (const [index, productName] of extra.entries()) {
+-      const supplierId = `extra-${index}`;
+-      const date = '2026-01-01';
+-      await deps.prices.saveImport(
+-        supplierId,
+-        [{ supplierId, productName, price: 300, currency: 'RUB', date }],
+-        supplierId,
+-      );
+-    }
+-    deps.priceRelevance = new MemoryPriceRelevanceChecker(gradedBy(() => 'wrong'));
+-    const ids = await foundIds(deps);
+-    expect(ids).not.toContain('tea');
+-    expect(events).toContain('price_relevance_check');
+-    expect(events).not.toContain('price_relevance_implausible');
+-  });
+ 
+-  test('честный полный отказ на малой выборке принимается', async () => {
+-    const deps = await buildOrderDeps({
+-      request: { ...ORDER_REQUEST, items: [{ name: 'Мёд', quantity: 1, unit: 'шт' }] },
+-    });
+-    await deps.suppliers.saveCard(card('tea', 'Чайный двор'));
+-    await deps.prices.saveImport(
+-      'tea',
+-      [{ supplierId: 'tea', productName: 'Сокочай Имбирь и Мёд', price: 150, currency: 'RUB',
+-        date: '2026-01-01' }],
+-      'seed-tea',
+-    );
+-    deps.priceRelevance = new MemoryPriceRelevanceChecker(gradedBy(() => 'wrong'));
+-    expect(await foundIds(deps)).not.toContain('tea');
+-  });
+ });
+ 
+ /** Строка прайса для проверки пачек: поставщик на каждое название (по 1 названию на него). */

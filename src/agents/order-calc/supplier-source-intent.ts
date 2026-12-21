@@ -1,3 +1,5 @@
+import type { ReadingOf } from '../../reading-directive';
+
 /**
  * Источник подбора, названный сотрудником словами («из Битрикса», «только по базе», «в
  * интернете», «в тг-канале»). Решает код по тексту, а не модель: в жалобе order/60 «из
@@ -12,7 +14,7 @@ const SOURCE_PATTERNS: ReadonlyArray<readonly [NamedSource, RegExp]> = [
     /(?<!\p{L})(?:из|по|в|только)\s+(?:нашей\s+|нашу\s+|общей\s+|сво(?:ей|ю)\s+)?(?:битрикс\p{L}*|bitrix\p{L}*|crm|црм|баз[аыуе]\s+(?:контакт\p{L}*|поставщик\p{L}*)|баз[аыуе](?!\p{L})|контактов(?!\p{L}))/iu,
   ],
   ['telegram', /(?<!\p{L})(?:из|в|по)\s+(?:тг|tg|телеграм\p{L}*|telegram)[\s-]*канал\p{L}*/iu],
-  ['web', /(?<!\p{L})(?:из|в|по)\s+(?:интернет\p{L}*|инете|сети|веб\p{L}*|web)(?!\p{L})/iu],
+  ['web', /(?<!\p{L})(?:из|в|по|через|только|лишь)\s+(?:интернет\p{L}*|инете|сети|сеть|веб\p{L}*|web)(?!\p{L})/iu],
 ];
 
 /** Отрицание рядом: «не из Битрикса», «без интернета» - источник не называется. */
@@ -30,13 +32,20 @@ export function sourceNamedIn(text: string): NamedSource | undefined {
   return found.size === 1 ? [...found][0] : undefined;
 }
 
-/** Источник по последнему уточнению, в котором он назван (позднее уточнение главнее). */
+/**
+ * Источник по последнему уточнению, в котором он назван (позднее уточнение главнее). D26: позднее
+ * уточнение, чьё чтение сняло режим источника (полная новая формулировка без источника), обрывает
+ * поиск: прежнее «ищи через интернет» больше не действует.
+ */
 export function sourceFromClarifications(
   clarifications: readonly string[],
+  readingOf?: ReadingOf | undefined,
 ): NamedSource | undefined {
   for (const text of [...clarifications].reverse()) {
     const source = sourceNamedIn(text);
     if (source !== undefined) return source;
+    const reading = readingOf?.(text);
+    if (reading?.web === 'release' || reading?.base === 'release') return undefined;
   }
   return undefined;
 }

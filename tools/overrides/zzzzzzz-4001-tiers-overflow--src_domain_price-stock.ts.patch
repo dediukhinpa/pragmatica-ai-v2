@@ -1,0 +1,53 @@
+--- src/domain/price-stock.ts
++++ src/domain/price-stock.ts
+@@ -275,6 +275,50 @@
+   return { text: cut, trimmed: true };
+ }
+ 
++/** Знак валюты в строке тиража; прочие валюты - трёхбуквенным кодом. */
++const TIER_NOTE_RUB = '₽';
++
++/** Тираж, не вошедший в `MAX_PRICE_TIERS`: порог и цена из файла. */
++export interface ExtraTier {
++  minQuantity: number;
++  price: number;
++}
++
++/**
++ * Тиражи сверх предела, записанные в описание позиции («3000 шт - 650 ₽; 5000 шт - 600 ₽»):
++ * цена из файла не теряется молча (R35). Порог по сумме заказа («от 30000 ₽ - 650 ₽») пишется
++ * словом «от», а не «шт».
++ */
++export function extraTiersNote(
++  tiers: readonly ExtraTier[],
++  currency: string,
++  basis?: 'quantity' | 'order_sum',
++): string {
++  const mark = currency === 'RUB' ? TIER_NOTE_RUB : currency;
++  return tiers
++    .map((tier) =>
++      basis === 'order_sum'
++        ? `от ${tier.minQuantity} ${mark} - ${tier.price} ${mark}`
++        : `${tier.minQuantity} шт - ${tier.price} ${mark}`,
++    )
++    .join('; ');
++}
++
++/**
++ * Описание с припиской о тиражах сверх предела. Не помещается в предел базы - режется прежнее
++ * описание, а не приписка: цена важнее.
++ */
++export function withExtraTiersNote(description: string, note: string): string {
++  if (note === '') return description;
++  const own = description.replace(SPACE_OR_CONTROL_RUN, ' ').trim();
++  if (own === '') return note;
++  const room = PRICE_DESCRIPTION_MAX_CHARS - note.length - TIERS_NOTE_SEPARATOR.length;
++  const kept = room > 0 ? own.slice(0, room).replace(CUT_SURROGATE, '').trimEnd() : '';
++  return kept === '' ? note : `${kept}${TIERS_NOTE_SEPARATOR}${note}`;
++}
++
++const TIERS_NOTE_SEPARATOR = '; ';
++
+ /** Что не удалось взять из файла: числа строк для предупреждений сотруднику. */
+ export interface StockReport {
+   /** Остаток не числом («в наличии», «>100», другая единица): остаток не взят. */

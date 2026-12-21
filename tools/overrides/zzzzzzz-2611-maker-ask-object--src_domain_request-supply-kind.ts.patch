@@ -1,0 +1,29 @@
+--- src/domain/request-supply-kind.ts
++++ src/domain/request-supply-kind.ts
+@@ -117,6 +117,11 @@
+   'так', 'все', 'всё', 'их', 'его', 'ее', 'что', 'чего', 'они', 'он', 'она',
+ ]);
+ 
++/** Объект, начинающийся со слова нанесения, - просьба о нанесении, а не об изготовителе. */
++const MAKER_NOT_OBJECT_START = new RegExp(`^${BRANDING_STEMS}`, 'u');
++/** Сколько первых слов объекта просматривается в поисках товара. */
++const MAKER_OBJECT_WORDS = 3;
++
+ /**
+  * Объекты просьбы «кто делает ...» в тексте: что именно просят сделать (остаток предложения
+  * после глагола). Просьба о нанесении («делает нанесение», «делает гравировку»), предлог или
+@@ -128,8 +133,12 @@
+   const found: string[] = [];
+   for (const match of lowered.matchAll(MAKER_ASK)) {
+     const object = (match[1] ?? '').trim();
+-    const first = object.match(WORD)?.[0] ?? '';
+-    if (first === '' || MAKER_NOT_OBJECT.has(first) || !namesProduct(first)) continue;
++    const words = object.match(WORD) ?? [];
++    const first = words[0] ?? '';
++    // Нанесение вместо товара («делает нанесение», «печатает на ...») - не просьба об изготовителе.
++    if (first === '' || MAKER_NOT_OBJECT.has(first) || MAKER_NOT_OBJECT_START.test(first)) continue;
++    // Товар - в первых словах объекта: «деревянные пеналы» (прилагательное не товар, пеналы - да).
++    if (!words.slice(0, MAKER_OBJECT_WORDS).some(namesProduct)) continue;
+     found.push(object);
+   }
+   return found;

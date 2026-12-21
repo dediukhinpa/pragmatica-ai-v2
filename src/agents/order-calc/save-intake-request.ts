@@ -13,12 +13,20 @@ import { releaseAttachments } from '../shared/attachment-release';
 import { workSubject } from '../shared/work-owner.owned';
 import { SERVICE_REQUEST_REFUSAL, isServiceRequestText } from './digest-switch';
 import { groundedFragments, groundedName, replyGrounding } from '../../reply-grounding';
-import { readEmployeeText, readRecentEmployeeMessages } from '../documents/employee-messages';
+import {
+  readEmployeeReadings,
+  readEmployeeText,
+  readRecentEmployeeMessages,
+} from '../documents/employee-messages';
 import { readAttachmentText } from '../suppliers/document-source-text';
 import {
   EMPLOYEE_MESSAGES_FOR_CRITERIA,
+  authorTextKey,
   criteriaForItem,
+  hasOtherAuthors,
+  currentRequestMessages,
   employeeGroundedText,
+  makerAskForItem,
   withoutUnsaidQuantity,
   kindGroundedName,
   kindGroundedText,
@@ -252,12 +260,30 @@ function freshMarkOf(source: IntakeSource, turnNumber: number, now: Date): strin
   return source === 'text' ? `${turnNumber}@${now.toISOString().slice(0, 10)}` : undefined;
 }
 
+/**
+ * Своя последняя заявка автора в треде (R37): в общем чате уточнение автора идёт в его заявку, а
+ * не в чужую, ставшую активной позже. Запись лежит рядом с активной заявкой, ключом автора.
+ */
+async function setAuthorRequest(
+  deps: OrderCalcDeps,
+  context: ToolContext,
+  requestId: string,
+): Promise<void> {
+  if (context.initiator.kind !== 'user') return;
+  await setActiveRequest(
+    deps,
+    authorTextKey(context.threadId, context.initiator.userId),
+    requestId,
+  );
+}
+
 /** Собрать черновик из источника: все данные проверяет и берёт код. */
 async function draftOf(
   input: SaveIntakeInput,
   deps: OrderCalcDeps,
   threadId: string,
   signal?: AbortSignal,
+  userId = '',
 ): Promise<DraftRequest> {
   if (input.source === 'text') {
     // Атрибуты - только из слов реплик сотрудника: «с логотипом», «под заказ», которых он не
@@ -265,31 +291,54 @@ async function draftOf(
     const filter = await replyGrounding(deps.state, threadId, deps.clock.now());
     // Жалобы 1, 2, 10а (18.12): признак вида (изготовить, нанесение) - только из слов
     // сотрудника, а критерии (цвет, объём, бюджет, город) код берёт из его же сообщений.
-    const messages = await readRecentEmployeeMessages(
+    // R37: в общем чате критерии берутся из слов автора заявки, слова другого автора их не
+    // затирают, не дополняют и не подтверждают. Своих слов у автора нет, а в треде есть другие
+    // авторы: критерий не подтверждён. Тред с единственным автором - слова треда, как раньше.
+    const shared = await hasOtherAuthors(deps.state, threadId, userId);
+    const own = await readRecentEmployeeMessages(
       deps.state,
-      threadId,
+      authorTextKey(threadId, userId),
       EMPLOYEE_MESSAGES_FOR_CRITERIA,
     );
+    const messages =
+      own.length > 0 || shared
+        ? own
+        : await readRecentEmployeeMessages(deps.state, threadId, EMPLOYEE_MESSAGES_FOR_CRITERIA);
+    // D19: чтение реплик из тех же записей, что и слова: автор первым, затем тред.
+    const authorReadings = await readEmployeeReadings(deps.state, authorTextKey(threadId, userId));
+    const threadReadings = await readEmployeeReadings(
+      deps.state,
+      shared ? undefined : threadId,
+    );
+    const readingOf = (message: string) => authorReadings(message) ?? threadReadings(message);
     // Основание признака вида - все слова сотрудника в треде и прочитанные им присланные файлы.
-    const said = [
-      await readEmployeeText(deps.state, threadId),
-      await readAttachmentText(deps.state, threadId),
-    ]
+    const ownText = await readEmployeeText(deps.state, authorTextKey(threadId, userId));
+    const threadText = shared ? ownText : await readEmployeeText(deps.state, threadId);
+    const attachmentText = await readAttachmentText(deps.state, threadId);
+    const said = [threadText, attachmentText].filter((part) => part !== '').join('\n');
+    // Признак вида подтверждают только реплики текущей заявки: «изготовить» из прежней заявки
+    // длинного треда вид новой не подтверждает (.82). Количество и прочие значения - по всему тексту.
+    const kindText = ownText === '' ? threadText : ownText;
+    const kindMessages = currentRequestMessages(
+      kindText === '' ? [] : kindText.split('\n'),
+      input.items.map((item) => item.name),
+    );
+    const kindSaid = [...kindMessages, attachmentText]
       .filter((part) => part !== '')
       .join('\n');
     const manager = managerTextOf(
-      kindGroundedText(groundedFragments(input.comment ?? '', filter), said),
+      kindGroundedText(groundedFragments(input.comment ?? '', filter), kindSaid),
     );
     // Дубли от модели объединяем (O24), текст менеджера уходит в требования позиций.
     const taken = normalizeIntake(
       input.items.map((item) => ({
         ...withoutUnsaidQuantity(item, said),
-        name: kindGroundedName(groundedName(item.name, filter), said),
+        name: kindGroundedName(groundedName(item.name, filter), kindSaid),
         ...(item.requirements === undefined
           ? {}
           : {
               requirements: employeeGroundedText(
-                kindGroundedText(groundedFragments(item.requirements, filter), said),
+                kindGroundedText(groundedFragments(item.requirements, filter), kindSaid),
                 said,
               ),
             }),
@@ -298,8 +347,12 @@ async function draftOf(
     );
     const names = taken.items.map((item) => item.name);
     const withCriteria = taken.items.map((item): RequestItem => {
-      const criteria = criteriaForItem(item.name, names, messages);
-      return criteria === undefined ? item : { ...item, criteria };
+      const criteria = criteriaForItem(item.name, names, messages, readingOf);
+      const withCriteriaItem = criteria === undefined ? item : { ...item, criteria };
+      // Просьба найти изготовителя («кто делает ...») - из реплик текущей заявки, не от модели.
+      return makerAskForItem(item.name, names, kindMessages, readingOf)
+        ? { ...withCriteriaItem, makerAsk: true as const }
+        : withCriteriaItem;
     });
     return {
       origin: threadId,
@@ -517,6 +570,7 @@ async function clarifyRequest(
   ];
   const excluded = rejected.map((item) => item.name);
   await setActiveRequest(deps, context.threadId, requestId);
+  await setAuthorRequest(deps, context, requestId);
   return {
     requestId,
     title: (await titledRequest(deps, requestId))?.title ?? requestId,
@@ -635,7 +689,13 @@ export const saveIntakeRequest = defineTool<
       throw new DomainError('invalid_input', SERVICE_REQUEST_REFUSAL);
     }
     if (continuesRequest(raw)) return clarifyRequest(raw, deps, context);
-    const draft = await draftOf(intakeInputOf(raw), deps, context.threadId, context.signal);
+    const draft = await draftOf(
+      intakeInputOf(raw),
+      deps,
+      context.threadId,
+      context.signal,
+      context.initiator.kind === 'user' ? context.initiator.userId : '',
+    );
     const now = deps.clock.now();
     const fresh = freshMarkOf(raw.source, context.turnNumber, now);
     const requestId = `${INTAKE_REQUEST_ID_PREFIX}${stableHash(fingerprintOf(draft, fresh))}`;
@@ -668,6 +728,7 @@ export const saveIntakeRequest = defineTool<
     await recordWorkOwner(deps.state, workSubject.order(requestId), context);
     // Следующие ходы треда подставят эту заявку сами: история requestId не хранит.
     await setActiveRequest(deps, context.threadId, requestId);
+    await setAuthorRequest(deps, context, requestId);
     // Предохранитель формы (живой прогон 18.12: модель не вызывала checkRequestCompleteness, и
     // вид в заявке оставался пустым): заявка из текста без формы получает ту, что однозначно
     // следует из названий позиций по каталогу форм. Заявки из Б24 и задач не трогаем.

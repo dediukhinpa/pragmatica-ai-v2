@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { MemoryIntakeStore, MemoryWorkflowStateStore } from '@business-ai/adapters';
 import type { AgentRuntime, ChatEvent, Clock } from '@business-ai/core';
 import {
@@ -11,6 +11,10 @@ import {
   resetSiteIncoming,
 } from '../../src/site-files-first';
 import { RecordingChannel, buildPump, messageEvent, recordingRuntime } from './chat-support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * Подпись того же сообщения (.70): платформенный насос склеивает не больше трёх событий в ход,

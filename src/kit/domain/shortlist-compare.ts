@@ -1,7 +1,20 @@
 import type { MarketPriceSample } from './market-price';
 import { REQUEST_ITEM_REQUIREMENTS_MAX_CHARS } from './models';
-import { shownPricesOf, webPricesOf, type ShortlistEntry } from './shortlist';
-import { groupByLocation, prioritizeByLocation } from './shortlist-location';
+import {
+  VERDICT_RANK_CONFIRMED,
+  VERDICT_RANK_CONTRADICTS,
+  VERDICT_RANK_SAME_UNSURE,
+  VERDICT_RANK_SIMILAR,
+  VERDICT_RANK_UNKNOWN,
+  fileOriginRank,
+  isShownVerdict,
+  shownPricesOf,
+  verdictRankOf,
+  webPricesOf,
+  type ShortlistEntry,
+  type ShortlistVerdict,
+} from './shortlist';
+import { groupByLocation, locationIndexOf, prioritizeByLocation } from './shortlist-location';
 import {
   SUPPLIER_KIND_GROUPS,
   isCombinedSupplyKind,
@@ -195,7 +208,10 @@ function minorDataCount(entry: ShortlistEntry): number {
  * Без единой цены - в конце. Равные остаются в исходном порядке (сортировка устойчива): им
  * предшествует ярусное ранжирование слияния.
  */
-export function compareByCriteria(entries: readonly ShortlistEntry[]): ShortlistEntry[] {
+export function compareByCriteria(
+  entries: readonly ShortlistEntry[],
+  locations: readonly string[] = [],
+): ShortlistEntry[] {
   const prices = priceIndexes(entries);
   const coverage = new Map(entries.map((entry) => [entry.supplierId, priceCoverageOf(entry)]));
   const days = new Map(
@@ -203,16 +219,46 @@ export function compareByCriteria(entries: readonly ShortlistEntry[]): Shortlist
   );
   const coveredOf = (entry: ShortlistEntry): PriceCoverage =>
     coverage.get(entry.supplierId) ?? { covered: 0, exact: 0 };
-  return [...entries].sort(
+  // Без точной цены и без подтверждённой категории («похожий» товар, голая карточка) - ниже:
+  // карточка с точной категорией выше случайного совпадения слова в строке прайса (D5).
+  const weak = (entry: ShortlistEntry): number => {
+    const tier = shortlistTierOf(entry);
+    if (tier === SHORTLIST_TIERS.weakSubject) return 2;
+    return tier === SHORTLIST_TIERS.approximate || tier === SHORTLIST_TIERS.none ? 1 : 0;
+  };
+  // E17: места по порядку модели считаются здесь, по всему набору: пул, показ и «ещё 10» идут
+  // через эту функцию и получают один и тот же порядок.
+  const stamped = stampModelPlaces(
+    entries,
+    locations.length === 0 ? undefined : (entry) => locationIndexOf(entry, locations),
+  );
+  return stamped.sort(
     (a, b) =>
+      fileOriginRank(a) - fileOriginRank(b) ||
+      weak(a) - weak(b) ||
       coveredOf(b).covered - coveredOf(a).covered ||
       coveredOf(b).exact - coveredOf(a).exact ||
       ascendingKnownFirst(prices.get(a.supplierId), prices.get(b.supplierId)) ||
+      groupRank(a) - groupRank(b) ||
       Number(hasContactsOf(b)) - Number(hasContactsOf(a)) ||
       minorDataCount(b) - minorDataCount(a) ||
       ascendingKnownFirst(days.get(a.supplierId), days.get(b.supplierId)) ||
       ascendingKnownFirst(negated(ratingValue(a)), negated(ratingValue(b))),
   );
+}
+
+/** Слов группы в строке «по какой группе найден» (после двоеточия), которые показываются. */
+const GROUP_WORDS_CAP = 8;
+
+/**
+ * Место карточки, найденной только по товарной группе: чем больше слов группы названо в её
+ * категориях («брелоки, шармы»), тем она ближе к запросу; найденные по товару идут раньше всех.
+ */
+function groupRank(entry: Pick<ShortlistEntry, 'cardGroup'>): number {
+  if (entry.cardGroup === undefined) return 0;
+  const words = entry.cardGroup.split(': ')[1]?.split(', ') ?? [];
+  const named = words.filter((word) => word !== '…').length;
+  return 1 + GROUP_WORDS_CAP - Math.min(named, GROUP_WORDS_CAP);
 }
 
 /**
@@ -286,37 +332,134 @@ export function sourceRankOf(entry: Pick<ShortlistEntry, 'sources'>): SourceRank
   return entry.sources.includes('telegram') ? SOURCE_RANKS.channel : SOURCE_RANKS.web;
 }
 
-/** Ранг точности «что-то неизвестно»: его получает находка, у которой оценки точности нет. */
-const ACCURACY_UNKNOWN_RANK = 1;
-/** Ранг точности «конфликт с критериями запроса». */
-const ACCURACY_CONFLICT_RANK = 2;
-/** Шаг полосы расхождения объёма (доля нужного): 5 % и менее - одна полоса. */
-const ACCURACY_GAP_STEP = 0.05;
-/** Число полос расхождения; дальше все находки в одной (самой дальней) полосе. */
-const ACCURACY_GAP_BANDS = 20;
+/** Вес полосы точности в ключе: тонкий ключ (внутри полосы) всегда меньше шага. */
+export const PRECISION_BAND_STEP = 1000;
+/**
+ * Полосы точности (D17, D30), считаются ТОЛЬКО по вердикту модели (.83, E1): подтверждённое
+ * тот же, тот же или похожий без противоречий (`similar`; `unchecked` остался для подписей),
+ * противоречие названному признаку (`conflict`), модель не смогла определить (`unknown`).
+ */
+export const PRECISION_BANDS = {
+  exact: 0,
+  similar: 1,
+  unchecked: 2,
+  conflict: 3,
+  unknown: 4,
+} as const;
+
+/** Поле строки, по которому считается полоса точности (у голых фактов места его нет). */
+type PrecisionFields = {
+  verdict?: ShortlistVerdict | undefined;
+  /** Сквозное место по порядку модели (E17), считает `stampModelPlaces`; нет - порядок по рангу. */
+  modelPlace?: number | undefined;
+};
+
+/** Строку можно показывать: не `foreign` либо её назвал сам сотрудник (E10). */
+export function isShownByVerdict(
+  entry: PrecisionFields & { namedByManager?: true | undefined },
+): boolean {
+  return entry.namedByManager === true || isShownVerdict(entry);
+}
+
+/** Подходит по предмету (R16): ранг 0-3, то есть `same` или `similar`. */
+export function isSubjectByVerdict(entry: PrecisionFields): boolean {
+  return verdictRankOf(entry) <= VERDICT_RANK_CONTRADICTS;
+}
 
 /**
- * Первый ключ порядка шорт-листа (D5, 19.12): точность по критериям запроса. Меньше - точнее.
- * Конфликт объёма делится на полосы по расхождению: ближайший объём выше дальнего. Находки без
- * оценки (критериев в запросе нет) равны между собой: порядок прежний.
+ * Полоса точности (D17, ключ 1) по рангу вердикта: 0 - тот же, признаки подтверждены; 1 - тот
+ * же с неуказанным признаком или похожий; 3 - противоречие названному признаку; 4 - модель не
+ * смогла определить. Город и вид полосу не меняют (город - ключ 2, вид - ключ 3).
  */
-export function accuracyKeyOf(entry: {
-  accuracy?: number | undefined;
-  accuracyGap?: number | undefined;
-  definitionConfirmed?: boolean | undefined;
-}): number {
-  const rank = entry.accuracy ?? ACCURACY_UNKNOWN_RANK;
-  // Подтверждены предмет и редкое определение позиции (D12): место сразу после «точно по всем
-  // критериям» (ключ 0) и перед «неизвестно». Строка с ценой, где критерии подтверждены точно,
-  // остаётся выше; конфликт и прежний порядок без этого признака не меняются.
-  if (entry.definitionConfirmed === true && rank === ACCURACY_UNKNOWN_RANK) {
-    return ACCURACY_UNKNOWN_RANK * (ACCURACY_GAP_BANDS + 1) - 1;
+export function precisionBandOf(entry: PrecisionFields): number {
+  const rank = verdictRankOf(entry);
+  if (rank === VERDICT_RANK_CONFIRMED) return PRECISION_BANDS.exact;
+  if (rank === VERDICT_RANK_SAME_UNSURE || rank === VERDICT_RANK_SIMILAR) {
+    return PRECISION_BANDS.similar;
   }
-  const band =
-    rank >= ACCURACY_CONFLICT_RANK && entry.accuracyGap !== undefined
-      ? Math.min(Math.floor(entry.accuracyGap / ACCURACY_GAP_STEP), ACCURACY_GAP_BANDS)
-      : 0;
-  return rank * (ACCURACY_GAP_BANDS + 1) + band;
+  return rank === VERDICT_RANK_CONTRADICTS ? PRECISION_BANDS.conflict : PRECISION_BANDS.unknown;
+}
+
+/**
+ * Первый ключ порядка шорт-листа (D5, 19.12; D17, 20.12; .83, E1): полоса по вердикту, внутри
+ * неё «тот же» выше «похожего». Меньше - точнее.
+ */
+export function accuracyKeyOf(entry: PrecisionFields): number {
+  // .83, E17: место по порядку модели есть только у рангов 0-3 и меньше любого ключа полосы
+  // `unknown`; без него (нет ответа оценки или сбой) - запасной путь по рангу.
+  return entry.modelPlace ?? rankKeyOf(entry);
+}
+
+/** Запасной ключ порядка: полоса ранга вердикта, внутри неё «тот же» выше «похожего». */
+function rankKeyOf(entry: PrecisionFields): number {
+  const fine = verdictRankOf(entry) === VERDICT_RANK_SIMILAR ? 1 : 0;
+  return precisionBandOf(entry) * PRECISION_BAND_STEP + fine;
+}
+
+/**
+ * Места по порядку модели (E17). Строки рангов 0-3 с `modelOrder` идут внутри пачки
+ * (`modelBatch`) в порядке модели; пачки между собой - по лучшему рангу строки в пачке; строки
+ * без места - по рангу. `unknown` и `foreign` мест не получают: `unknown` всегда ниже, `foreign`
+ * не показывается. Ни у одной строки места модели нет - возвращается тот же порядок без мест.
+ * Расчёт повторяемый: старое `modelPlace` отбрасывается и считается заново по всему набору.
+ */
+export function stampModelPlaces<T extends PrecisionFields & {
+  modelOrder?: number | undefined;
+  modelBatch?: number | undefined;
+}>(
+  entries: readonly T[],
+  /** Номер локации строки: поставщики названных городов - первой группой (меньше - раньше). */
+  locationOf?: ((entry: T) => number) | undefined,
+): T[] {
+  const clean = entries.map((entry) => {
+    if (entry.modelPlace === undefined) return entry;
+    const { modelPlace: _drop, ...rest } = entry;
+    return rest as T;
+  });
+  const hasOrder = clean.some(
+    (entry) => entry.modelOrder !== undefined && verdictRankOf(entry) < VERDICT_RANK_UNKNOWN,
+  );
+  if (!hasOrder) return clean;
+  const batchBest = new Map<number, number>();
+  for (const entry of clean) {
+    if (entry.modelOrder === undefined || verdictRankOf(entry) >= VERDICT_RANK_UNKNOWN) continue;
+    const batch = entry.modelBatch ?? 0;
+    batchBest.set(batch, Math.min(batchBest.get(batch) ?? Infinity, rankKeyOf(entry)));
+  }
+  const shownAt = clean
+    .map((entry, at) => ({ entry, at }))
+    .filter(({ entry }) => verdictRankOf(entry) < VERDICT_RANK_UNKNOWN);
+  // Город названный сотрудником - жёсткое правило: первым ключом идёт группа локации, порядок
+  // модели действует внутри каждой группы (E17).
+  const groupOf = (entry: T): number => (locationOf === undefined ? 0 : locationOf(entry));
+  const sortKey = ({ entry }: { entry: T }): number[] =>
+    entry.modelOrder === undefined
+      ? [groupOf(entry), rankKeyOf(entry), Infinity, Infinity]
+      : [
+          groupOf(entry),
+          batchBest.get(entry.modelBatch ?? 0) ?? 0,
+          entry.modelBatch ?? 0,
+          entry.modelOrder,
+        ];
+  const sorted = [...shownAt].sort((a, b) => {
+    const ka = sortKey(a);
+    const kb = sortKey(b);
+    for (let i = 0; i < ka.length; i += 1) {
+      const diff = (ka[i] ?? 0) === (kb[i] ?? 0) ? 0 : (ka[i] ?? 0) < (kb[i] ?? 0) ? -1 : 1;
+      if (diff !== 0) return diff;
+    }
+    return a.at - b.at;
+  });
+  const place = new Map(sorted.map(({ at }, index) => [at, index]));
+  return clean.map((entry, at) =>
+    place.has(at) ? ({ ...entry, modelPlace: place.get(at) } as T) : entry,
+  );
+}
+
+/** Минимальная полоса точности ключа: вид не тот не даёт полосы выше `band` (D17). */
+export function capPrecisionKey(key: number, band: number): number {
+  // Поднятый в более низкую полосу встаёт в её конец: тонкий ключ родной полосы к нему не относится.
+  return key < band * PRECISION_BAND_STEP ? (band + 1) * PRECISION_BAND_STEP - 1 : key;
 }
 
 /** Ключи точности строк по возрастанию, без повторов. */
@@ -350,7 +493,15 @@ export const SHORTLIST_TIERS = {
   approximate: 2,
   webExact: 3,
   baseExact: 4,
+  // Категория карточки называет предмет, точной цены нет: между точной ценой и «похожим».
+  // Число - только метка, порядок ярусов задаёт список в `selectByTiers`.
+  categoryOnly: 5,
+  // Все цены - от строк, где предмет заявки назван лишь прилагательным («подвесной фонарь» при
+  // «подвесы»): после всех прочих, в том числе карточек по товарной группе.
+  weakSubject: 0,
 } as const;
+/** Метка причины строки, где предмет заявки назван только прилагательным (ставит код). */
+export const ADJECTIVE_SUBJECT_MARK = 'только прилагательное';
 export type ShortlistTier = (typeof SHORTLIST_TIERS)[keyof typeof SHORTLIST_TIERS];
 
 /** Точная ли цена в смысле яруса: не помечена приблизительной (`approximate`/`similar`). */
@@ -360,13 +511,31 @@ function isTierExact(price: MarketPriceSample): boolean {
 
 /** Ярус кандидата по его ценам и источнику. */
 export function shortlistTierOf(
-  entry: Pick<ShortlistEntry, 'sources' | 'prices' | 'webPrice' | 'webPrices'>,
+  entry: Pick<
+    ShortlistEntry,
+    'sources' | 'prices' | 'webPrice' | 'webPrices' | 'categoryConfirmed'
+  >,
 ): ShortlistTier {
   const base = entry.prices ?? [];
   const web = webPricesOf(entry);
   if (!isWebOnlyEntry(entry) && base.some(isTierExact)) return SHORTLIST_TIERS.baseExact;
   if (web.some(isTierExact)) return SHORTLIST_TIERS.webExact;
+  // .83: предмет решает вердикт модели (ранг), ярус - только про цену. Категория карточки и
+  // слова цены («только прилагательное») «подтвердить предмет» больше не могут.
   return base.length + web.length > 0 ? SHORTLIST_TIERS.approximate : SHORTLIST_TIERS.none;
+}
+
+/**
+ * Полосы пригодности товара. С .83 предмет решает вердикт модели (ключ `accuracyKeyOf`), поэтому
+ * полоса одна: категория карточки, находка по группе и слова цены порядок по предмету не задают.
+ * Цена и ярус идут после города, вида и источника (E1, ключ 5).
+ */
+export const FIT_BANDS = { exactPrice: 0 } as const;
+export const FIT_BAND_ORDER: readonly number[] = Object.values(FIT_BANDS);
+
+/** Полоса пригодности кандидата: единственная (см. `FIT_BANDS`). */
+export function fitBandOf(_entry?: unknown): number {
+  return FIT_BANDS.exactPrice;
 }
 
 /**
@@ -395,8 +564,10 @@ export function selectByTiers(
   const tiers = [
     SHORTLIST_TIERS.baseExact,
     SHORTLIST_TIERS.webExact,
+    SHORTLIST_TIERS.categoryOnly,
     SHORTLIST_TIERS.approximate,
     SHORTLIST_TIERS.none,
+    SHORTLIST_TIERS.weakSubject,
   ];
   // Подозрительные записи («от N» за услугу) идут отдельной группой после всех ярусов:
   // места достаются им, только если иначе список короче нужного.
@@ -487,13 +658,26 @@ export interface ShortlistPlan {
   byAccuracy?: ShortlistPlan[] | undefined;
 }
 
+/**
+ * Группа вида строки. Пустой вид карточки - «не знаем», а не «не тот»: если категория карточки
+ * называет предмет заявки (`categoryConfirmed`), вид её не отсеивает и не отодвигает в хвост за
+ * поставщиками другого вида (пределом длины списка она терялась). Прочие без вида - как раньше.
+ */
+function kindGroupOfEntry(
+  entry: Pick<ShortlistEntry, 'kinds' | 'categoryConfirmed'>,
+  wanted: RequestSupplyKind | undefined,
+): SupplierKindGroup {
+  if ((entry.kinds ?? []).length === 0 && entry.categoryConfirmed === true) return 'match';
+  return supplierKindGroupOf(entry.kinds, wanted);
+}
+
 /** Строки группы видов `group` в прежнем порядке. */
 function inKindGroup(
   entries: readonly ShortlistEntry[],
   group: SupplierKindGroup,
   wanted: RequestSupplyKind | undefined,
 ): ShortlistEntry[] {
-  return entries.filter((entry) => supplierKindGroupOf(entry.kinds, wanted) === group);
+  return entries.filter((entry) => kindGroupOfEntry(entry, wanted) === group);
 }
 
 /**
@@ -537,6 +721,8 @@ export function planShortlist(
   supplyKind?: RequestSupplyKind | undefined,
 ): ShortlistPlan {
   const checked = byRule.filter((entry) => entry.goodsUnchecked !== true);
+  // `unknown` (ключ полосы 4000) идёт в последней корзине и занимает только места, которых не
+  // хватило рангам 0-3 (E1); `foreign` в план не входит (`orderShortlistByRule`).
   const keys = accuracyKeysOf(checked);
   if (keys.length <= 1) return planOneAccuracy(byRule, limit, locations, poolSize, supplyKind);
   // Подозрительные «цены от» судятся по всему пулу, а не по корзине.
@@ -584,8 +770,14 @@ function planOneAccuracy(
   const demoted = knownDemoted ?? suspiciousFromPriceIds(byRule);
   // Вид важнее города: поставщик нужного вида из другого города выше поставщика другого вида
   // из названного; внутри группы вида - прежний приоритет локации.
-  const groups = groupByKind(base, supplyKind, limit).flatMap((group) =>
-    groupByLocation(group, locations),
+  // Полоса пригодности товара - выше вида и города: точная категория из другого города стоит выше
+  // карточки, найденной лишь по товарной группе из названного (приёмка .82, D2).
+  const groups = FIT_BAND_ORDER.flatMap((band) =>
+    groupByKind(
+      base.filter((entry) => fitBandOf(entry) === band),
+      supplyKind,
+      limit,
+    ).flatMap((group) => groupByLocation(group, locations)),
   );
   return {
     baseSelection: selectByTiersGrouped(groups, limit, poolSize, demoted),
@@ -629,9 +821,12 @@ function arrangeSources(
 ): ShortlistEntry[] {
   return SOURCE_RANK_ORDER.flatMap((rank) => {
     const own = entries.filter((entry) => sourceRankOf(entry) === rank);
-    return SUPPLIER_KIND_GROUPS.flatMap((group) =>
-      prioritizeByLocation(inKindGroup(own, group, supplyKind), locations),
-    );
+    return FIT_BAND_ORDER.flatMap((band) => {
+      const inBand = own.filter((entry) => fitBandOf(entry) === band);
+      return SUPPLIER_KIND_GROUPS.flatMap((group) =>
+        prioritizeByLocation(inKindGroup(inBand, group, supplyKind), locations),
+      );
+    });
   });
 }
 
@@ -709,7 +904,8 @@ export function orderShortlistByRule(
   poolSize: number = SHORTLIST_COMPARE_POOL,
   supplyKind?: RequestSupplyKind | undefined,
 ): ShortlistEntry[] {
-  const byRule = compareByCriteria(pool);
+  // `foreign` не показывается и не считается (E1): отсев до плана, как и в слиянии пула.
+  const byRule = compareByCriteria(pool.filter(isShownByVerdict), locations);
   const plan = planShortlist(byRule, limit, locations, poolSize, supplyKind);
   return arrangeShortlist(plan, byRule, limit, locations);
 }
@@ -877,8 +1073,10 @@ function siteOf(entry: ShortlistEntry): string | undefined {
 const PRICE_TIER_LABELS: Readonly<Record<ShortlistTier, CompareFactsCandidate['priceTier']>> = {
   [SHORTLIST_TIERS.baseExact]: 'base_exact',
   [SHORTLIST_TIERS.webExact]: 'web_exact',
+  [SHORTLIST_TIERS.categoryOnly]: 'no_price',
   [SHORTLIST_TIERS.approximate]: 'analog_only',
   [SHORTLIST_TIERS.none]: 'no_price',
+  [SHORTLIST_TIERS.weakSubject]: 'analog_only',
 };
 
 /** Факты для модели и соответствие кодов `c1..cN` поставщикам шорт-листа. */

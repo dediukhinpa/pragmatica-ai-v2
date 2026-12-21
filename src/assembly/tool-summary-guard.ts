@@ -14,6 +14,12 @@ import { workbookOfThread } from './model-failure-salvage';
 import { openDirectTurn, setExcuseMatcher } from './direct-tool-call';
 import { clearDuplicateRetry, markDuplicateRetry } from '../shortlist-reshow';
 import { lastSendOf, transferTallyOf } from './site-budget-guard';
+import {
+  REFINE_FAIL_TEXT,
+  REFINE_FAMILY_ID,
+  clearRefineRetry,
+  markRefineRetry,
+} from './refine-rebuild';
 
 /**
  * Страховка от итога инструмента без вызова инструмента (patch-154), для всех агентов.
@@ -74,6 +80,8 @@ export interface ToolSummaryFamily {
   onlyWithTools?: boolean | undefined;
   /** Системный блок повтора: что вызвать. */
   forceText: string;
+  /** Сколько повторов даётся до честного отказа (нет поля - `RETRY_LIMIT`). */
+  retryLimit?: number | undefined;
   /** Сотруднику, если и повтор без вызова. */
   failText: string;
   /**
@@ -230,6 +238,22 @@ export const TOOL_SUMMARY_FAMILIES: readonly ToolSummaryFamily[] = [
       'вызови findSuppliersForBase по реплике сотрудника; ответы из истории не пересказывай.',
     failText:
       'Не получилось выполнить поиск поставщиков для базы. Повторите, пожалуйста, запрос.',
+  },
+  {
+    // .82 (S6.3): код прочитал реплику как уточнение текущей заявки (справка «пересобери
+    // подбор»), а модель позвала посторонний инструмент и пересказала старый список. Признаков
+    // по тексту нет: обязательность задаёт `required` (свежее уточнение). Повтор один: первым
+    // ход отдаётся коду (пересбор вызовами инструментов), без прямого вызова - принуждением.
+    id: REFINE_FAMILY_ID,
+    tools: ['buildShortlist'],
+    patterns: [],
+    retryLimit: 1,
+    forceText:
+      'Прошлый ответ этого хода НЕ показан сотруднику: сотрудник уточнил ТЕКУЩУЮ заявку, а ' +
+      'подбор не пересобран (buildShortlist не вызывался). Поиск файлов диска пересбор не ' +
+      'заменяет. Сейчас вызови поиск по заявке из справки и buildShortlist по её requestId, ' +
+      'покажи НОВЫЙ список; прежний список не пересказывай.',
+    failText: REFINE_FAIL_TEXT,
   },
   {
     id: 'shortlist',
@@ -872,14 +896,22 @@ async function* guardedStream(
   let required: ToolSummaryFamily | undefined;
   // Просьба о подборе: текст держится до первого вызова инструмента или `done`, чтобы черновик
   // отговорки (бой 17.12: «список выше» перед настоящим списком) не ушёл сотруднику дельтами.
-  let holding = current.enabled && isStandalonePickRequest(normalized(input));
+  // Ход по уточнению заявки (S6.3): текст держится до вызова buildShortlist, чтобы пересказ
+  // старого списка после постороннего инструмента не ушёл сотруднику дельтами.
+  const refineTurn =
+    current.enabled && (await requiredFamily(spec, threadId))?.id === REFINE_FAMILY_ID;
+  let holding = current.enabled && (isStandalonePickRequest(normalized(input)) || refineTurn);
   let held: AgentEvent[] = [];
   for await (const event of open(firstOptions(options, input))) {
     if (holding && event.type === 'text_delta') {
       held.push(event);
       continue;
     }
-    if (holding && event.type === 'tool_start') {
+    if (
+      holding &&
+      event.type === 'tool_start' &&
+      (!refineTurn || event.name === 'buildShortlist')
+    ) {
       holding = false;
       yield* held;
       held = [];
@@ -905,7 +937,8 @@ async function* guardedStream(
   const factBlock = await facts(noHistory);
   const holdOnRetry = isStandalonePickRequest(normalized(input));
   try {
-    for (let retry = 1; retry <= RETRY_LIMIT; retry += 1) {
+    const limit = family.retryLimit ?? RETRY_LIMIT;
+    for (let retry = 1; retry <= limit; retry += 1) {
       let failed = false;
       let retryHeld: AgentEvent[] = [];
       let retryHolding = holdOnRetry;
@@ -913,6 +946,10 @@ async function* guardedStream(
       if (family.id === DUPLICATE_FAMILY_ID && retry === 1) {
         // Показ кодом - только первым повтором; следующий (если нет текста) идёт через модель.
         markDuplicateRetry(threadId);
+        await prepare(forced);
+      } else if (family.id === REFINE_FAMILY_ID && retry === 1) {
+        // Пересбор кодом - единственным повтором; без прямого вызова ход идёт через модель.
+        markRefineRetry(threadId);
         await prepare(forced);
       } else {
         clearDuplicateRetry(threadId);
@@ -930,7 +967,7 @@ async function* guardedStream(
         if (event.type === 'done' && retryFailed(event.result, threadId, family, onTopic)) {
           emit(family, retry + 1);
           failed = true;
-          if (retry === RETRY_LIMIT || !hasTimeForRetry(options)) {
+          if (retry === limit || !hasTimeForRetry(options)) {
             const output = failTextOf(family, onTopic);
             yield { type: 'done', result: { ...event.result, output } };
             return;
@@ -948,6 +985,7 @@ async function* guardedStream(
     }
   } finally {
     clearDuplicateRetry(threadId);
+    clearRefineRetry(threadId);
   }
 }
 
@@ -979,10 +1017,13 @@ function install(): void {
     const noHistory = dropHistoryOnRetry(family, threadId, input);
     const factBlock = await factsBlock(this, threadId, input, noHistory);
     try {
-      for (let attempt = 1; attempt <= RETRY_LIMIT; attempt += 1) {
+      for (let attempt = 1; attempt <= (family.retryLimit ?? RETRY_LIMIT); attempt += 1) {
         const forced = forcedOptions(options, family, factBlock, noHistory);
         if (family.id === DUPLICATE_FAMILY_ID && attempt === 1) {
           markDuplicateRetry(threadId);
+          await openDirectTurn(this, spec, threadId, forced);
+        } else if (family.id === REFINE_FAMILY_ID && attempt === 1) {
+          markRefineRetry(threadId);
           await openDirectTurn(this, spec, threadId, forced);
         } else {
           clearDuplicateRetry(threadId);
@@ -994,6 +1035,7 @@ function install(): void {
       }
     } finally {
       clearDuplicateRetry(threadId);
+      clearRefineRetry(threadId);
     }
     return { ...retry, output: failTextOf(family, onTopic) };
   };

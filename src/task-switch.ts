@@ -19,6 +19,8 @@
  */
 
 import { isServiceRequestText } from './agents/order-calc/digest-switch';
+import type { IncomingReading } from './incoming-reading';
+import { parsePlaceRequest } from './ru-places';
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -88,6 +90,8 @@ export interface ClassifyInput {
   awaitingAnswer?: boolean;
   /** Служебные слова бота (его объекты: «книга», «шаблон»), не являющиеся предметом. */
   ignoreWords?: RegExp;
+  /** Проверенное чтение реплики моделью (D19); нет - словарные правила (запасной путь). */
+  reading?: IncomingReading;
 }
 
 /** Нормализация: регистр, «ё», знаки препинания - пробелы. */
@@ -126,6 +130,42 @@ const SERVICE_WORDS = new RegExp(
       'сколько', 'стои\\p{L}*', 'цен\\p{L}*', 'срок\\p{L}*', 'почему', 'зачем', 'можно',
       'можете', 'сможете', 'будет', 'будут', 'когда', 'какой', 'какие', 'какая',
       'переключ\\p{L}*', 'бросай\\p{L}*', 'забуд\\p{L}*', 'отлож\\p{L}*', 'работ\\p{L}*',
+      // .82 (R5, R6): слова о способе и месте поиска («ищи через интернет», «другие регионы не
+      // нужны», «нет, до 800») говорят, КАК искать, а не ЧТО: предмета в них нет. Только точные
+      // формы слов: маска вроде «наш*» съела бы товар («нашивки»), «город*» - «городки».
+      'ищи', 'ищите', 'искать', 'поиск', 'поиска', 'поиске', 'поиском', 'интернет', 'интернета',
+      'интернете', 'интернету', 'интернетом', 'инете', 'сеть', 'онлайн', 'веб', 'сайт', 'сайта',
+      'сайте', 'сайты', 'сайтов', 'сайтах', 'только', 'именно', 'исключительно', 'через', 'регион',
+      'региона', 'регионе', 'регионы', 'регионов', 'регионах', 'город', 'города', 'городе',
+      'городов', 'городах', 'область', 'области', 'областей', 'нет', 'да', 'ага', 'угу', 'нужен',
+      'мне', 'акцент', 'акцентом', 'акцента', 'смотри', 'смотрите', 'смотреть', 'проверь',
+      'проверьте', 'учитывай', 'учитывайте', 'учитывать', 'предлагаешь', 'предлагаете',
+      'предлагай', 'предлагайте', 'предлагать', 'предлагаю', 'предложи', 'предложите', 'гугл',
+      'гугле', 'гугла', 'яндекс', 'яндексе', 'яндекса', 'google', 'web', 'наш', 'наша', 'наше',
+      'наши', 'нашей', 'нашу', 'нашего', 'нашим', 'нашем', 'место', 'места', 'мест', 'месте',
+      'россии', 'россия', 'россию', 'любой', 'любом', 'любого', 'любая', 'любые', 'любых',
+      'любое', 'лишь', 'строго',
+      // R29, R30: слова о ВИДЕ поставщика («кто делает по индивидуальному дизайну, а не продаёт
+      // готовые») и об источнике («в нашей базе, в 1С») - не предмет заявки.
+      'кто', 'делает', 'делают', 'продает', 'продают', 'готовые', 'готовых', 'готовый',
+      'готовое', 'склад', 'склада', 'складе', 'со', 'нам', 'наличии', 'серийные', 'серийных',
+      'серийный',
+      'индивидуальный', 'индивидуальному', 'индивидуальные', 'индивидуальным', 'индивидуальной',
+      'дизайн', 'дизайну', 'дизайна', 'дизайном', 'например', 'начнем', 'начни', 'начать',
+      // .82 (R29): реплика только о ВИДЕ поставщика («изготовители под заказ, готовые не
+      // предлагай»): слова вида, места, источника и просьбы - предмета в ней нет. Основы слов
+      // вида: изготовитель/изготавливает, производит, выпускает, дилер, посредник, опт.
+      'изготов\\p{L}*', 'изготавл\\p{L}*', 'изготовл\\p{L}*', 'производ\\p{L}*',
+      'выпуска\\p{L}*', 'дилер\\p{L}*', 'дистрибьютор\\p{L}*',
+      'посредник\\p{L}*', 'перепродав\\p{L}*', 'опт', 'оптом', 'оптов\\p{L}*', 'напрямую',
+      'тех', 'те', 'тем', 'кого', 'кому', 'которые', 'которых', 'готов\\p{L}*', 'наличие',
+      'наличия', 'наличием', 'складск\\p{L}*', 'серийн\\p{L}*', 'мелкосерийн\\p{L}*',
+      'штучн\\p{L}*', 'единичн\\p{L}*', 'индивидуальн\\p{L}*', 'эксклюзивн\\p{L}*',
+      'продава\\p{L}*', 'торгуют', 'торгует',
+      // Ревью 2 (R16, R29): реплика о способе поиска и виде поставщика остаётся продолжением
+      // текущей заявки: «посмотри по сайтам», «по нашему эскизу», «кто произведёт под нас».
+      'посмотр\\p{L}*', 'сайтам', 'сайтами', 'нашему', 'эскиз\\p{L}*', 'произвед\\p{L}*',
+      'того', 'нас', 'перекуп\\p{L}*', 'реселлер\\p{L}*', 'интересу\\p{L}*',
     ].join('|') +
     ')$',
   'u',
@@ -149,8 +189,11 @@ const WEAK_FORM_WORDS =
 const QUESTION_START = /^(?:почему|зачем|как\p{L}*|что|где|когда|сколько|можно|можете|ли)$/u;
 
 /** Явная смена: «новая задача», «другая задача», «переключись», «забудь», «брось». */
-const STRONG_NEW_MARKER =
-  /(?<!\p{L})(?:(?:нов|друг)\p{L}* задач\p{L}*|переключ\p{L}*|забудь|брось|бросай)(?!\p{L})/u;
+const STRONG_NEW_MARKER = new RegExp(
+  String.raw`(?<!\p{L})(?:(?:нов|друг)\p{L}* (?:задач|заявк)\p{L}*|переключ\p{L}*|забудь|брось` +
+    String.raw`|бросай)(?!\p{L})`,
+  'u',
+);
 /** Слабый признак смены: сам по себе ничего не решает, лишь усиливает наличие нового предмета. */
 const WEAK_NEW_MARKER =
   /(?<!\p{L})(?:теперь|отдельно|отдельн\p{L}*|другое|другой|другую|вместо)(?!\p{L})/u;
@@ -177,15 +220,45 @@ function stemsMatch(a: string, b: string): boolean {
 }
 
 /** Сколько основ первой группы есть во второй. */
-function overlapCount(a: readonly string[], b: readonly string[]): number {
+export function overlapCount(a: readonly string[], b: readonly string[]): number {
   return a.filter((stem) => b.some((other) => stemsMatch(stem, other))).length;
+}
+
+/** Слова, после которых называют место («в Казани», «только Омск», «нужен Екатеринбург»). */
+const PLACE_PREPOSITIONS = new Set([
+  'в', 'во', 'из', 'по', 'для', 'около', 'под', 'именно', 'только', 'лишь', 'исключительно',
+  'нужен', 'нужно', 'нужна', 'нужны',
+]);
+/** Сколько слов подряд бывает в названии города («нижний новгород»). */
+const PLACE_WORDS_MAX = 3;
+
+/**
+ * Индексы слов-городов: слова после предлога, которые справочник мест признаёт городом. Город
+ * называет место поиска, а не предмет задачи (R5: «мне нужно в Екатеринбурге» - уточнение).
+ */
+function cityWordIndexes(words: readonly string[]): Set<number> {
+  const found = new Set<number>();
+  for (let at = 0; at < words.length; at += 1) {
+    if (!PLACE_PREPOSITIONS.has(words[at] ?? '')) continue;
+    for (let count = Math.min(PLACE_WORDS_MAX, words.length - at - 1); count >= 1; count -= 1) {
+      const parsed = parsePlaceRequest(words.slice(at + 1, at + 1 + count).join(' '));
+      if (parsed.kind === 'target' && parsed.target.cities.length > 0) {
+        for (let index = at + 1; index <= at + count; index += 1) found.add(index);
+        break;
+      }
+    }
+  }
+  return found;
 }
 
 /** Предмет реплики: слова без цифр, служебных слов и слов бота; пустой предмет - `null`. */
 export function subjectOf(text: string, ignoreWords?: RegExp): TaskSubject | null {
   const seen = new Set<string>();
   const words: string[] = [];
-  for (const word of wordsOf(text)) {
+  const all = wordsOf(text);
+  const cityWords = cityWordIndexes(all);
+  for (const [index, word] of all.entries()) {
+    if (cityWords.has(index)) continue;
     if (word.length < MIN_WORD_LENGTH || /\d/u.test(word)) continue;
     if (SERVICE_WORDS.test(word) || ignoreWords?.test(word) === true) continue;
     const stem = stemOf(word);
@@ -198,6 +271,19 @@ export function subjectOf(text: string, ignoreWords?: RegExp): TaskSubject | nul
     label: words.slice(0, SUBJECT_LABEL_WORDS_MAX).join(' '),
     stems: words.map(stemOf).slice(0, SUBJECT_STEMS_MAX),
   };
+}
+
+/** Предмет по цитате товара: те же основы слов, что у доски задач. */
+export function subjectOfProduct(product: string): TaskSubject {
+  const subject = subjectOf(product);
+  if (subject !== null) return subject;
+  const words = product
+    .normalize('NFKC')
+    .toLowerCase()
+    .replaceAll('ё', 'е')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word !== '');
+  return { label: product, stems: words.map(stemOf) };
 }
 
 /** В предмете есть предмет-существительное: латинское имя или слово не на прилагательное. */
@@ -228,6 +314,34 @@ function stay(kind: 'continue' | 'answer', subject: TaskSubject | null, reason: 
 }
 
 /**
+ * Решение по проверенному чтению реплики (D19). Новая задача - только при товаре из реплики;
+ * возврат - к названной отложенной, без названия - к последней; всё прочее - продолжение.
+ */
+function classifyByReading(
+  reading: IncomingReading,
+  input: ClassifyInput,
+  answerOrContinue: 'answer' | 'continue',
+): Classification {
+  const { board } = input;
+  if (reading.link === 'new' && reading.product !== null) {
+    const subject = subjectOfProduct(reading.product);
+    const reason = board.current === null ? 'first_task' : 'model_new';
+    return { kind: 'new', subject, reason };
+  }
+  if (reading.link === 'return') {
+    const named =
+      reading.returnTo === null
+        ? board.parked[0]
+        : bestParked(board, subjectOfProduct(reading.returnTo));
+    if (named !== undefined && named !== null) {
+      return { kind: 'resume', subject: null, resumeId: named.id, reason: 'model_resume' };
+    }
+  }
+  if (reading.link === 'list_question') return stay('continue', null, 'list_question');
+  return stay(answerOrContinue, null, `model_${reading.link}`);
+}
+
+/**
  * Классификация реплики по правилам. Порядок: возврат к отложенной; явная смена; нет текущей
  * задачи - начало; нет предмета - продолжение (или ответ); предмет пересекается с текущим -
  * продолжение; иначе смена, если есть основания (существительное, объект действия, маркер,
@@ -245,7 +359,7 @@ export function classifyMessage(input: ClassifyInput): Classification {
 
   const returning = RETURN_WORD.test(normalized);
   const resuming = returning || CONTINUE_WORD.test(normalized);
-  if (resuming && board.parked.length > 0) {
+  if (input.reading === undefined && resuming && board.parked.length > 0) {
     const named = subject === null ? null : bestParked(board, subject);
     const currentStems = current?.subject.stems ?? [];
     const overlapsCurrent = subject !== null && overlapCount(subject.stems, currentStems) > 0;
@@ -262,6 +376,7 @@ export function classifyMessage(input: ClassifyInput): Classification {
   if (STRONG_NEW_MARKER.test(normalized) && current !== null) {
     return { kind: 'new', subject, reason: 'explicit_new' };
   }
+  if (input.reading !== undefined) return classifyByReading(input.reading, input, answerOrContinue);
   if (subject === null) return stay(answerOrContinue, null, 'no_subject');
   if (current === null) return { kind: 'new', subject, reason: 'first_task' };
   if (current.subject.stems.length === 0) return stay('continue', subject, 'adopt_subject');
@@ -285,8 +400,13 @@ export function classifyMessage(input: ClassifyInput): Classification {
   if (!nounLike && !strongForm && !marker) return stay('continue', subject, 'attribute_only');
   const grounds = strongForm || marker || objectWords.length > 0 || subject.stems.length > 1;
   if (nounLike && grounds) return { kind: 'new', subject, reason: 'other_subject' };
+  // D19: запасной путь без модели; сомнение - продолжение текущей заявки. Короткое слово-
+  // существительное без маркера, объекта действия и второго слова новой задачей не считается:
+  // задача, отложенная по ошибке, хуже лишнего уточнения.
   if (nounLike && words.length <= SHORT_ANSWER_WORDS_MAX) {
-    return { kind: 'new', subject, reason: 'other_noun' };
+    // «Вернись к подсвечникам», когда их нет на доске, - явная просьба о другом предмете.
+    if (returning) return { kind: 'new', subject, reason: 'other_noun' };
+    return stay('continue', subject, 'uncertain_noun');
   }
   if (!nounLike) return { kind: 'new', subject, reason: 'other_subject_action' };
   return stay('continue', subject, 'uncertain');

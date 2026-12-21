@@ -1,0 +1,13 @@
+--- src/application/agents/order-calc/web-enrichment.ts
++++ src/application/agents/order-calc/web-enrichment.ts
+@@ -173,7 +173,9 @@
+     const own = offer === undefined ? undefined : rowSubjectOf(item, offer);
+     taken.add(item);
+     // Позиция без предмета для сверки (общее слово) назвать «не названным» нечем: цена как была.
+-    const unnamed = own?.kind === 'unrelated' && !positionHasSubject(item);
++    // Модель уже назвала цену неточной (`approximate`): подпись «похожий» уже есть.
++    const unnamed =
++      own?.kind === 'unrelated' && (!positionHasSubject(item) || price.approximate === true);
+     if (offer !== undefined && own?.kind !== 'same' && !unnamed) {
+       const other = positions
+         .map((position) => rowSubjectOf(position, offer))

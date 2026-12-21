@@ -1,0 +1,27 @@
+--- tests/domain/request-supply-kind.test.ts
++++ tests/domain/request-supply-kind.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, test } from 'bun:test';
+-import { REQUEST_SUPPLY_MARKERS_MAX, decideRequestSupplyKind, requestSupplyKindDecisionSchema, splitKindSlots, supplierKindGroupOf, supplyKindLine, type RequestSupplyKind, type RequestSupplyText } from '../../src/domain/request-supply-kind';
++import { REQUEST_SUPPLY_MARKERS_MAX, decideRequestSupplyKind, makerAskObjects, requestSupplyKindDecisionSchema, splitKindSlots, supplierKindGroupOf, supplyKindLine, type RequestSupplyKind, type RequestSupplyText } from '../../src/domain/request-supply-kind';
+ 
+ /**
+  * Вид запроса для шорт-листа (решение владельца 08.12.2026). Примеры - синтетические, по
+@@ -197,3 +197,17 @@
+     }
+   });
+ });
++
++describe('просьба об изготовителе: услуга или условие - не изделие', () => {
++  test('«кто делает доставку кружек» и «скидку на ручки» просьбой не являются', () => {
++    for (const text of [
++      'кто делает доставку кружек',
++      'кто делает скидку на ручки',
++      'кто делает гарантию на блокноты',
++      'кто делает упаковку кружек',
++    ]) {
++      expect(makerAskObjects(text)).toEqual([]);
++    }
++    expect(makerAskObjects('кто делает кружки').length).toBe(1);
++  });
++});

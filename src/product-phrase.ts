@@ -5,7 +5,11 @@
  * упаковки» по одному общему слову. Правило грамматическое: ни товаров, ни поставщиков в нём нет.
  */
 import { normalizeProductName } from './kit/domain/price-diff';
+import { categoryGroupOf, categoryValueInGroup } from './kit/domain/category-groups';
 import { SERVICE_WORDS, wordStartMatches } from './kit/domain/product-search';
+import { ADJECTIVE_SUBJECT_MARK } from './kit/domain/shortlist-compare';
+
+export { ADJECTIVE_SUBJECT_MARK };
 import { colorsIn } from './request-criteria';
 import { cityMentions, placeTokens, regionMentions } from './ru-places';
 
@@ -21,6 +25,12 @@ export interface ProductPhrase {
   purposes: string[];
   /** Из них материал («из кожи»). */
   materials: string[];
+  /**
+   * Основы остальных предметов перечня («подвесы и обвесы» - `head` подвес, здесь обвес). Каждый
+   * из них - тоже предмет позиции: карточке достаточно подойти хотя бы одному. Нет перечня -
+   * поля нет.
+   */
+  others?: string[];
 }
 
 /**
@@ -65,6 +75,12 @@ const FEATURE_LINKS: ReadonlySet<string> = new Set(['с', 'со']);
 /** Предлоги места и тары: «в банках», «по городу» - не определение товара. */
 const OUTER_LINKS: ReadonlySet<string> = new Set(['в', 'во', 'по', 'от', 'до', 'к']);
 /** Союзы и знаки перечня: «тапочки и обувь», «рюкзаки, сумки» - несколько товаров. */
+/** Союзы перечня предметов: «подвесы и обвесы», «кружки или стаканы». */
+const LIST_CONJUNCTIONS: ReadonlySet<string> = new Set(['и', 'или']);
+/** Знаки перечня без союза: «рюкзаки, сумки», «шапки/шарфы». */
+const LIST_MARK = /[,;/|]/u;
+/** Больше стольких предметов в одной позиции не разбирается (дальше - перечень описаний). */
+const SUBJECTS_MAX = 4;
 /** Знаки, закрывающие дополнение с предлогом. */
 const CLAUSE_BREAK = /[,;:()]/u;
 const LIST_SPLIT = /\s+(?:и|или)\s+|[,;:/()|]+/u;
@@ -205,6 +221,25 @@ function slotOf(link: string): QualifierSlot | 'outer' | undefined {
  * существительного - предмет не выделен (бренд, артикул): действует прежнее правило совпадения.
  */
 export function productPhrase(name: string): ProductPhrase {
+  return parsePhrase(name).phrase;
+}
+
+/**
+ * Перечень предметов: «подвесы и обвесы», «рюкзаки, сумки», «шапки/шарфы», «кружки или стаканы».
+ * Второй предмет - существительное на верхнем уровне позиции: после предлога («для чая и кофе»,
+ * «с крышкой и ручкой») перечень - это дополнение, а не новые предметы; прилагательные
+ * («синий и красный блокнот», «бумажные и крафтовые пакеты») предметов не добавляют. Через запятую
+ * предмет добавляется, только если после предыдущего не было определений («кружка белая, керамика»
+ * - описание, не второй товар). У общего предмета («набор», «производство») перечня нет.
+ */
+interface ParsedPhrase {
+  phrase: ProductPhrase;
+  /** Места в нормализованном тексте, где перечень делится на предметы. */
+  cuts: number[];
+  text: string;
+}
+
+function parsePhrase(name: string): ParsedPhrase {
   const text = normalizeProductName(name);
   const words: PhraseWord[] = [...text.matchAll(WORD)].map((match) => ({
     word: match[0],
@@ -215,16 +250,42 @@ export function productPhrase(name: string): ProductPhrase {
   const qualifiers: string[] = [];
   const purposes: string[] = [];
   const materials: string[] = [];
+  const others: string[] = [];
+  const cuts: number[] = [];
   // Вид текущего дополнения: после «в/по» до следующего предлога-определения - не товар.
   let slot: QualifierSlot | 'outer' = 'attribute';
   let previousEnd = 0;
+  // После предмета встретился предлог: дальше перечень - дополнение, новых предметов нет.
+  let linked = false;
+  // Место союза или знака перечня, после которого может стоять второй предмет.
+  let listAt: number | undefined;
+  let listByMark = false;
+  // Определений набрано после последнего предмета (для перечня через запятую).
+  let sinceSubject = 0;
   for (const { word, start } of words) {
+    const gap = text.slice(previousEnd, start);
     // Знак препинания закрывает дополнение: «для упаковки, белый» - «белый» снова признак.
-    if (CLAUSE_BREAK.test(text.slice(previousEnd, start))) slot = 'attribute';
+    if (CLAUSE_BREAK.test(gap)) slot = 'attribute';
+    const mark = gap.search(LIST_MARK);
+    if (mark >= 0 && head !== undefined) {
+      listAt = previousEnd + mark;
+      listByMark = true;
+    }
     previousEnd = start + word.length;
+    if (LIST_CONJUNCTIONS.has(word)) {
+      if (head !== undefined) {
+        listAt = start;
+        listByMark = false;
+      }
+      continue;
+    }
     const link = slotOf(word);
     if (link !== undefined) {
       slot = link;
+      if (head !== undefined) {
+        linked = true;
+        listAt = undefined;
+      }
       continue;
     }
     if (slot === 'outer' || places.has(start) || !isContentWord(word)) continue;
@@ -234,19 +295,66 @@ export function productPhrase(name: string): ProductPhrase {
       head = stem;
       continue;
     }
-    if (qualifiers.includes(stem) || stem === head) continue;
+    const secondSubject =
+      head !== undefined &&
+      listAt !== undefined &&
+      !linked &&
+      slot === 'attribute' &&
+      !isAdjective(word) &&
+      !genericHeads().has(head) &&
+      (!listByMark || sinceSubject === 0) &&
+      others.length + 1 < SUBJECTS_MAX;
+    if (secondSubject) {
+      if (stem !== head && !others.includes(stem) && listAt !== undefined) {
+        others.push(stem);
+        cuts.push(listAt);
+      }
+      listAt = undefined;
+      sinceSubject = 0;
+      continue;
+    }
+    if (!isAdjective(word)) listAt = undefined;
+    if (qualifiers.includes(stem) || stem === head || others.includes(stem)) continue;
     if (qualifiers.length >= QUALIFIERS_MAX) continue;
     qualifiers.push(stem);
+    sinceSubject += 1;
     if (slot === 'purpose') purposes.push(stem);
     if (slot === 'material') materials.push(stem);
   }
-  return {
+  const phrase: ProductPhrase = {
     head,
     generic: head !== undefined && genericHeads().has(head),
     qualifiers,
     purposes,
     materials,
+    ...(others.length === 0 ? {} : { others }),
   };
+  return { phrase, cuts, text };
+}
+
+/** Начало части перечня: союз или знак перед ней не входит в её текст. */
+const LIST_LEAD = /^[\s,;/|]*(?:(?:и|или)\s+)?/u;
+
+/**
+ * Предметы позиции-перечня отдельными текстами: «подвесы и обвесы» - «подвесы», «обвесы»;
+ * «брелоки и обвесы с логотипом» - «брелоки», «обвесы с логотипом». Не перечень - сама позиция.
+ * Тексты нужны проверкам, которые сверяют предмет по словам (карточка, строка прайса).
+ */
+export function itemSubjects(name: string): string[] {
+  const { cuts, text } = parsePhrase(name);
+  if (cuts.length === 0) return [name];
+  const bounds = [0, ...cuts, text.length];
+  return bounds
+    .slice(0, -1)
+    .map((from, at) =>
+      text.slice(from, bounds[at + 1]).replace(LIST_LEAD, '').trim(),
+    )
+    .filter((part) => part !== '');
+}
+
+/** Предметы позиции: главный и остальные из перечня (основы). */
+function headsOf(phrase: ProductPhrase): string[] {
+  return phrase.head === undefined ? [] : [phrase.head, ...(phrase.others ?? [])];
 }
 
 let genericCache: ReadonlySet<string> | undefined;
@@ -389,10 +497,13 @@ function phraseFit(phrase: ProductPhrase, texts: readonly string[]): CardFit | u
   if (head === undefined) return undefined;
   if (phrase.generic && phrase.qualifiers.length === 0) return undefined;
   const disputed: string[] = [];
-  for (const text of texts.flatMap(listParts)) {
-    const verdict = entryFits(phrase, head, text);
-    if (verdict === 'clean') return CLEAN_FIT;
-    if (verdict === 'disputed') disputed.push(text);
+  // Перечень предметов («подвесы и обвесы»): карточке достаточно подойти хотя бы одному.
+  for (const subject of headsOf(phrase)) {
+    for (const text of texts.flatMap(listParts)) {
+      const verdict = entryFits(phrase, subject, text);
+      if (verdict === 'clean') return CLEAN_FIT;
+      if (verdict === 'disputed' && !disputed.includes(text)) disputed.push(text);
+    }
   }
   return disputed.length === 0 ? NO_FIT : { fits: true, disputed };
 }
@@ -455,7 +566,10 @@ function cardFitByWords(
   if (brandHit) return CLEAN_FIT;
   const phrase = productPhrase(item);
   // Название фирмы - не фраза товара («Медовый дом»): достаточно предмета в начале слова.
-  if (phrase.head !== undefined && !phrase.generic && wordStartMatches(phrase.head, card.name)) {
+  if (
+    !phrase.generic &&
+    headsOf(phrase).some((subject) => wordStartMatches(subject, card.name))
+  ) {
     return CLEAN_FIT;
   }
   // Бренды карточки - тоже записи о товаре («термокружка металлическая», «Арматура Про»).
@@ -616,7 +730,7 @@ function queryPhrases(item: ProductPhrase, queries: readonly string[]): ProductP
   for (const query of queries) {
     const own = productPhrase(query);
     const { head } = own;
-    if (head !== undefined && item.head !== undefined && sameHead(head, item.head)) continue;
+    if (head !== undefined && headsOf(item).some((itemHead) => sameHead(head, itemHead))) continue;
     const merge = (a: readonly string[], b: readonly string[]): string[] => [
       ...new Set([...a, ...b]),
     ];
@@ -628,4 +742,248 @@ function queryPhrases(item: ProductPhrase, queries: readonly string[]): ProductP
     });
   }
   return out;
+}
+
+/** Окончания формы того же существительного: «подвес» - «подвесы», «подвесов», «подвесом». */
+const NOUN_FORM_ENDINGS: ReadonlySet<string> = new Set(['', ...NOUN_ENDINGS]);
+/**
+ * Уменьшительные суффиксы: «подвесик», «вазочка» - то же изделие. «-ка» сюда не входит:
+ * «подвеска» - другое существительное с той же основой.
+ */
+const DIMINUTIVE_SUFFIXES: readonly string[] = [
+  'очк', 'ечк', 'ичк', 'ушк', 'юшк', 'ышк', 'чик', 'ик',
+];
+
+/** Согласные, после которых «к» на конце основы даёт беглую гласную: значк - значок. */
+const FLEETING_BEFORE_K = /[бвгджзлмнпрстфхцчшщ]к$/u;
+/**
+ * Основа и её единственное число с беглой гласной («значки» - «значок», «замки» - «замок»,
+ * «рамки» - «рамок»): без неё строка «Значок металлический» не узнавалась предметом позиции.
+ */
+function withFleetingVowel(stem: string): string[] {
+  if (!FLEETING_BEFORE_K.test(stem)) return [stem];
+  const body = stem.slice(0, -1);
+  return [stem, `${body}ок`, `${body}ек`];
+}
+
+/** Чем слово строки прайса приходится предмету позиции. */
+export type RowSubjectKind = 'same' | 'close' | 'adjective' | 'unrelated';
+
+/** Итог сверки строки с предметом позиции; `word` - слово строки при `close` и `adjective`. */
+export interface RowSubject {
+  kind: RowSubjectKind;
+  word?: string;
+}
+
+/** Слово длиннее этого (знаков) - слитное написание нескольких слов. */
+const FUSED_WORD_MIN = 25;
+/** Первое слово составного через дефис, по второму: «фильтр-пакеты» -> пакеты: фильтр. */
+function compoundFirstParts(text: string): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const match of normalizeProductName(text).matchAll(/([\p{L}]{3,})-([\p{L}]{3,})/gu)) {
+    const [, first, second] = match;
+    if (first !== undefined && second !== undefined) found.set(second, first);
+  }
+  return found;
+}
+
+/** Слово - форма существительного с этой основой (с окончанием или уменьшительным суффиксом). */
+function isNounFormOf(rest: string): boolean {
+  if (NOUN_FORM_ENDINGS.has(rest)) return true;
+  return DIMINUTIVE_SUFFIXES.some(
+    (suffix) => rest.startsWith(suffix) && NOUN_FORM_ENDINGS.has(rest.slice(suffix.length)),
+  );
+}
+
+/** Предлоги, после которых слово названия - дополнение к другому предмету («с лентой»). */
+const COMPLEMENT_PREPOSITIONS = new Set([
+  'с', 'со', 'на', 'в', 'во', 'из', 'без', 'под', 'для', 'по', 'от', 'к',
+]);
+/** Слово, написанное заглавными (не короче двух букв): название, а не предмет («ПИН»). */
+const CAPS_WORD = /^\p{Lu}{2,}$/u;
+/** Токены названия строки: кавычки и скобки, границы частей, слова. */
+const TITLE_TOKEN = /[«»"“”]|[:;]|[\p{L}\p{N}][\p{L}\p{N}-]*/gu;
+
+/**
+ * Слова названия строки, которые служат ДОПОЛНЕНИЕМ или названием, а не предметом: слово после
+ * предлога («с лентой», «на кольцах», «для бейджа»), в кавычках («Чайник "Шарм"»; скобки не
+ * берутся: «Огурец (подвес)» - предмет), заглавными среди обычных слов («Варежки ... ПИН»),
+ * если в той же части названия уже есть другой предмет. Часть названия начинается с его
+ * начала и после «:» или «;». Слово, у которого хотя бы одно вхождение - предмет, в результат
+ * не входит. Общее правило по роли слова, без списков слов и товаров.
+ */
+function complementWords(productName: string): Set<string> {
+  const complement = new Set<string>();
+  const subject = new Set<string>();
+  let quoted = false;
+  let earlier = 0;
+  let preposition = false;
+  for (const raw of productName.match(TITLE_TOKEN) ?? []) {
+    if (/^[«»"“”]$/u.test(raw)) {
+      // Прямая кавычка открывает и закрывает; парные - каждая своё.
+      quoted = raw === '"' ? !quoted : raw === '«' || raw === '“';
+      continue;
+    }
+    if (raw === ':' || raw === ';') {
+      earlier = 0;
+      preposition = false;
+      continue;
+    }
+    const word = wordsOf(raw).join(' ');
+    if (word === '' || /\d/u.test(word)) continue;
+    if (COMPLEMENT_PREPOSITIONS.has(word)) {
+      if (earlier > 0) preposition = true;
+      continue;
+    }
+    const named = CAPS_WORD.test(raw) && productName !== productName.toUpperCase();
+    const role = earlier > 0 && (preposition || quoted || named) ? complement : subject;
+    role.add(word);
+    if (Array.from(word).length >= 3) earlier += 1;
+  }
+  for (const word of subject) complement.delete(word);
+  return complement;
+}
+
+/**
+ * Как слова строки прайса соотносятся с предметом позиции (заявка «подвесы», модель назвала
+ * точными «Фонарь подвесной», «Подвеска на ёлку»). Сверяются словоформы существительного, а не
+ * начало слова: `same` - в строке есть сам предмет (любая форма, уменьшительное, часть слова
+ * через дефис: «брелок-обвес»); `close` - нет его, но есть другое существительное с той же основой
+ * («подвеска» при «подвес») либо прилагательное от основы при других общих словах позиции;
+ * `adjective` - только прилагательное от основы («подвесной фонарь»: предмет строки другой);
+ * `unrelated` - слов с этой основой нет, решает оценка модели (синонимы «худи» и «толстовка»).
+ * Перечень предметов: `same`, если назван любой из них. Предмет не выделен
+ * или общий («набор», «изделие») - `unrelated`: правило не применяется.
+ */
+export function rowSubjectOf(
+  position: string,
+  productName: string,
+  byRole: boolean = true,
+): RowSubject {
+  const phrase = productPhrase(position);
+  if (phrase.generic) return { kind: 'unrelated' };
+  const heads = headsOf(phrase)
+    .filter((stem) => Array.from(stem).length >= MIN_STEM)
+    .flatMap(withFleetingVowel);
+  if (heads.length === 0) return { kind: 'unrelated' };
+  let close: string | undefined;
+  let adjective: string | undefined;
+  const all = wordsOf(productName);
+  // Слитное написание («НаушникибеспроводныеJBL...») по словам не разобрать: правило не
+  // применяется.
+  if (all.some((word) => Array.from(word).length > FUSED_WORD_MIN)) return { kind: 'unrelated' };
+  const compounds = compoundFirstParts(productName);
+  const group = categoryGroupOf(position);
+  // Название сайта («Печать на кружках») роли слов не разбираются: это услуга для предмета.
+  const complements = byRole ? complementWords(productName) : new Set<string>();
+  for (const word of all) {
+    for (const stem of heads) {
+      if (!word.startsWith(stem)) continue;
+      const rest = word.slice(stem.length);
+      if (isNounFormOf(rest)) {
+        // Слово - дополнение или название («с лентой», «Чайник "Шарм"»): предмет строки другой.
+        if (complements.has(word)) {
+          close ??= word;
+          continue;
+        }
+        // «Фильтр-пакеты» при «пакеты»: впереди другое существительное - изделие другое. Своё
+        // слово позиции или слово её товарной группы («брелок-обвес») предмета не меняет.
+        const first = compounds.get(word);
+        const foreign =
+          first !== undefined &&
+          !isAdjective(first) &&
+          !heads.some((own) => first.startsWith(own)) &&
+          !(group !== undefined && categoryValueInGroup(group, first));
+        if (!foreign) return { kind: 'same' };
+        close ??= `${first}-${word}`;
+        continue;
+      }
+      if (isAdjective(word)) adjective ??= word;
+      else close ??= word;
+    }
+  }
+  if (close !== undefined) return { kind: 'close', word: close };
+  if (adjective !== undefined) {
+    // Строка называет и другие слова позиции («ремешок для телефона» при «подвесы для телефона»):
+    // прилагательное там случайное, строку не убираем - она «похожий» товар.
+    const words = wordsOf(productName);
+    const shared = phrase.qualifiers.some((stem) => hasStem(stem, words));
+    return shared ? { kind: 'close', word: adjective } : { kind: 'adjective', word: adjective };
+  }
+  return { kind: 'unrelated' };
+}
+
+/**
+ * Строки позиции в порядке отправки модели: сначала те, где предмет позиции назван предметом
+ * строки (`same`), затем остальные; порядок внутри групп прежний. Предел названий и вызовов
+ * тратится на свои строки, а не на «с лентой» и названия коллекций (дефект 13, .82). Только
+ * порядок входа: строку это не снимает и не поднимает, «тот же / похожий / чужой» решает модель.
+ */
+export function sameRowsFirst<T extends { productName: string }>(
+  position: string,
+  rows: readonly T[],
+): T[] {
+  const own: T[] = [];
+  const rest: T[] = [];
+  for (const row of rows) {
+    (rowSubjectOf(position, row.productName).kind === 'same' ? own : rest).push(row);
+  }
+  return [...own, ...rest];
+}
+
+/**
+ * Словообразовательные суффиксы существительных: «подвеска», «чайник», «кружевница». Слово
+ * основы с таким суффиксом - обычное другое слово языка, а не придуманное название фирмы.
+ */
+const WORD_FORMING_SUFFIX =
+  /^(?:к|ок|ник|ниц|ец|иц|ств|ост|тел|щик|чик|н)?(?:а|у|ы|е|ой|ом|ов|ам|ами|ах|и|ей|ью|ь|ю|я)?$/u;
+/** Заглавная буква внутри слова: «МёдОпт». */
+const INNER_CAPITAL = /\p{Ll}\p{Lu}/u;
+/** Слово из кириллицы и латиницы вперемешку: «Брелокоff». */
+const MIXED_SCRIPT = /(?=.*\p{Script=Cyrillic})(?=.*\p{Script=Latin})/u;
+
+/**
+ * Название фирмы в заголовке сайта: слово начинается с основы предмета, но дальше идёт не
+ * окончание и не словообразовательный суффикс, а придуманный хвост («МёдОпт», «КружкаМаркет»,
+ * «Блокнотофф», «Кружкин», «Брелокоff»). Признак - заглавная внутри слова, смесь алфавитов или
+ * слово с заглавной буквы с таким хвостом. «Подвеска» при «подвес» и «Чайник» при «чай» -
+ * обычные слова: остаются близким предметом.
+ */
+function withoutBrandNames(position: string, title: string): string {
+  const stems = headsOf(productPhrase(position)).filter(
+    (stem) => Array.from(stem).length >= MIN_STEM,
+  );
+  if (stems.length === 0) return title;
+  return title.replace(/[\p{L}\p{N}][\p{L}\p{N}-]*/gu, (token) => {
+    const word = wordsOf(token).join('');
+    const brand = stems.some((stem) => {
+      if (!word.startsWith(stem)) return false;
+      const rest = word.slice(stem.length);
+      if (rest === '' || isNounFormOf(rest) || isAdjective(word)) return false;
+      const strong = INNER_CAPITAL.test(token) || MIXED_SCRIPT.test(token);
+      const capitalized = /^\p{Lu}/u.test(token) && !WORD_FORMING_SUFFIX.test(rest);
+      return strong || capitalized;
+    });
+    return brand ? ' ' : token;
+  });
+}
+
+/**
+ * Сверка заголовка сайта с предметом позиции (R9). Как `rowSubjectOf`, но слово-название фирмы
+ * («МёдОпт») чужим предметом не считается: сайт решает вердикт модели, подтверждение не
+ * снимается. Строки прайса и карточки идут через `rowSubjectOf` без этого послабления.
+ */
+export function titleSubjectOf(position: string, title: string): RowSubject {
+  return rowSubjectOf(position, withoutBrandNames(position, title), false);
+}
+
+/**
+ * Назван ли в позиции предмет, по которому строку можно сверить (`rowSubjectOf`): общий предмет
+ * («набор», «изделие») или позиция без предмета сверки не допускают, и «предмет не назван» про
+ * них не говорится.
+ */
+export function positionHasSubject(position: string): boolean {
+  const phrase = productPhrase(position);
+  if (phrase.generic) return false;
+  return headsOf(phrase).some((stem) => Array.from(stem).length >= MIN_STEM);
 }

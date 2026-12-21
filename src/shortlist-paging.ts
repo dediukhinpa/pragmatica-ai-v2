@@ -35,9 +35,16 @@ import {
   isCardsFilePlanned,
   offerShortlistCards,
 } from './agents/order-calc/shortlist-cards-file';
+import { refusalScreenOf } from './agents/order-calc/build-shortlist';
 import { orderShortlistPool } from './agents/order-calc/shortlist-compare';
 import { withClarifiedCriteria } from './agents/order-calc/request-criteria-update';
-import { placeArranged, shortlistPlaceOf, type ShortlistPlace } from './shortlist-place';
+import {
+  madeToOrderLine,
+  otherPlacesLine,
+  placeArranged,
+  shortlistPlaceOf,
+  type ShortlistPlace,
+} from './shortlist-place';
 import {
   excludedLine,
   isContractSelection,
@@ -45,13 +52,17 @@ import {
   showSuppliers,
   siteBlockedNotes,
   uncheckedNotes,
+  unknownVerdictLines,
 } from './agents/order-calc/shortlist-message';
 import {
   offeringRequestOf,
   withPoolKinds,
   withSupplierProfiles,
 } from './agents/order-calc/shortlist-profiles';
-import type { RequestSupplyKind } from './kit/domain/request-supply-kind';
+import type {
+  RequestSupplyKind,
+  RequestSupplyKindBasis,
+} from './kit/domain/request-supply-kind';
 import {
   XLSX_NOT_SENT_NOTE,
   isXlsxPlanned,
@@ -75,6 +86,12 @@ import {
   enrichWithinReserve,
   withWebDetails,
 } from './agents/order-calc/web-details';
+import {
+  applyCandidateVerdicts,
+  judgeSiteProducts,
+  requestPhrasesOf,
+  traitsOfItem,
+} from './candidate-verdict-apply';
 import { searchChannelMore } from './agents/order-calc/telegram-source';
 import { refineWebHits } from './agents/order-calc/web-hits';
 import {
@@ -358,6 +375,8 @@ interface Work {
    * Нет у шорт-листа, сохранённого раньше: тогда только «без вида - в конце».
    */
   supplyKind?: RequestSupplyKind | undefined;
+  /** Кто решил вид: от этого зависит, что важнее при порядке мест, вид или город. */
+  supplyBasis?: RequestSupplyKindBasis | undefined;
   /** Источник страницы: `any` - смешанная, иначе только этот (patch-155). */
   source: PagingSource;
 }
@@ -538,10 +557,20 @@ async function loadWebCards(work: Work): Promise<void> {
 }
 
 /** Слияние пула тем же правилом, что у первой выдачи: база, затем канал, затем интернет. */
-function mergePool(work: Work, results: readonly SourceResult[]): MergeOutcome {
-  return mergeCandidates(results, {
+async function mergePool(work: Work, results: readonly SourceResult[]): Promise<MergeOutcome> {
+  // Те же отказы сотрудника, что у первой выдачи (R16, R29): скрытые не возвращаются по «ещё».
+  // Показанные ранее (в том числе названные) в `results` уже не входят.
+  const refusals = await refusalScreenOf(
+    work.deps,
+    work.request,
+    work.place.required,
+    results,
+    new Set(),
+  );
+  return mergeCandidates(refusals.strip(results), {
     limit: work.count,
     locations: work.locations,
+    screen: refusals.screen,
     sharedSiteDomains: work.webCards.sharedDomains,
     externalId: (normalized) => `${EXTERNAL_SUPPLIER_PREFIX}${stableHash(normalized)}`,
   });
@@ -792,10 +821,11 @@ async function enrichWebEntries(
     work.context,
     found,
     items.map((item) => item.name),
-    items.flatMap((item) => {
-      const requirements = requirementsForModel(item.requirements);
-      return requirements === undefined ? [] : [{ name: item.name, requirements }];
-    }),
+    items.map((item) => ({
+      name: item.name,
+      requirements: requirementsForModel(item.requirements) ?? '',
+      traits: traitsOfItem(item),
+    })),
     SHORTLIST_TIME_RESERVE_MS,
   );
   const rebuilt = new Map<string, ShortlistEntry>();
@@ -843,13 +873,13 @@ interface PageBuild {
  */
 async function buildPage(work: Work): Promise<PageBuild> {
   const { state, count } = work;
-  let merged = mergePool(work, poolResults(work));
+  let merged = await mergePool(work, poolResults(work));
   let baseUnavailable = false;
   const baseShort = baseCountOf(merged.entries) < count;
   const wantsBase = usesSource(work.source, 'base');
   if (wantsBase && !state.baseExhausted && state.baseExtra === undefined && baseShort) {
     baseUnavailable = !(await researchBase(work));
-    merged = mergePool(work, poolResults(work));
+    merged = await mergePool(work, poolResults(work));
   }
   // Веб-кандидаты в счёт не идут: у канала приоритет и над уже найденным в интернете.
   const beforeWeb = merged.entries.filter((entry) => !isWebOnlyEntry(entry)).length;
@@ -858,7 +888,7 @@ async function buildPage(work: Work): Promise<PageBuild> {
   if (wantsChannel && state.telegramExtra === undefined && beforeWeb < count) {
     await askChannelOnce(work);
     await loadChannelCards(work);
-    merged = mergePool(work, poolResults(work));
+    merged = await mergePool(work, poolResults(work));
   }
   let steps = 0;
   let limited: string | undefined;
@@ -874,13 +904,40 @@ async function buildPage(work: Work): Promise<PageBuild> {
     steps += 1;
     limited = (await freshWebStep(work)).limited;
     await loadWebCards(work);
-    merged = mergePool(work, poolResults(work));
+    merged = await mergePool(work, poolResults(work));
   }
   if (merged.entries.length < count && limited === undefined && !canSearchWeb(state)) {
     state.webExhausted = true;
   }
   const request = work.request;
   const signal = reserveSignal(work.deps.clock, work.context);
+  // .83: следующие страницы показывают только оценённых кандидатов - те же вердикты, что у
+  // первой выдачи (память делает повторную оценку дешёвой): чужие не показываются, не
+  // определённые идут ниже.
+  const verdictDeps = {
+    checker: work.deps.candidateVerdict,
+    state: work.deps.state,
+    clock: work.deps.clock,
+    log: work.deps.log,
+    signal,
+    budget: { used: 0 },
+  };
+  const phrases = await requestPhrasesOf(work.deps.state, work.context.threadId, request);
+  if (merged.pool !== undefined) {
+    const judged = await applyCandidateVerdicts(
+      verdictDeps,
+      request,
+      merged.pool,
+      new Set(),
+      phrases,
+    );
+    const keptIds = new Set(judged.entries.map((entry) => entry.supplierId));
+    merged = {
+      ...merged,
+      entries: merged.entries.filter((entry) => keptIds.has(entry.supplierId)),
+      pool: judged.entries.length === 0 ? undefined : judged.entries,
+    };
+  }
   // Виды поставщиков пула - до отбора, как у первой выдачи: места достаются нужному виду.
   const pool = merged.pool === undefined ? undefined : await withPoolKinds(work.deps, merged.pool);
   const ordered =
@@ -912,13 +969,25 @@ async function buildPage(work: Work): Promise<PageBuild> {
     await enrichWithinReserve(work.deps, work.context, withWeb),
   );
   const profiled = await withSupplierProfiles(work.deps, checked, wanted, work.context.signal);
-  const enriched = await withWebDetails(work.deps, work.context, profiled, wanted);
+  const enriched = await judgeSiteProducts(
+    verdictDeps,
+    request,
+    await withWebDetails(work.deps, work.context, profiled, wanted),
+    phrases,
+  );
   const located = regroupByLocation(enriched, work.locations, work.supplyKind).map((entry) => {
     const group = work.locations.length === 0 ? undefined : assignedLocation(entry, work.locations);
     return group === undefined ? entry : { ...entry, locationGroup: group };
   });
   // Названное место - требование и на следующих страницах (order/2466).
-  const arranged = placeArranged(located, 0, work.place.required);
+  const arranged = placeArranged(
+    located,
+    0,
+    work.place.required,
+    work.supplyKind === undefined || work.supplyBasis === undefined
+      ? undefined
+      : { kind: work.supplyKind, basis: work.supplyBasis },
+  );
   return {
     page: arranged,
     remaining: merged.truncated,
@@ -944,6 +1013,13 @@ function extendedProposal(
     truncated: remaining,
     sources: proposal.sources,
     ...(proposal.supplyKind === undefined ? {} : { supplyKind: proposal.supplyKind }),
+    ...(proposal.placeWhere === undefined ? {} : { placeWhere: proposal.placeWhere }),
+    // Скрытое по отказам сотрудника остаётся скрытым и на следующих страницах.
+    ...(proposal.hiddenOther === undefined ? {} : { hiddenOther: proposal.hiddenOther }),
+    ...(proposal.hiddenUnknown === undefined ? {} : { hiddenUnknown: proposal.hiddenUnknown }),
+    ...(proposal.hiddenReady === undefined ? {} : { hiddenReady: proposal.hiddenReady }),
+    ...(proposal.webAllRejected === undefined ? {} : { webAllRejected: proposal.webAllRejected }),
+    ...(proposal.webCheckFailed === undefined ? {} : { webCheckFailed: proposal.webCheckFailed }),
     // Отказы сотрудника переносятся: без них строка «Учёл: ... исключены» пропадала после «ещё».
     ...(proposal.excludedNames === undefined ? {} : { excludedNames: proposal.excludedNames }),
     ...(proposal.excludedIds === undefined ? {} : { excludedIds: proposal.excludedIds }),
@@ -962,6 +1038,18 @@ interface PageNotes {
   cardsFile?: boolean | undefined;
   /** Строка «это все» для страницы одного источника (вместо общей). */
   exhaustedText?: string | undefined;
+}
+
+/** Строки о скрытом по отказам сотрудника (R16, R29); скрытого нет - пусто. */
+function hiddenNotesOf(proposal: ShortlistProposal): string[] {
+  const other = otherPlacesLine({
+    other: proposal.hiddenOther ?? 0,
+    unknown: proposal.hiddenUnknown ?? 0,
+  });
+  const ready = madeToOrderLine(proposal.hiddenReady ?? 0);
+  // Строка стоит отдельно в шапке: с заглавной буквы.
+  const capital = (line: string): string => `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
+  return [other, ready].filter((line): line is string => line !== undefined).map(capital);
 }
 
 /** Сообщения страницы и текст карточек для истории модели (чужие тексты замаскированы). */
@@ -991,8 +1079,12 @@ async function pageMessage(
     ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
       ? []
       : [excludedLine(proposal.excludedNames)]),
+    // Скрытые отказом сотрудника напоминаются и на следующих страницах.
+    ...hiddenNotesOf(proposal),
     `Следующие поставщики: №${offset + 1}–${offset + page.length} (страница ${pageNumber}).`,
     `Из базы знаний: ${fromBase},${telegramPart} из интернета: ${fromWeb}.`,
+    // E9: строки без определённого вердикта стоят ниже, и об этом сказано на странице.
+    ...unknownVerdictLines({ ...proposal, entries: [...page] }),
   ];
   const shown = showSuppliers(page, offset, isXlsxPlanned(deps), proposal.supplyKind?.kind);
   // Пустая строка после шапки и между поставщиками: по ней портал режет длинный текст.
@@ -1151,6 +1243,7 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       shown,
       shownIds: new Set(state.shownIds),
       supplyKind: proposal.supplyKind?.kind,
+      supplyBasis: proposal.supplyKind?.basis,
       source,
     };
     await loadChannelCards(work);

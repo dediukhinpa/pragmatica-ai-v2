@@ -3,6 +3,7 @@ import { marketPriceSampleSchema, type MarketPriceSample } from './market-price'
 import {
   SHORTLIST_COMPARE_POOL,
   accuracyKeyOf,
+  stampModelPlaces,
   SHORTLIST_ORDER_METHODS,
   SHORTLIST_REASON_MAX_CHARS,
   SOURCE_RANKS,
@@ -117,6 +118,8 @@ type RatingSource = typeof MODEL_RATING_SOURCE;
 
 /** Предел пометки «по товарной группе» у строки: группа и несколько слов словаря. */
 export const CARD_GROUP_MAX_CHARS = 200;
+/** Длина пометки о причине отсутствия цены. */
+const PRICE_NOTE_MAX_CHARS = 200;
 
 /**
  * Сведения о поставщике для строки шорт-листа (ТЗ, разд. 4). Все поля необязательны: старые
@@ -167,6 +170,15 @@ interface SupplierDetails {
    */
   goodsUnchecked?: true | undefined;
   /**
+   * Проверка товара на сайте самого поставщика (D22): `exact` - товар на сайте есть (полоса
+   * точности 0); `similar` - похожий (полоса 1). Неподтверждённая карточка наружу не выходит
+   * (проверку делает поиск). Нет поля - проверки не было, строка читается как раньше.
+   * Слияние: обычное доказательство (строка прайса, точная категория) не ухудшается.
+   */
+  siteProof?: SiteProof | undefined;
+  /** Готовый текст проверки сайта: цитата и ссылка; показывается в строке поставщика. */
+  siteProofNote?: string | undefined;
+  /**
    * Точность находки по критериям запроса (D5, 19.12): 0 - все критерии (товар, цвет, объём,
    * бюджет, город) подтверждены её данными, 1 - что-то неизвестно или условно, 2 - конфликт.
    * Ставит поиск, когда у запроса есть критерии; нет поля - критериев нет, порядок прежний.
@@ -175,12 +187,22 @@ interface SupplierDetails {
   /** Расхождение объёма с нужным (доля нужного) при конфликте: ближайший выше дальнего. */
   accuracyGap?: number | undefined;
   /**
+   * Ранг точности без города: есть, только когда город поднял `accuracy` («другой город» - 2 при
+   * точности товара 1). Порядок отбора берёт его (`accuracyKeyOf`): город сортирует внутри
+   * полосы пригодности, а не уводит точную категорию в конец (приёмка .82, D2).
+   */
+  accuracyByGoods?: number | undefined;
+  /**
    * Подтверждены и предмет позиции, и редкое определение из слов сотрудника (жалоба 10, D12):
    * карточка называет их, а у строки прайса определение названо в названии товара. Порядок:
    * точнее неизвестного, но не точнее подтверждённого по всем критериям (`accuracyKeyOf`). Нет
    * поля - у позиций заявки нет редкого определения или оно не подтверждено.
    */
   definitionConfirmed?: true | undefined;
+  /** Категория карточки называет предмет каждой позиции (код): ярус выше «похожего» товара. */
+  categoryConfirmed?: true | undefined;
+  /** Почему цены нет, хотя строка прайса была: «цена 900 ₽ - выше бюджета 550 ₽» (ставит код). */
+  priceNote?: string | undefined;
   /**
    * Главная цена строки - со страницы сайта (`webPrices`): точность строки взята у находки сайта,
    * а цены базы неточнее. Показ, сравнение и «почему в списке» ставят цены сайта первыми.
@@ -197,6 +219,12 @@ interface SupplierDetails {
    * оставлено, чтобы читались сохранённые раньше предложения.
    */
   noContacts?: true | undefined;
+  /**
+   * Происхождение строки из файла-раздела (R18, D23): в карточке-разделе лежат файлы разных
+   * поставщиков, и строка идёт от файла, а не от карточки. Поставщик файла может быть неизвестен
+   * (`supplier` нет): такая строка в порядке ниже. Нет поля - обычная строка карточки.
+   */
+  fileOrigin?: FileOrigin | undefined;
   /**
    * Сведения, найденные в интернете для поставщика базы с неполной карточкой. В карточку без
    * подтверждения сотрудника не записываются; в списке идут с пометкой «из интернета».
@@ -224,6 +252,48 @@ interface SupplierDetails {
 /** Самый низкий (худший) ранг точности: конфликт с критериями запроса. */
 const ACCURACY_RANK_MAX = 2;
 
+/** Поставщик файла-раздела: имя, уверенность, основание и карточка (если нашлась). */
+export interface FileOriginSupplier {
+  name: string;
+  confidence: 'high' | 'medium';
+  basis: string;
+  cardId?: string | undefined;
+}
+
+/** Происхождение строки из файла-раздела (R18, D23). */
+export interface FileOrigin {
+  file: string;
+  section: string;
+  supplier?: FileOriginSupplier | undefined;
+}
+
+/** Предел основания определения поставщика файла. */
+const FILE_ORIGIN_BASIS_MAX_CHARS = 300;
+
+export const fileOriginSchema: z.ZodType<FileOrigin, z.ZodTypeDef, unknown> = z.object({
+  file: z.string().min(1),
+  section: z.string().min(1),
+  supplier: z
+    .object({
+      name: z.string().min(1),
+      confidence: z.enum(['high', 'medium']),
+      basis: z.string().min(1).max(FILE_ORIGIN_BASIS_MAX_CHARS),
+      cardId: z.string().min(1).optional(),
+    })
+    .optional(),
+});
+
+/** Ключ порядка: строка из файла без известного поставщика - ниже остальных (после источника). */
+export function fileOriginRank(entry: { fileOrigin?: FileOrigin | undefined }): number {
+  return entry.fileOrigin !== undefined && entry.fileOrigin.supplier === undefined ? 1 : 0;
+}
+
+/** Исход проверки товара на сайте поставщика (D22). */
+export const SITE_PROOFS = ['exact', 'similar'] as const;
+/** Предел готового текста проверки сайта. */
+const SITE_PROOF_NOTE_MAX_CHARS = 400;
+export type SiteProof = (typeof SITE_PROOFS)[number];
+
 const supplierDetailsShape = {
   city: z.string().min(1).optional(),
   address: z.string().min(1).optional(),
@@ -245,14 +315,20 @@ const supplierDetailsShape = {
   specialization: z.string().min(1).optional(),
   cardGroup: z.string().min(1).max(CARD_GROUP_MAX_CHARS).optional(),
   goodsUnchecked: z.literal(true).optional(),
+  siteProof: z.enum(SITE_PROOFS).optional(),
+  siteProofNote: z.string().min(1).max(SITE_PROOF_NOTE_MAX_CHARS).optional(),
   accuracy: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
   accuracyGap: z.number().min(0).optional(),
+  accuracyByGoods: z.number().int().min(0).max(ACCURACY_RANK_MAX).optional(),
   definitionConfirmed: z.literal(true).optional(),
+  categoryConfirmed: z.literal(true).optional(),
+  priceNote: z.string().min(1).max(PRICE_NOTE_MAX_CHARS).optional(),
   webPriceLead: z.literal(true).optional(),
   rating: z.number().min(CANDIDATE_RATING_MIN).max(CANDIDATE_RATING_MAX).nullable().optional(),
   ratingSource: z.literal(MODEL_RATING_SOURCE).optional(),
   ratingRationale: z.string().min(1).max(SUPPLIER_RATING_RATIONALE_MAX_LENGTH).optional(),
   noContacts: z.literal(true).optional(),
+  fileOrigin: fileOriginSchema.optional(),
   webEnrichment: supplierEnrichmentSchema.optional(),
   webFields: z.array(z.enum(WEB_FIELDS)).min(1).optional(),
   cardWebMarks: z.array(z.enum(CARD_WEB_MARK_FIELDS)).min(1).optional(),
@@ -281,7 +357,28 @@ export interface SupplierCandidate extends SupplierDetails {
   reference?: string | undefined;
   /** Релевантность по версии источника, от 0 до 1. */
   score: number;
+  /**
+   * Вердикт по странице сайта: его дал тот же вызов, что извлёк цену и контакты (.83, Q2 п.2),
+   * цитата сверена с текстами страницы. Нет поля - страницы не было или модель вердикт не
+   * вернула: кандидата оценивает общая пачка. Код вердикт не меняет.
+   */
+  siteVerdict?: ShortlistVerdict | undefined;
+  /** Вердикт оценки модели по этому кандидату (.83, E1); при слиянии - лучший по рангу. */
+  verdict?: ShortlistVerdict | undefined;
+  /** Место в порядке ответа оценки (E17), внутри одной пачки; 0 - лучшая. Нет - запасной путь. */
+  modelOrder?: number | undefined;
+  /** Номер пачки оценки (E17): между пачками порядок решает ранг вердикта. */
+  modelBatch?: number | undefined;
+  /**
+   * Текст предложения для оценки пачкой, когда у кандидата нет страницы (пост канала): только
+   * данные кандидата, не длиннее предела.
+   */
+  offerText?: string | undefined;
 }
+/** Какой вердикт страницы берётся при нескольких у одного поставщика: от лучшего к худшему. */
+const SITE_VERDICT_PREFERENCE: readonly string[] = ['same', 'similar', 'unknown', 'foreign'];
+/** Самый длинный текст предложения кандидата для оценки (знаки). */
+export const CANDIDATE_OFFER_TEXT_MAX_CHARS = 2000;
 const supplierCandidateSchema: z.ZodType<SupplierCandidate, z.ZodTypeDef, unknown> =
   z.object({
     name: z.string().min(1),
@@ -290,6 +387,12 @@ const supplierCandidateSchema: z.ZodType<SupplierCandidate, z.ZodTypeDef, unknow
     status: z.enum(CANDIDATE_STATUSES).optional(),
     reference: z.string().min(1).optional(),
     score: z.number().min(0).max(1),
+    // Схема вердикта объявлена ниже в файле: ссылка откладывается до первого разбора.
+    siteVerdict: z.lazy(() => shortlistVerdictSchema).optional(),
+    verdict: z.lazy(() => shortlistVerdictSchema).optional(),
+    modelOrder: z.number().int().min(0).optional(),
+    modelBatch: z.number().int().min(0).optional(),
+    offerText: z.string().max(CANDIDATE_OFFER_TEXT_MAX_CHARS).optional(),
     ...supplierDetailsShape,
   });
 
@@ -299,13 +402,85 @@ export interface SourceResult {
   status: 'ok' | 'unavailable';
   /** Код причины недоступности (не текст с деталями). */
   reason?: string | undefined;
+  /** Поиск в интернете отверг все найденные сайты и повтор не помог (ставит поиск, не сборка). */
+  webAllRejected?: true | undefined;
+  /** Проверка найденных сайтов не сработала даже после повтора (D20): сайты не показываются. */
+  webCheckFailed?: true | undefined;
   candidates: SupplierCandidate[];
 }
 export const sourceResultSchema: z.ZodType<SourceResult, z.ZodTypeDef, unknown> = z.object({
   source: z.enum(SUPPLIER_SOURCES),
   status: z.enum(['ok', 'unavailable']),
   reason: z.string().optional(),
+  webAllRejected: z.literal(true).optional(),
+  webCheckFailed: z.literal(true).optional(),
   candidates: z.array(supplierCandidateSchema),
+});
+
+/** Значения вердикта оценки кандидата моделью. */
+export const SHORTLIST_VERDICTS = ['same', 'similar', 'foreign', 'unknown'] as const;
+/** Состояния названного сотрудником признака в вердикте. */
+export const SHORTLIST_TRAIT_STATES = ['confirmed', 'contradicts', 'absent'] as const;
+/** Самая длинная строка поля вердикта (знаки). */
+const SHORTLIST_VERDICT_TEXT_MAX_CHARS = 400;
+/** Сколько признаков хранится в вердикте. */
+const SHORTLIST_VERDICT_MAX_TRAITS = 20;
+
+/** Вердикт модели по кандидату, проверенный кодом (`src/candidate-verdict.ts`). */
+export interface ShortlistVerdict {
+  verdict: (typeof SHORTLIST_VERDICTS)[number];
+  /** Чем отличается (для `similar`). */
+  differs?: string | undefined;
+  traits?:
+    | ReadonlyArray<{ trait: string; state: (typeof SHORTLIST_TRAIT_STATES)[number] }>
+    | undefined;
+  /** Цитата из данных кандидата, найденная во входе буквально. */
+  quote?: string | undefined;
+  /** Откуда вердикт: пачка оценки, страница сайта, память, сбой. */
+  source: 'batch' | 'site' | 'memory' | 'failure';
+}
+
+/** Ранги вердикта для порядка списка (E1): меньше - выше. */
+export const VERDICT_RANK_CONFIRMED = 0;
+export const VERDICT_RANK_SAME_UNSURE = 1;
+export const VERDICT_RANK_SIMILAR = 2;
+export const VERDICT_RANK_CONTRADICTS = 3;
+export const VERDICT_RANK_UNKNOWN = 4;
+/** `foreign` не показывается никогда и в ранг списка не входит. */
+export const VERDICT_RANK_FOREIGN = 5;
+
+/** Шаг номера пачки при сравнении мест строк одного поставщика (E17). */
+const MODEL_BATCH_STEP = 1_000_000;
+
+/**
+ * Ранг вердикта строки (E1): 0 - `same`, все названные признаки подтверждены (или их нет);
+ * 1 - `same`, есть не указанные; 2 - `similar` без противоречий; 3 - `same`/`similar` с
+ * противоречием названному признаку; 4 - `unknown` (и строка без вердикта, E10); 5 - `foreign`.
+ */
+export function verdictRankOf(entry: { verdict?: ShortlistVerdict | undefined }): number {
+  const verdict = entry.verdict;
+  if (verdict === undefined || verdict.verdict === 'unknown') return VERDICT_RANK_UNKNOWN;
+  if (verdict.verdict === 'foreign') return VERDICT_RANK_FOREIGN;
+  const states = (verdict.traits ?? []).map((item) => item.state);
+  if (states.includes('contradicts')) return VERDICT_RANK_CONTRADICTS;
+  if (verdict.verdict === 'similar') return VERDICT_RANK_SIMILAR;
+  return states.includes('absent') ? VERDICT_RANK_SAME_UNSURE : VERDICT_RANK_CONFIRMED;
+}
+
+/** Строку можно показывать: не `foreign`. */
+export function isShownVerdict(entry: { verdict?: ShortlistVerdict | undefined }): boolean {
+  return verdictRankOf(entry) < VERDICT_RANK_FOREIGN;
+}
+
+const shortlistVerdictSchema: z.ZodType<ShortlistVerdict, z.ZodTypeDef, unknown> = z.object({
+  verdict: z.enum(SHORTLIST_VERDICTS),
+  differs: z.string().max(SHORTLIST_VERDICT_TEXT_MAX_CHARS).optional(),
+  traits: z.array(z.object({
+    trait: z.string().min(1).max(SHORTLIST_VERDICT_TEXT_MAX_CHARS),
+    state: z.enum(SHORTLIST_TRAIT_STATES),
+  })).max(SHORTLIST_VERDICT_MAX_TRAITS).optional(),
+  quote: z.string().max(SHORTLIST_VERDICT_TEXT_MAX_CHARS).optional(),
+  source: z.enum(['batch', 'site', 'memory', 'failure']),
 });
 
 /** Строка шорт-листа: поставщик, источники, по которым он найден, и оценка. */
@@ -347,6 +522,17 @@ export interface ShortlistEntry extends SupplierDetails {
   /** Проверка сайта перед показом (`checkShownSites`): открывается ли ссылка. */
   siteCheck?: SiteCheck | undefined;
   /**
+   * Вердикт модели «тот же / похожий / чужой» для строки (.83, E1). Ставит оценка кандидатов
+   * перед показом; нет поля - строку не оценивали. Код вердикт не меняет.
+   */
+  verdict?: ShortlistVerdict | undefined;
+  /** Место в порядке ответа оценки (E17), внутри одной пачки; 0 - лучшая. */
+  modelOrder?: number | undefined;
+  /** Номер пачки оценки (E17). */
+  modelBatch?: number | undefined;
+  /** Сквозное место по порядку модели (E17): считает `stampModelPlaces`; нет - порядок по рангу. */
+  modelPlace?: number | undefined;
+  /**
    * Виды поставщика из карточки (п.9, 01.12.2026). Пусто - карточки нет или вид в ней не
    * указан, в показе «вид не указан»; поля нет - карточку не прочитали (сбой, прежняя запись).
    */
@@ -382,6 +568,11 @@ export interface ShortlistEntry extends SupplierDetails {
    * смотрит сам. Прежняя версия поле молча отбрасывает (схема не строгая) - откат безопасен.
    */
   siteBlocked?: SiteBlock | undefined;
+  /**
+   * R14: главный складской поставщик без цен по позиции, сайт прочитан, нужного товара на нём
+   * не нашли. Строка остаётся в списке и говорит об этом прямо, а не пропадает молча.
+   */
+  siteProductMissing?: true | undefined;
 }
 
 /** Предел длины строки «Почему в списке», собранной кодом. */
@@ -422,6 +613,10 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   rankReason: z.string().min(1).max(SHORTLIST_REASON_MAX_CHARS).optional(),
   reason: z.string().min(1).max(SHORTLIST_CODE_REASON_MAX_CHARS).optional(),
   siteCheck: siteCheckSchema.optional(),
+  verdict: shortlistVerdictSchema.optional(),
+  modelOrder: z.number().int().min(0).optional(),
+  modelBatch: z.number().int().min(0).optional(),
+  modelPlace: z.number().int().min(0).optional(),
   kinds: z.array(z.enum(SUPPLIER_KINDS)).optional(),
   kindUndetermined: z.literal(true).optional(),
   bitrixCompanyId: z.string().regex(/^[0-9]+$/u).optional(),
@@ -432,6 +627,7 @@ const shortlistEntrySchema: z.ZodType<ShortlistEntry, z.ZodTypeDef, unknown> = z
   webDetails: z.array(webDetailSchema).optional(),
   unchecked: z.enum(UNCHECKED_REASONS).optional(),
   siteBlocked: z.enum(SITE_BLOCKS).optional(),
+  siteProductMissing: z.literal(true).optional(),
   ...supplierDetailsShape,
 });
 
@@ -520,10 +716,27 @@ export interface ShortlistProposal {
    * следующие страницы по нему же, показ объясняет выбор. Нет у записей, сохранённых раньше.
    */
   supplyKind?: RequestSupplyKindDecision | undefined;
+  /**
+   * Место, которое требовала заявка («в Екатеринбурге»): по нему шапка списка говорит, что
+   * подтверждённых в этом месте нет. Нет - место не требовали или запись сохранена раньше.
+   */
+  placeWhere?: string | undefined;
   /** Названия поставщиков, исключённых отказом сотрудника по заявке (строка «исключены»). */
   excludedNames?: string[] | undefined;
   /** Id отклонённых поставщиков: исключение идёт по ним, тёзки с другим id остаются. */
   excludedIds?: string[] | undefined;
+  /**
+   * Отказ от других регионов (R16): сколько поставщиков из других городов и сколько с
+   * неподтверждённым городом или товаром скрыто. Поле есть - отказ действовал (даже при 0).
+   */
+  hiddenOther?: number | undefined;
+  hiddenUnknown?: number | undefined;
+  /** Отказ от готового (R29): сколько складских скрыто; поле есть - отказ действовал. */
+  hiddenReady?: number | undefined;
+  /** Поиск в интернете отверг все сайты и повтор не помог: строка «в интернете не нашли». */
+  webAllRejected?: true | undefined;
+  /** Проверка найденных сайтов не сработала (D20): строка «повторите запрос». */
+  webCheckFailed?: true | undefined;
 }
 
 /** Строка исключена отказом сотрудника: по id, а у записей без id отказов - по названию. */
@@ -548,8 +761,14 @@ export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef,
       compared: z.number().int().positive().optional(),
       orderMethod: z.enum(SHORTLIST_ORDER_METHODS).optional(),
       supplyKind: requestSupplyKindDecisionSchema.optional(),
+      placeWhere: z.string().min(1).max(200).optional(),
       excludedNames: z.array(z.string().min(1)).optional(),
       excludedIds: z.array(z.string().min(1)).optional(),
+      hiddenOther: z.number().int().nonnegative().optional(),
+      hiddenUnknown: z.number().int().nonnegative().optional(),
+      hiddenReady: z.number().int().nonnegative().optional(),
+      webAllRejected: z.literal(true).optional(),
+      webCheckFailed: z.literal(true).optional(),
     }),
   );
 
@@ -696,6 +915,13 @@ export interface MergeOptions {
    * только по кандидатам): веб-кандидат по такому домену к карточке не присоединяется.
    */
   sharedSiteDomains?: ReadonlySet<string> | undefined;
+  /**
+   * Фильтр по отказам сотрудника (R16, R29): возвращает причину, по которой строку нельзя
+   * показывать («другой город», «готовое»), или `undefined`. Применяется ДО сортировки и
+   * отсечения по пределу, поэтому скрытые не занимают места и не возвращаются на следующих
+   * страницах; число скрытых по причинам - в `hidden`.
+   */
+  screen?: ((entry: ShortlistEntry) => string | undefined) | undefined;
 }
 
 interface Group {
@@ -715,15 +941,26 @@ interface Group {
   articles: MarketPriceSample[];
   webPrice: WebPrice | undefined;
   webPrices: MarketPriceSample[] | undefined;
+  /** Лучший вердикт страницы сайта среди веб-кандидатов группы (ответ модели, не решение кода). */
+  siteVerdict: ShortlistVerdict | undefined;
+  /** В группе есть кандидат не из интернета: вердикт страницы к строке целиком не относится. */
+  hasNonWebCandidate: boolean;
   leadTime: string | undefined;
   website: string | undefined;
   specialization: string | undefined;
   cardGroup: string | undefined;
   goodsUnchecked: boolean;
+  /** Кандидаты группы без `siteProof` (обычные) и их пометки проверки сайта. */
+  plainCandidates: number;
+  siteProofs: Set<SiteProof>;
+  siteProofNote: string | undefined;
   /** Лучшая точность среди кандидатов группы (`accuracy`); нет - критериев не было. */
   accuracy: number | undefined;
   accuracyGap: number | undefined;
+  accuracyByGoods: number | undefined;
   definitionConfirmed: boolean;
+  categoryConfirmed: boolean;
+  priceNote: string | undefined;
   /** Лучшая точность находок с ценой: базы (и канала), сайта; без цены (`adoptAccuracy`). */
   baseAccuracy: GroupAccuracy | undefined;
   webAccuracy: GroupAccuracy | undefined;
@@ -737,6 +974,13 @@ interface Group {
   ratingSource: RatingSource | undefined;
   ratingRationale: string | undefined;
   noContacts: true | undefined;
+  fileOrigin: FileOrigin | undefined;
+  /** Лучший по рангу вердикт кандидатов группы; чужой только если чужими были все (.83). */
+  verdict: ShortlistVerdict | undefined;
+  verdictRank: number;
+  /** Место и пачка строки, давшей вердикт группе (E17). */
+  modelOrder: number | undefined;
+  modelBatch: number | undefined;
   /** Поля, чьё значение взято у веб-кандидата (см. `webFields` строки). */
   webFields: Set<WebField>;
   /** Сайт и срок группы, взятые у карточки с пометкой «из интернета» (`cardWebMarks`). */
@@ -758,6 +1002,8 @@ export interface MergeOutcome {
   truncated: number;
   /** Сколько поставщиков исключено, потому что у карточки статус «не работаем» (нет - 0). */
   excludedInactive?: number | undefined;
+  /** Сколько строк скрыл фильтр `screen`, по причинам; нет поля - фильтра не было. */
+  hidden?: Record<string, number> | undefined;
 }
 
 /**
@@ -781,7 +1027,11 @@ export function mergeCandidates(
   const pairs = results
     .filter((result) => result.status === 'ok')
     .flatMap((result) =>
-      result.candidates.map((candidate) => ({ source: result.source, candidate })),
+      result.candidates
+        // .83, E1: чужая строка (вердикт foreign) не участвует в слиянии вовсе: её цены, город,
+        // цитата не попадают ни в текст, ни в xlsx, ни в «ещё N»; видна лучшая по рангу строка.
+        .filter((candidate) => verdictRankOf(candidate) !== VERDICT_RANK_FOREIGN)
+        .map((candidate) => ({ source: result.source, candidate })),
     );
   // Сначала поставщики из базы: внешние кандидаты с тем же названием присоединяются к ним.
   const fromBase = (pair: { candidate: SupplierCandidate }): number =>
@@ -835,14 +1085,22 @@ export function mergeCandidates(
         articles: [],
         webPrice: undefined,
         webPrices: undefined,
+        siteVerdict: undefined,
+        hasNonWebCandidate: false,
         leadTime: undefined,
         website: undefined,
         specialization: undefined,
         cardGroup: undefined,
         goodsUnchecked: false,
+        plainCandidates: 0,
+        siteProofs: new Set(),
+        siteProofNote: undefined,
         accuracy: undefined,
         accuracyGap: undefined,
+        accuracyByGoods: undefined,
         definitionConfirmed: false,
+        categoryConfirmed: false,
+        priceNote: undefined,
         baseAccuracy: undefined,
         webAccuracy: undefined,
         plainAccuracy: undefined,
@@ -853,6 +1111,11 @@ export function mergeCandidates(
         ratingSource: undefined,
         ratingRationale: undefined,
         noContacts: undefined,
+        fileOrigin: undefined,
+        verdict: undefined,
+        verdictRank: Number.POSITIVE_INFINITY,
+        modelOrder: undefined,
+        modelBatch: undefined,
         webFields: new Set(),
         cardWebMarks: new Set(),
         telegramFields: new Set(),
@@ -879,7 +1142,32 @@ export function mergeCandidates(
     adoptField(group, 'contacts', candidate.contacts, origin('contacts'));
     group.webPrice ??= candidate.webPrice;
     group.webPrices ??= candidate.webPrices;
+    if (source !== 'web') group.hasNonWebCandidate = true;
+    else if (candidate.siteVerdict !== undefined) {
+      const current = group.siteVerdict;
+      const order = (value: ShortlistVerdict): number =>
+        SITE_VERDICT_PREFERENCE.indexOf(value.verdict);
+      if (current === undefined || order(candidate.siteVerdict) < order(current)) {
+        group.siteVerdict = candidate.siteVerdict;
+      }
+    }
     group.noContacts ??= candidate.noContacts;
+    group.fileOrigin ??= candidate.fileOrigin;
+    // Кандидат без вердикта - ранг «не определено»: он не даёт группе стать «чужой».
+    const candidateRank = verdictRankOf(candidate);
+    // Тот же ранг у двух строк поставщика - берётся строка с лучшим местом (пачка, затем порядок).
+    const placeOf = (batch: number | undefined, order: number | undefined): number =>
+      order === undefined ? Number.POSITIVE_INFINITY : (batch ?? 0) * MODEL_BATCH_STEP + order;
+    const better =
+      candidateRank === group.verdictRank &&
+      placeOf(candidate.modelBatch, candidate.modelOrder) <
+        placeOf(group.modelBatch, group.modelOrder);
+    if (candidateRank < group.verdictRank || better) {
+      group.verdict = candidate.verdict;
+      group.verdictRank = candidateRank;
+      group.modelOrder = candidate.modelOrder;
+      group.modelBatch = candidate.modelBatch;
+    }
     const hadLeadTime = group.leadTime !== undefined;
     adoptField(group, 'leadTime', candidate.leadTime, origin('leadTime'));
     // Пометка карточки идёт за значением: срок взят у этого кандидата - и пометка его.
@@ -892,7 +1180,20 @@ export function mergeCandidates(
       group.specialization ??= candidate.specialization;
       group.cardGroup ??= candidate.cardGroup;
       group.goodsUnchecked ||= candidate.goodsUnchecked === true;
+      if (candidate.siteProof === undefined) group.plainCandidates += 1;
+      else {
+        group.siteProofs.add(candidate.siteProof);
+        group.siteProofNote ??= candidate.siteProofNote;
+      }
       group.definitionConfirmed ||= candidate.definitionConfirmed === true;
+      group.categoryConfirmed ||= candidate.categoryConfirmed === true;
+      group.priceNote ??= candidate.priceNote;
+    }
+    // D30: проверка по заголовку найденной страницы (интернет-кандидат): товар назван, цвет и объём
+    // подтверждены. Она доходит до строки и при слиянии с карточкой базы; обычных кандидатов не считает.
+    if (source === 'web' && candidate.siteProof !== undefined) {
+      group.siteProofs.add(candidate.siteProof);
+      group.siteProofNote ??= candidate.siteProofNote;
     }
     // Рейтинг, источник и обоснование берутся вместе из одного кандидата. Условие прежнее
     // (`??=`): пока оценки нет (undefined или null), её занимает следующий кандидат, в том
@@ -915,8 +1216,27 @@ export function mergeCandidates(
     }
   }
   const all = [...groups.values()];
-  const active = all.filter((group) => group.status !== 'inactive');
-  const entryOf = new Map(active.map((group) => [group.supplierId, toEntry(group)]));
+  const notInactive = all.filter((group) => group.status !== 'inactive');
+  // .83, E1: `foreign` не показывается и не считается ни в пуле, ни в «ещё N».
+  // Чужой и по вердикту страницы сайта (строка целиком из интернета, общего вердикта нет).
+  const foreignBySite = (group: Group): boolean =>
+    group.verdict === undefined &&
+    !group.hasNonWebCandidate &&
+    group.siteVerdict?.verdict === 'foreign';
+  const active = notInactive.filter(
+    (group) => group.verdictRank !== VERDICT_RANK_FOREIGN && !foreignBySite(group),
+  );
+  // E17: места по порядку модели считаются по всему набору групп: пул и показ видят один порядок.
+  const namedLocations = options.locations ?? [];
+  const stamped = stampModelPlaces(
+    active.map((group) => toEntry(group)),
+    namedLocations.length === 0 ? undefined : (entry) => locationIndexOf(entry, namedLocations),
+  );
+  const entryOf = new Map(active.map((group, at) => [group.supplierId, stamped[at] as ShortlistEntry]));
+  const accuracyKeyOfGroup = (group: Group): number => {
+    // Ключ считается по строке показа, а не по группе: у группы источники - множество, а не список.
+    return accuracyKeyOf(entryOf.get(group.supplierId) ?? toEntry(group));
+  };
   const tierOf = (group: Group): number => {
     const entry = entryOf.get(group.supplierId);
     return entry === undefined ? 0 : shortlistTierOf(entry);
@@ -925,17 +1245,28 @@ export function mergeCandidates(
   // без цены): фиксированных мест веба нет, он добирает то, чего не хватило базе (решение
   // владельца, этап 135). Внутри яруса - больше источников, «действующий» выше «нового».
   const locations = options.locations ?? [];
-  const ranked = active.sort(
+  // Фильтр по отказам сотрудника - до сортировки и отсечения по пределу (R16, R29).
+  const hidden: Record<string, number> = {};
+  const visible =
+    options.screen === undefined
+      ? active
+      : active.filter((group) => {
+          const reason = options.screen?.(entryOf.get(group.supplierId) ?? toEntry(group));
+          if (reason !== undefined) hidden[reason] = (hidden[reason] ?? 0) + 1;
+          return reason === undefined;
+        });
+  const ranked = visible.sort(
     (a, b) =>
       // Топ собирается из базы, канал добирает места после неё, интернет - после канала
       // (решение владельца 01.12.2026): в том же порядке источники идут в пул, чтобы при его
       // обрезке канал не вытеснил базу, а интернет - канал. Внутри источника первыми идут
       // названные локации, чтобы их поставщики не отсеялись.
       // D5 (19.12): первый ключ - точность по критериям запроса, источник - второй.
-      accuracyKeyOf(a) - accuracyKeyOf(b) ||
+      accuracyKeyOfGroup(a) - accuracyKeyOfGroup(b) ||
       groupSourceRank(a) - groupSourceRank(b) ||
       Number(b.fromBase) - Number(a.fromBase) ||
       locationIndexOf(a, locations) - locationIndexOf(b, locations) ||
+      fileOriginRank(a) - fileOriginRank(b) ||
       tierOf(b) - tierOf(a) ||
       // Внутри яруса поставщик с карточкой в базе выше веб-кандидата (в хвосте без цен тоже).
       Number(b.fromBase) - Number(a.fromBase) ||
@@ -955,8 +1286,22 @@ export function mergeCandidates(
     entries: kept,
     ...(pool.length === 0 ? {} : { pool }),
     truncated: ranked.length - kept.length,
-    ...(all.length > active.length ? { excludedInactive: all.length - active.length } : {}),
+    ...(options.screen === undefined ? {} : { hidden }),
+    ...(all.length > notInactive.length
+      ? { excludedInactive: all.length - notInactive.length }
+      : {}),
   };
+}
+
+/**
+ * Итог проверки сайта по группе: обычное доказательство другого кандидата (строка прайса, точная
+ * категория) не ухудшается `similar`; `exact` его повышает. Без обычного доказательства:
+ * exact, затем similar. Проверки не было - `undefined`.
+ */
+function siteProofOfGroup(group: Group): SiteProof | undefined {
+  if (group.siteProofs.has('exact')) return 'exact';
+  if (group.plainCandidates > 0) return undefined;
+  return group.siteProofs.has('similar') ? 'similar' : undefined;
 }
 
 /** Строка шорт-листа из группы слияния. */
@@ -975,15 +1320,27 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.articles.length === 0 ? {} : { articles: pickArticles(group.articles) }),
     ...(group.webPrice === undefined ? {} : { webPrice: group.webPrice }),
     ...(group.webPrices === undefined ? {} : { webPrices: group.webPrices }),
+    // Вердикт страницы идёт в строку, только если вся строка - из интернета: у строки с карточкой
+    // базы вердикт даёт общая оценка кандидатов.
+    ...(group.siteVerdict === undefined || group.hasNonWebCandidate
+      ? {}
+      : { verdict: group.siteVerdict }),
     ...(group.leadTime === undefined ? {} : { leadTime: group.leadTime }),
     ...(group.website === undefined ? {} : { website: group.website }),
     ...(group.specialization === undefined ? {} : { specialization: group.specialization }),
     ...(group.cardGroup === undefined ? {} : { cardGroup: group.cardGroup }),
     // Пометка - только у строки без единой цены: цена из другого источника её снимает.
     ...(group.goodsUnchecked && !groupHasPrice(group) ? { goodsUnchecked: true as const } : {}),
+    ...(siteProofOfGroup(group) === undefined ? {} : { siteProof: siteProofOfGroup(group) }),
+    ...(siteProofOfGroup(group) === undefined || group.siteProofNote === undefined
+      ? {}
+      : { siteProofNote: group.siteProofNote }),
     ...(group.accuracy === undefined ? {} : { accuracy: group.accuracy }),
     ...(group.accuracyGap === undefined ? {} : { accuracyGap: group.accuracyGap }),
+    ...(group.accuracyByGoods === undefined ? {} : { accuracyByGoods: group.accuracyByGoods }),
     ...(group.definitionConfirmed ? { definitionConfirmed: true as const } : {}),
+    ...(group.categoryConfirmed ? { categoryConfirmed: true as const } : {}),
+    ...(group.priceNote === undefined ? {} : { priceNote: group.priceNote }),
     ...(group.webLead && (group.prices.size > 0 || group.articles.length > 0)
       ? { webPriceLead: true as const }
       : {}),
@@ -991,6 +1348,10 @@ function toEntry(group: Group): ShortlistEntry {
     ...(group.ratingSource === undefined ? {} : { ratingSource: group.ratingSource }),
     ...(group.ratingRationale === undefined ? {} : { ratingRationale: group.ratingRationale }),
     ...(group.noContacts === undefined ? {} : { noContacts: group.noContacts }),
+    ...(group.fileOrigin === undefined ? {} : { fileOrigin: group.fileOrigin }),
+    ...(group.verdict === undefined ? {} : { verdict: group.verdict }),
+    ...(group.modelOrder === undefined ? {} : { modelOrder: group.modelOrder }),
+    ...(group.modelBatch === undefined ? {} : { modelBatch: group.modelBatch }),
     ...(group.webFields.size === 0
       ? {}
       : { webFields: WEB_FIELDS.filter((field) => group.webFields.has(field)) }),
@@ -1025,6 +1386,8 @@ export function isCardWebMarked(
 interface GroupAccuracy {
   rank: number;
   gap: number;
+  /** Ранг без города, если город поднял `rank`. */
+  goods?: number | undefined;
 }
 
 /** Лучше ли `a`, чем `b`: меньший ранг, при равном - меньшее расхождение объёма. */
@@ -1059,6 +1422,7 @@ function adoptAccuracy(group: Group, candidate: SupplierCandidate, source: Suppl
     const next: GroupAccuracy = {
       rank: candidate.accuracy,
       gap: candidate.accuracyGap ?? Number.POSITIVE_INFINITY,
+      goods: candidate.accuracyByGoods,
     };
     const slot = !priced ? 'plainAccuracy' : isWeb ? 'webAccuracy' : 'baseAccuracy';
     const known = group[slot];
@@ -1076,6 +1440,7 @@ function adoptAccuracy(group: Group, candidate: SupplierCandidate, source: Suppl
   if (shown === undefined) return;
   group.accuracy = shown.rank;
   group.accuracyGap = Number.isFinite(shown.gap) ? shown.gap : undefined;
+  group.accuracyByGoods = shown.goods;
 }
 
 /** Есть ли у группы хоть одна цена (прайс, страница сайта). */

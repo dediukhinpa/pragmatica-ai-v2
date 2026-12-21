@@ -43,6 +43,7 @@ import {
   type RequestSupplyKind,
 } from '../../kit/domain/request-supply-kind';
 import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
+import { VERDICT_RANK_UNKNOWN, verdictRankOf } from '../../kit/domain/shortlist';
 import { matchesLocation } from '../../kit/domain/shortlist-location';
 import { SHORTLIST_ARTICLES_IN_CHAT, plainForeignText } from '../../kit/domain/shortlist-articles';
 import {
@@ -62,6 +63,16 @@ import { SUPPLIER_KIND_LABELS, type SupplierKind } from '../../kit/domain/suppli
 import { maskDigitSeries, redactTextRisks } from '@business-ai/core';
 import type { ChatBlock, ChatBlockRow } from '@business-ai/core';
 import { bold, bullets } from '../../chat-layout';
+import { fileOriginHeading } from '../../file-origin-note';
+import {
+  NO_MADE_TO_ORDER_TEXT,
+  madeToOrderLine,
+  noExactPlaceText,
+  noPlaceMatchText,
+  otherPlacesLine,
+  placeVerdictLine,
+  suitableBySubject,
+} from '../../shortlist-place';
 
 /**
  * Тексты шорт-листа для менеджера (ТЗ, разд. 4). Строит код, не модель: контакты поставщиков
@@ -240,6 +251,16 @@ function priceValueText(price: MarketPriceSample, currency: string): string {
     : `${formatPriceWithQualifier({ ...price, currency })}${tiers}`;
 }
 
+/** Пометка цены, которую файл поставщика называет ориентировочной (R34). */
+export const ROUGH_PRICE_NOTE = 'ориентировочно';
+const ROUGH_WORD = /ориентиров/iu;
+
+/** Файл называет цену ориентировочной в описании или условиях; условие уже в скобках - без повтора. */
+function isRoughFromFile(price: MarketPriceSample): boolean {
+  if (price.note !== undefined && ROUGH_WORD.test(price.note)) return false;
+  return ROUGH_WORD.test(price.description ?? '');
+}
+
 /** Пометка цены, когда товар лишь похож на позицию заявки (сайт или оценка `analog`). */
 export const SIMILAR_NOTE = 'похожий товар';
 
@@ -301,6 +322,130 @@ export function excludedLine(names: readonly string[]): string {
 }
 
 /**
+ * Строка шапки, когда заявка требовала место, а в списке нет ни одного поставщика, подтверждённого
+ * в нём (подтверждённым код ставит метку локации, остальным - пометку места). Названные
+ * сотрудником поставщики идут первыми и без проверки места - они не в счёт.
+ */
+/** Просили изготовителей в городе, а подтверждённые в нём - только склады и магазины (R12). */
+export function noMakerInPlaceLines(proposal: ShortlistProposal): string[] {
+  const where = proposal.placeWhere;
+  const decision = proposal.supplyKind;
+  if (where === undefined || decision === undefined || !isContractSelection(decision.kind)) {
+    return [];
+  }
+  if (decision.basis !== 'rule' && decision.basis !== 'form') return [];
+  // Только подходящие по предмету строки города (вердикт модели, ранг 0-3): у «не определено»
+  // вид ничего не значит; если подходящих нет, об этом говорит первая строка R16.
+  const local = proposal.entries.filter(
+    (entry) =>
+      entry.locationGroup !== undefined &&
+      entry.namedByManager !== true &&
+      suitableBySubject(entry),
+  );
+  // Вид неизвестен хоть у одной - утверждать нечего: «не нашли» было бы догадкой.
+  if (local.length === 0 || local.some((entry) => (entry.kinds ?? []).length === 0)) return [];
+  const makes = (entry: Entry): boolean =>
+    (entry.kinds ?? []).some((kind) => kind !== 'stock');
+  if (local.some(makes)) return [];
+  // `where` уже с предлогом («в Екатеринбурге»): второе «в» давало «в в».
+  return [`Изготовителей ${where} не нашли: из подтверждённых в городе только склады.`];
+}
+
+/**
+ * Шапка при показанных строках без определённого вердикта (E9, слова владельца): они стоят в
+ * конце списка, и сказано прямо, что модель не смогла определить, тот ли это товар.
+ */
+export const UNKNOWN_VERDICT_HEAD_TEXT =
+  'По части строк модель не смогла определить, тот ли это товар - они в конце списка.';
+
+export function unknownVerdictLines(proposal: ShortlistProposal): string[] {
+  const shown = proposal.entries.filter(
+    (entry) => entry.namedByManager !== true && verdictRankOf(entry) === VERDICT_RANK_UNKNOWN,
+  );
+  return shown.length === 0 ? [] : [UNKNOWN_VERDICT_HEAD_TEXT];
+}
+
+function noPlaceMatchLines(proposal: ShortlistProposal): string[] {
+  const where = proposal.placeWhere;
+  if (where === undefined || proposal.entries.length === 0) return [];
+  // Подтверждённые в городе есть, но товар в них только похожий: честная первая строка (R16).
+  const verdict = placeVerdictLine(proposal.entries);
+  if (verdict === 'exact') return [];
+  return [verdict === 'similar' ? noExactPlaceText(where) : noPlaceMatchText(where, true)];
+}
+
+/**
+ * Одна строка о правиле порядка (R33): по каким ключам стоят поставщики. Только когда есть что
+ * упорядочивать; про город и вид - только если их назвал сотрудник.
+ */
+export function orderRuleLines(proposal: ShortlistProposal): string[] {
+  if (proposal.entries.length < 2) return [];
+  // R16: город назван - сначала подходящие по товару из города, затем остальные; точность
+  // (D17, D30) работает внутри групп, а расхождение по названному критерию остаётся последним.
+  const keys = [
+    ...(proposal.placeWhere === undefined
+      ? []
+      : ['подходящие по товару из названного города, затем остальные']),
+    'точность совпадения с товаром и критериями заявки',
+    ...(proposal.supplyKind === undefined
+      ? []
+      : ['вид поставщика (без указанного вида - позже)']),
+    'источник (база, канал, интернет)',
+  ];
+  return [`Порядок: ${keys.join(', затем ')}.`];
+}
+
+/**
+ * Строка о виде запроса без фразы о порядке: порядок в шапке называет одна строка
+ * (`orderRuleLines`), иначе «сначала поставщики этого вида» спорило бы с точностью (D17).
+ */
+function supplyKindHeadLine(decision: NonNullable<ShortlistProposal['supplyKind']>): string {
+  return `${supplyKindLine(decision).replace(/;.*$/u, '')}.`;
+}
+
+/** Первая строка, когда поиск в интернете отверг все сайты (R14: честно, а не пустой список). */
+export const WEB_ALL_REJECTED_TEXT = 'В интернете подходящих не нашли.';
+
+/** Проверка найденных сайтов не сработала даже после повтора (D20): сайты не показываются. */
+export const WEB_CHECK_FAILED_TEXT = 'Найденные сайты проверить не удалось, повторите запрос.';
+
+/** Строка о веб-поиске: приоритет у «не удалось проверить», затем «не нашли». */
+function webOutcomeLines(proposal: ShortlistProposal): string[] {
+  if (proposal.webCheckFailed === true) return [WEB_CHECK_FAILED_TEXT];
+  return proposal.webAllRejected === true ? [WEB_ALL_REJECTED_TEXT] : [];
+}
+
+/** Строки о скрытом по отказам сотрудника («ещё N», «готовые не показаны») и об интернете. */
+function hiddenLines(proposal: ShortlistProposal): string[] {
+  const other = otherPlacesLine({
+    other: proposal.hiddenOther ?? 0,
+    unknown: proposal.hiddenUnknown ?? 0,
+  });
+  const ready = madeToOrderLine(proposal.hiddenReady ?? 0);
+  // Строка стоит отдельно в шапке: с заглавной буквы.
+  const capital = (line: string): string => `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
+  return [other, ready].filter((line): line is string => line !== undefined).map(capital);
+}
+
+/**
+ * Строки пустого ответа: первая говорит, почему пусто (город, готовое, интернет), затем строки о
+ * скрытом. Причин нет - прежняя общая фраза.
+ */
+export function emptyShortlistLines(proposal: ShortlistProposal): string[] {
+  const first = [
+    ...(proposal.placeWhere !== undefined && proposal.hiddenOther !== undefined
+      ? [noPlaceMatchText(proposal.placeWhere, false)]
+      : []),
+    ...(proposal.hiddenReady !== undefined ? [NO_MADE_TO_ORDER_TEXT] : []),
+    ...webOutcomeLines(proposal),
+  ];
+  return [
+    ...(first.length === 0 ? ['Подходящих поставщиков не нашлось.'] : first),
+    ...hiddenLines(proposal),
+  ];
+}
+
+/**
  * Шапка сообщения о шорт-листе: заголовок, название заявки и строка о числе сравнённых
  * кандидатов. Средней цены в ней нет (решение владельца 01.12.2026, п.6).
  */
@@ -316,7 +461,15 @@ export function shortlistHeaderLines(
   return [
     ...shortlistTitleLines(label),
     // Вид запроса (решение 08.12.2026): у записей, сохранённых раньше, его нет - строки нет.
-    ...(proposal.supplyKind === undefined ? [] : [supplyKindLine(proposal.supplyKind)]),
+    ...(proposal.supplyKind === undefined ? [] : [supplyKindHeadLine(proposal.supplyKind)]),
+    // .82: место требовали, а подтверждённых в нём нет - говорит код, не модель.
+    ...noPlaceMatchLines(proposal),
+    ...noMakerInPlaceLines(proposal),
+    ...unknownVerdictLines(proposal),
+    ...orderRuleLines(proposal),
+    // Скрытое по отказам сотрудника и итог поиска в интернете - тоже слова кода (R16, R29).
+    ...hiddenLines(proposal),
+    ...webOutcomeLines(proposal),
     // Отказы сотрудника по заявке: он видит, кого код убрал из подбора (order/60).
     ...(proposal.excludedNames === undefined || proposal.excludedNames.length === 0
       ? []
@@ -778,10 +931,12 @@ export function articleText(
   const pair = counterpart === undefined ? '' : ` / ${counterpart}`;
   // Условия цены («от 32 кг») и справка о неподтверждённой цене - как были у «Стоимости».
   const terms = price.note === undefined ? '' : ` (${price.note})`;
+  // R34: «цены ориентировочные» из файла видны рядом с ценой, а не только в описании.
+  const roughFromFile = isRoughFromFile(price) ? ` (${ROUGH_PRICE_NOTE})` : '';
   const unconfirmed = price.unconfirmed === undefined ? '' : ` (${price.unconfirmed})`;
   const parts = [
     `${sku}${name}: ${priceValueText(price, currency)}${dateNotes(price)}, ` +
-      `${vatNote(price.vat)}${pair}${terms}${unconfirmed}${rough}${ready}`,
+      `${vatNote(price.vat)}${pair}${terms}${roughFromFile}${unconfirmed}${rough}${ready}`,
     ...stockParts(price, forModel),
   ];
   if (options.description) {
@@ -1076,6 +1231,10 @@ interface EntryField {
  * карточку нет: карточки отдаются файлом. Единый источник для текстового отката и карточек
  * чата: они не расходятся.
  */
+const FILE_LABEL = 'Файл';
+const SITE_PROOF_LABEL = 'На сайте поставщика';
+const ORIGIN_NOTE_LABEL = 'Основание';
+
 function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
   const { view, moreInFile, forModel } = show;
   const fields: EntryField[] = [];
@@ -1095,6 +1254,15 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
     view.requiredChars === undefined
       ? text
       : cutKeepingSourceNotes(text, view.requiredChars, cutValue);
+  // R18: строка из файла-раздела: основание определения поставщика и файл отдельными строками.
+  if (entry.fileOrigin !== undefined) {
+    const note = fileOriginHeading(entry.fileOrigin).note;
+    if (note !== undefined) add(ORIGIN_NOTE_LABEL, note);
+    // Только имя файла: в полном пути бывают фамилии сотрудников; файл - кнопкой под списком.
+    add(FILE_LABEL, entry.fileOrigin.file.split('/').at(-1) ?? entry.fileOrigin.file);
+  }
+  // D22: товар найден на сайте самого поставщика - цитата и ссылка (готовый текст поиска).
+  if (entry.siteProofNote !== undefined) add(SITE_PROOF_LABEL, entry.siteProofNote);
   add('Срок', required(leadTimeText(entry, forModel, '\n')));
   add('Контакты', required(contactsText(entry) || webContactsText(entry)));
   add('Вид', kindsText(entry.kinds, entry.kindUndetermined));
@@ -1193,6 +1361,11 @@ function entryFields(entry: Entry, show: ShowOptions): EntryField[] {
   return fields;
 }
 
+/** Заголовок строки: у строки из файла-раздела - по определению поставщика файла (R18). */
+function entryTitle(entry: Entry): string {
+  return entry.fileOrigin === undefined ? entry.name : fileOriginHeading(entry.fileOrigin).title;
+}
+
 /** Строки одного поставщика (текстовый откат): заголовок и заполненные поля. */
 export function entryLines(
   entry: Entry,
@@ -1201,7 +1374,7 @@ export function entryLines(
 ): string[] {
   const sources = entry.sources.map((source) => sourceLabel(source)).join(', ');
   const notes = `${namedNote(entry)}${locationNote(entry)}`;
-  const header = `${bold(`${index + 1}. Поставщик: ${entry.name}`)} (${sources})${notes}`;
+  const header = `${bold(`${index + 1}. Поставщик: ${entryTitle(entry)}`)} (${sources})${notes}`;
   const body = entryFields(entry, show).map((field) => {
     // Пункты многострочного значения стоят с отступом под своей подписью.
     // В текстовом откате кликабельной ссылки нет: адрес компании Битрикса идёт в самой строке.
@@ -1242,7 +1415,7 @@ export function entryCardBlocks(
     {
       kind: 'message',
       text:
-        `[B]${index + 1}. ${bbSafe(entry.name)}[/B] · ${sources}${namedNote(entry)}` +
+        `[B]${index + 1}. ${bbSafe(entryTitle(entry))}[/B] · ${sources}${namedNote(entry)}` +
         bbSafe(locationNote(entry)),
     },
     { kind: 'grid', rows },

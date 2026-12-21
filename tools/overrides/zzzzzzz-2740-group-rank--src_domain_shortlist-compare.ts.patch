@@ -1,0 +1,31 @@
+--- src/domain/shortlist-compare.ts
++++ src/domain/shortlist-compare.ts
+@@ -215,6 +215,7 @@
+       coveredOf(b).covered - coveredOf(a).covered ||
+       coveredOf(b).exact - coveredOf(a).exact ||
+       ascendingKnownFirst(prices.get(a.supplierId), prices.get(b.supplierId)) ||
++      groupRank(a) - groupRank(b) ||
+       Number(hasContactsOf(b)) - Number(hasContactsOf(a)) ||
+       minorDataCount(b) - minorDataCount(a) ||
+       ascendingKnownFirst(days.get(a.supplierId), days.get(b.supplierId)) ||
+@@ -222,6 +223,20 @@
+   );
+ }
+ 
++/** Слов группы в строке «по какой группе найден» (после двоеточия), которые показываются. */
++const GROUP_WORDS_CAP = 8;
++
++/**
++ * Место карточки, найденной только по товарной группе: чем больше слов группы названо в её
++ * категориях («брелоки, шармы»), тем она ближе к запросу; найденные по товару идут раньше всех.
++ */
++function groupRank(entry: Pick<ShortlistEntry, 'cardGroup'>): number {
++  if (entry.cardGroup === undefined) return 0;
++  const words = entry.cardGroup.split(': ')[1]?.split(', ') ?? [];
++  const named = words.filter((word) => word !== '…').length;
++  return 1 + GROUP_WORDS_CAP - Math.min(named, GROUP_WORDS_CAP);
++}
++
+ /**
+  * Подозрительная «цена от»: во сколько раз она должна превышать медиану точных цен остальных
+  * кандидатов той же позиции. «От 30 000 ₽» за услугу рядом с товаром по 400-900 ₽ - это не цена

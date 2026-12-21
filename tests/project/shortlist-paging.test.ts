@@ -65,6 +65,7 @@ import {
   type OrderTestDeps,
 } from '../agents/order-support';
 import { MANAGER_THREAD } from '../agents/support';
+import { StubCandidateVerdictChecker } from './candidate-verdict-stub';
 
 /** Дата прайса в синтетических данных. */
 const PRICE_DATE = '2026-01-01T00:00:00.000Z';
@@ -251,6 +252,13 @@ function sentText(deps: PagingDeps, skip: number): string {
 }
 
 let deps: PagingDeps;
+
+/** Запрос плана с опорными словами смысла: «Арматура» и «Арматура сувенирная продукция оптом». */
+function isQuery(query: string, head: string, wholesale: boolean): boolean {
+  const own = query === head || query.startsWith(`${head} `);
+  const other = head === 'Арматура' && query.startsWith('Арматура сетка');
+  return own && !other && query.endsWith('оптом') === wholesale;
+}
 
 describe('showMoreSuppliers: отказы сотрудника на следующей странице', () => {
   test('строка «Учёл: ... исключены» есть и в сообщении страницы «ещё»', async () => {
@@ -694,9 +702,9 @@ describe('showMoreSuppliers: повторы, кэш и пределы', () => {
     const planned = ['Арматура', 'Арматура сетка'];
     const answer = (query: string): WebSearchHit[] => {
       if (query.startsWith('site:')) return [];
-      if (query === 'Арматура') return hitsOf('i', HITS_PER_SEARCH);
-      if (query === 'Арматура оптом') return hitsOf('a', HITS_PER_SEARCH);
-      if (query === 'Арматура сетка оптом') return hitsOf('b', HITS_PER_SEARCH);
+      if (isQuery(query, 'Арматура', false)) return hitsOf('i', HITS_PER_SEARCH);
+      if (isQuery(query, 'Арматура', true)) return hitsOf('a', HITS_PER_SEARCH);
+      if (isQuery(query, 'Арматура сетка', true)) return hitsOf('b', HITS_PER_SEARCH);
       return [];
     };
     deps = await setup({ base: 0, web: 0, answer });
@@ -957,9 +965,9 @@ describe('showMoreSuppliers: показ, выбор и обогащение', ()
     const planned = ['Арматура', 'Арматура сетка'];
     const answer = (query: string): WebSearchHit[] => {
       if (query.startsWith('site:')) return [];
-      if (query === 'Арматура') return hitsOf('i', HITS_PER_SEARCH);
-      if (query === 'Арматура оптом') return hitsOf('a', HITS_PER_SEARCH);
-      if (query === 'Арматура сетка оптом') return hitsOf('b', HITS_PER_SEARCH);
+      if (isQuery(query, 'Арматура', false)) return hitsOf('i', HITS_PER_SEARCH);
+      if (isQuery(query, 'Арматура', true)) return hitsOf('a', HITS_PER_SEARCH);
+      if (isQuery(query, 'Арматура сетка', true)) return hitsOf('b', HITS_PER_SEARCH);
       return [];
     };
     deps = await setup({ base: 0, web: 0, answer });
@@ -1330,5 +1338,40 @@ describe('showMoreSuppliers: источник страницы (patch-155, «н�
     expect(SHORTLIST_PAGING_PROMPT).toContain("source='web'");
     expect(SHORTLIST_PAGING_PROMPT).toContain('source_unavailable');
     expect(showMoreSuppliers.description).toContain('«ещё в интернете»');
+  });
+});
+
+describe('showMoreSuppliers: вердикты оценки (.83)', () => {
+  test('чужой на следующей странице не показан, остальные на месте', async () => {
+    deps = await setup({ base: BASE_LARGE, web: 0 });
+    deps.candidateVerdict = new StubCandidateVerdictChecker((text) =>
+      text.includes('чужой') ? 'foreign' : 'same');
+    await deps.prices.saveImport(
+      'base-13',
+      [{
+        supplierId: 'base-13',
+        productName: 'Арматура 12 мм чужой',
+        price: BASE_PRICE_START * BASE_LARGE,
+        currency: 'RUB',
+        date: PRICE_DATE,
+      }],
+      'seed-foreign',
+    );
+    await firstPage(deps);
+    const page1 = await entriesOf(deps);
+    await more(deps, 2);
+    const all = await entriesOf(deps);
+    expect(idsOf(page1)).not.toContain('base-13');
+    expect(idsOf(all)).not.toContain('base-13');
+    expect(baseOf(all).length).toBeGreaterThan(page1.length);
+  });
+
+  test('модель не определила: строки идут, на странице сказано об этом (E9)', async () => {
+    deps = await setup({ base: BASE_LARGE, web: 0 });
+    deps.candidateVerdict = new StubCandidateVerdictChecker(() => 'unknown');
+    await firstPage(deps);
+    const sentBefore = deps.chat.outbox.length;
+    expect((await more(deps, 2)).status).toBe('shown');
+    expect(sentText(deps, sentBefore)).toContain('модель не смогла определить');
   });
 });

@@ -40,6 +40,13 @@ export const PSEUDO_MEASURE_FILES: readonly string[] = [
   'src/kit/domain/supplier-card.ts',
   'src/kit/domain/marketplace-sites.ts',
   'src/kit/domain/supplier-registry.ts',
+  'src/kit/adapters/litellm/web-candidate-model.ts',
+  'src/kit/domain/price-stock.ts',
+  'src/kit/domain/product-search.ts',
+  'src/price-unit-evidence.ts',
+  'src/candidate-verdict.ts',
+  'src/kit/domain/candidate-verdict-answer.ts',
+  'src/kit/domain/web-candidate.ts',
 ];
 
 /** Корень проекта в образе app. */

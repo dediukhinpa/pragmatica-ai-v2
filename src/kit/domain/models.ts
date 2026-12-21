@@ -40,6 +40,23 @@ export interface RequestCriteria {
   maxPrice?: number | undefined;
   /** Город, как он назван в справочнике («Челябинск»). */
   city?: string | undefined;
+  /**
+   * Сотрудник отказался от других регионов («мне нужно в Екатеринбурге», «другие регионы не
+   * нужны»): в списке остаются подтверждённые в городе, прочие считаются в строку «ещё N».
+   * Ставит код по словам сотрудника; «покажи другие города» признак снимает.
+   */
+  cityOnly?: true | undefined;
+  /**
+   * Сотрудник просит искать только в интернете («ищи через интернет»): подбор по текущей
+   * заявке идёт только из интернета. Ставит код; просьба искать в базе или новая заявка снимает.
+   */
+  webOnly?: true | undefined;
+  /**
+   * Сотрудник отказался от готового («а не продаёт готовые», «не со склада»): в подборе только
+   * изготовители и поставщики без указанного вида. Ставит код; обратная просьба или новая заявка
+   * снимает.
+   */
+  madeToOrderOnly?: true | undefined;
 }
 
 /** Позиция заявки на расчёт. */
@@ -66,12 +83,21 @@ export interface RequestItem {
    * заявки (`extractRequestCriteria`), а не модель. Решают отбор и порядок строк прайса.
    */
   criteria?: RequestCriteria | undefined;
+  /**
+   * Сотрудник просит найти изготовителя («кто делает ...»): признак берёт код из его слов при
+   * приёме заявки (`makerAskForItem`), модель его не ставит. Решает вид запроса - контрактная
+   * продукция. Старые заявки поля не имеют.
+   */
+  makerAsk?: true | undefined;
 }
 const requestCriteriaSchema: z.ZodType<RequestCriteria, z.ZodTypeDef, unknown> = z.object({
   colors: z.array(z.string().min(1)).max(5).optional(),
   volumesMl: z.array(z.number().positive()).max(5).optional(),
   maxPrice: z.number().positive().optional(),
   city: z.string().min(1).max(100).optional(),
+  cityOnly: z.literal(true).optional(),
+  webOnly: z.literal(true).optional(),
+  madeToOrderOnly: z.literal(true).optional(),
 });
 const requestItemSchema: z.ZodType<RequestItem, z.ZodTypeDef, unknown> = z.object({
   name: z.string().min(1),
@@ -84,6 +110,7 @@ const requestItemSchema: z.ZodType<RequestItem, z.ZodTypeDef, unknown> = z.objec
     .optional(),
   requirements: z.string().min(1).max(REQUEST_ITEM_REQUIREMENTS_MAX_CHARS).optional(),
   criteria: requestCriteriaSchema.optional(),
+  makerAsk: z.literal(true).optional(),
 });
 
 /** Заявка на расчёт. */

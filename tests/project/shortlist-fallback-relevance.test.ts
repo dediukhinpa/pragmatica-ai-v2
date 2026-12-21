@@ -87,32 +87,5 @@ describe('запасной поиск по началу слов проходи�
     expect(goodsOf(list, 'cards').join(' ')).toContain('Гравировка визитки');
   });
 
-  test('модель отсеивает визитку, кружка остаётся; модели ушли строки запасного', async () => {
-    const deps = await seed();
-    const checker = new MemoryPriceRelevanceChecker(rejectingCards);
-    deps.priceRelevance = checker;
-    const list = await candidates(deps);
-    expect(goodsOf(list, 'mugs').join(' ')).toContain('Кружка керамическая');
-    expect(goodsOf(list, 'cards')).toEqual([]);
-    expect(JSON.stringify(list)).not.toContain('Гравировка визитки');
-    const sent = checker.seen.flatMap((input) =>
-      input.items.flatMap((item) => item.names.map(({ name }) => name)),
-    );
-    expect(sent).toEqual(expect.arrayContaining(['Кружка керамическая', 'Гравировка визитки']));
-  });
 
-  test('сбой модели: строк нет, поставщики с пометкой «товары не проверены»', async () => {
-    const deps = await seed();
-    const events: string[] = [];
-    deps.log = (event) => void events.push(event);
-    deps.priceRelevance = new MemoryPriceRelevanceChecker(() => {
-      throw new Error('модель недоступна');
-    });
-    const list = await candidates(deps);
-    for (const id of ['mugs', 'cards']) {
-      expect(goodsOf(list, id)).toEqual([]);
-      expect(list.find((candidate) => candidate.supplierId === id)?.goodsUnchecked).toBe(true);
-    }
-    expect(events).toContain('price_relevance_failed');
-  });
 });

@@ -4,6 +4,7 @@ import type { OrderCalcDeps } from '../agents/order-calc';
 import type { IndustrySitesSettings } from '../agents/order-calc/deps';
 import { TelegramPostCache } from '../agents/order-calc/telegram-source';
 import { ModelCardFitChecker } from '../card-fit-check';
+import { ModelIncomingReader, setIncomingReader } from '../incoming-reading-model';
 import { ModelShortlistReasonWriter } from '../shortlist-reason-model';
 import type { PricesDeps } from '../agents/prices';
 import type { SiteExportDeps } from '../agents/site-export';
@@ -20,6 +21,10 @@ import {
   CONTRACT_OFFER_KIND_THREAD_ID,
   ModelContractOfferKindChecker,
 } from '../kit/adapters/litellm/contract-offer-kind-model';
+import {
+  CANDIDATE_VERDICT_THREAD_ID,
+  ModelCandidateVerdictChecker,
+} from '../kit/adapters/litellm/candidate-verdict-model';
 import {
   ModelPriceRelevanceChecker,
   PRICE_RELEVANCE_THREAD_ID,
@@ -145,6 +150,11 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
       threadIds,
     );
   }
+  // D19: чтение реплики сотрудника моделью; флага нет, поведение решено владельцем. Тот же шлюз
+  // с псевдонимизацией и алиас агента заказов; сбой - запасной путь словарных правил.
+  setIncomingReader(
+    new ModelIncomingReader(models, orderCalcModel, input.services.log, threadIds),
+  );
   // Проверка строк прайсов моделью.
   if (project.PRICE_RELEVANCE_ENABLED === 'true') {
     attachPriceRelevanceChecker(input, orderCalcModel);
@@ -157,6 +167,11 @@ export function attachModelAdapters(input: ModelAdapterInput): void {
   // Температура только треда проверки строк (patch-144): не задана - тело запроса прежнее.
   setThreadTemperature(
     PRICE_RELEVANCE_THREAD_ID,
+    project.PRICE_RELEVANCE_ENABLED === 'true' ? project.PRICE_RELEVANCE_TEMPERATURE : undefined,
+  );
+  // Оценка кандидатов (.83): тот же флаг, тот же маршрут и та же температура, что у проверки строк.
+  setThreadTemperature(
+    CANDIDATE_VERDICT_THREAD_ID,
     project.PRICE_RELEVANCE_ENABLED === 'true' ? project.PRICE_RELEVANCE_TEMPERATURE : undefined,
   );
   // Подбор контрактных предложений по виду (patch-145): без переменной - только правило слов,
@@ -220,6 +235,11 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
   const { models, services, orderCalc, config } = input;
   const wanted = config.project.PRICE_RELEVANCE_DIRECT_ROUTE === 'true';
   const pageModels = config.agents.webPageModelRoute ? services.webPageModels : undefined;
+  // E26: модель оценки можно сменить записью в данных; нет записи - `ORDER_CALC_MODEL`.
+  const verdictModelSetting = {
+    state: orderCalc.state,
+    log: (event: string, fields: Record<string, string | number>) => services.log(event, fields),
+  };
   if (wanted && pageModels === undefined) {
     services.log('price_relevance_direct_route_unavailable', { route: 'main' });
   }
@@ -227,10 +247,17 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
     orderCalc.priceRelevance = new ModelPriceRelevanceChecker(pageModels, orderCalcModel, {
       strip: services.webPagePiiStrip,
     });
+    orderCalc.candidateVerdict = new ModelCandidateVerdictChecker(pageModels, orderCalcModel, {
+      strip: services.webPagePiiStrip,
+      setting: verdictModelSetting,
+    });
     orderCalc.priceRelevanceRoute = 'direct';
     return;
   }
   orderCalc.priceRelevance = new ModelPriceRelevanceChecker(models, orderCalcModel);
+  orderCalc.candidateVerdict = new ModelCandidateVerdictChecker(models, orderCalcModel, {
+    setting: verdictModelSetting,
+  });
   orderCalc.priceRelevanceRoute = 'main';
 }
 

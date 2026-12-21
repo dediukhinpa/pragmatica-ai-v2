@@ -24,7 +24,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 5543,
+        "inputTokens": 5663,
         "outputTokens": 40
       },
       "latencyMs": 400,
@@ -43,7 +43,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 5657,
+        "inputTokens": 5777,
         "outputTokens": 20
       },
       "latencyMs": 400,
@@ -57,17 +57,17 @@
           "name": "askManagerToChoose",
           "arguments": {
             "requestId": "req-31",
-            "version": "hjkqxxxmvwmqptxm"
+            "version": "gwsphmgptrtytzmr"
           }
         }
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6080,
+        "inputTokens": 6200,
         "outputTokens": 27
       },
       "latencyMs": 400,
-      "requestHash": "a998fc7c9562469fbe8fde37c8dc0c99c86d58c692c23189b50c6cbc43b42f51"
+      "requestHash": "614b60f36059df4d1444c42d2fabfd14d80dda75d1e91c349efb52050272f806"
     },
     {
       "content": "",
@@ -83,7 +83,7 @@
       ],
       "stopReason": "tool_use",
       "usage": {
-        "inputTokens": 6604,
+        "inputTokens": 6869,
         "outputTokens": 23
       },
       "latencyMs": 400,

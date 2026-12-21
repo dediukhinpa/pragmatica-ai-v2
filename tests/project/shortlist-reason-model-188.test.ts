@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
+import type { ShortlistVerdict } from '../../src/kit/domain/shortlist';
 import { MemoryModelGateway } from '@business-ai/adapters';
 import type { ModelGateway, ModelRequest } from '@business-ai/core';
 
@@ -18,6 +19,14 @@ import {
   SHORTLIST_REASON_THREAD_ID,
   rejectReason,
 } from '../../src/shortlist-reason-model';
+import { setIncomingReader } from '../../src/incoming-reading-model';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
+
+// Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
+afterAll(() => setIncomingReader(undefined));
 
 /** «Почему в списке»: факты и запасной текст кода, проверка фразы модели (patch-188). */
 
@@ -28,12 +37,15 @@ const rub = (amount: number, extra: Partial<MarketPriceSample> = {}): MarketPric
   ...extra,
 });
 
+// .83: у строки есть вердикт модели «тот же» (без вердикта строка - «не определено», E10).
+const SAME: ShortlistVerdict = { verdict: 'same', source: 'batch', traits: [] };
 const entry = (id: string, extra: Partial<ShortlistEntry> = {}): ShortlistEntry => ({
   supplierId: id,
   name: `Фирма ${id}`,
   sources: ['knowledge'],
   score: 1,
   references: [],
+  verdict: SAME,
   ...extra,
 });
 
@@ -70,7 +82,7 @@ describe('факты и запасной текст кода', () => {
 
   test('пустая строка: только где найден, без перечня отсутствующего', () => {
     expect(shortlistReasonText(entry('c', { kinds: ['stock', 'contract'] }), true)).toBe(
-      'Найден в базе по товару заявки.',
+      'Найден в базе, цены нет - уточните цену.',
     );
   });
 

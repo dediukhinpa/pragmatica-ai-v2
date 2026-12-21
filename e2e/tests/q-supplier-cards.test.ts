@@ -53,7 +53,7 @@ import { findLeaks, type PiiSet } from '@business-ai/testing/e2e';
  *  q1 - свободным текстом: карточка и подсказки ответа, до ответа база пуста, запись и автор,
  *       чужой сотрудник, повтор, поправка в ответе, право на подтверждение;
  *  q2 - дубли: «обнови существующую», «создай новую», «отмена»;
- *  q3 - правка через агента (новый показ вместо «Изменить»), заметка к карточке;
+ *  q3 - две правки одной карточки: переспрос и выбор (D28), заметка к карточке;
  *  q4 - пачка xlsx с ошибочными строками: отчёт, одно подтверждение, итог;
  *  q5 - приветствие без кнопок; старая кнопка «Помощь» ещё работает, «Шаблон» устарела;
  *  q6 - личный слой связки: чужой сотрудник и чужой бот записей не видят;
@@ -78,7 +78,20 @@ const CARD_UPDATED = 'Карточка поставщика обновлена.'
 const CANCELLED = 'Отменено, в базу ничего не записано.';
 const DUPLICATE_MARK = 'Похоже на существующего';
 const REPORT_MARK = 'Проверка файла поставщиков:';
-const ECHO_PREFIX = 'Итог ';
+// Подчёркивание перед именем инструмента: страховка ответа (tool-name-scrub) заменяет имена
+// инструментов и поля вида requestId, а имя после «_» не трогает. Без него эхо результата
+// инструмента доходило до сотрудника как «Итог инструмент: …» и сценарии не находили метку.
+const ECHO_PREFIX = 'Итог _';
+/** Поля-идентификаторы в JSON эха: перед именем «_», чтобы страховка их не вырезала. */
+const ID_KEY = /"([a-z][a-z0-9]*Ids?)":/gu;
+const ID_KEY_ESCAPED = /"_([a-z][a-z0-9]*Ids?)":/gu;
+// Страховка patch-163 (tool-summary-guard, семейство contacts) считает «маски контактов» в
+// тексте ответа подделкой итога и просит модель повторить ход: так и задумано, сотруднику маски
+// из карточки для модели не показывают. Эхо результата поиска карточки содержит такие маски,
+// поэтому «*» и слово «(скрыт…)» в эхо подменяются безвредными знаками и возвращаются при
+// разборе.
+const ZWSP = '\u200b';
+const STAR_ECHO = '\u2217';
 
 /** Подписи старых кнопок приветствия и их id: прежние сообщения ещё могут их нести. */
 const BTN_HELP = 'Помощь по поставщикам';
@@ -135,7 +148,9 @@ const INN_ALPHA = makeInn('771234501');
 const INN_NEW = makeInn('781234502');
 const SEEDED_ID = 'sup-e2e-q-romashka';
 const SEEDED_NAME = 'ООО Ромашка-Тест';
-const SEEDED_EMAIL = 'office@romashka-test.example';
+// Имя ящика не «office»: это слово есть в схеме инструментов (вид адреса «офис»), и проверка утечек
+// принимала его за адрес сотрудника в каждом теле запроса к модели.
+const SEEDED_EMAIL = 'zakupki-romashka@romashka-test.example';
 
 /** Контакт нового поставщика из текста сотрудника: проходит через псевдонимизацию. */
 const CONTACT_PERSON = 'Кузнецов Андрей Петрович';
@@ -145,12 +160,17 @@ const NEW_PHONE = '+7 (921) 500-33-44';
 /** Телефон в карточке: код приводит российские номера к `+7XXXXXXXXXX`. */
 const CONTACT_PHONE_STORED = '+79214001122';
 const NEW_PHONE_STORED = '+79215003344';
+/** Второй номер для двух правок одной карточки (D28). */
+const OTHER_PHONE = '+7 (921) 600-44-55';
+const OTHER_PHONE_STORED = '+79216004455';
+/** Начало переспроса, когда по одной карточке ждут несколько правок. */
+const ASK_WHICH_EDIT = 'По одной карточке ждут';
 const NEW_NAME = 'ООО Новая-Ромашка';
 const PERSONAL_MARK = 'зефирбокс';
 
 const MODEL_PII: PiiSet = {
   names: ['Кузнецов', 'Андрей', 'Петрович'],
-  phones: [CONTACT_PHONE, NEW_PHONE],
+  phones: [CONTACT_PHONE, NEW_PHONE, OTHER_PHONE],
   emails: [CONTACT_EMAIL, SEEDED_EMAIL],
 };
 
@@ -348,7 +368,14 @@ const script: DualHandler = ({ model, raw, body }) => {
         input: { supplierId: cardIdOf(last.value), text: 'Отгрузка по четвергам.' },
       };
     }
-    return { kind: 'text', text: `${ECHO_PREFIX}${last.name}: ${JSON.stringify(last.value)}` };
+    // Результат в обратных кавычках: для страховки .74 (reply-internal-codes) это данные, а не
+    // рассуждение, иначе служебные коды статуса вырезаются из ответа.
+    const payload = JSON.stringify(last.value)
+      .replace(ID_KEY, '"_$1":')
+      .replaceAll('*', STAR_ECHO)
+      .replaceAll('(скрыт', `(скры${ZWSP}т`)
+      .replaceAll('только в', `только${ZWSP} в`);
+    return { kind: 'text', text: `${ECHO_PREFIX}${last.name}: \`${payload}\`` };
   }
   // Решение сотрудника текстом (кнопок нет, решение владельца 26.10.2026).
   if (text.startsWith('сохрани, но телефон')) {
@@ -563,7 +590,14 @@ function lastWith(run: Running, thread: string, mark: string): string {
 /** Результат инструмента, который «модель» вернула сотруднику в итоговом тексте. */
 function echoed(run: Running, thread: string, tool: string): Record<string, unknown> {
   const line = lastWith(run, thread, `${ECHO_PREFIX}${tool}: `);
-  const parsed: unknown = JSON.parse(line.slice(`${ECHO_PREFIX}${tool}: `.length));
+  const parsed: unknown = JSON.parse(
+    line
+      .slice(`${ECHO_PREFIX}${tool}: `.length)
+      .replace(/^`|`$/gu, '')
+      .replaceAll(ZWSP, '')
+      .replaceAll(STAR_ECHO, '*')
+      .replace(ID_KEY_ESCAPED, '"$1":'),
+  );
   if (!isRecord(parsed)) throw new Error(`результат ${tool} не объект`);
   return parsed;
 }
@@ -636,7 +670,7 @@ const FILL_SCRIPT = [
   'book = load_workbook(template)',
   'sheet = book["Поставщики"]',
   'for row in json.load(open(rows_path, encoding="utf-8")):',
-  '    sheet.append(row)',
+  '    sheet.append([row.get(str(cell.value), "") for cell in sheet[1]])',
   'book.save(target)',
 ].join('\n');
 
@@ -659,8 +693,12 @@ async function buildBatchFile(rows: readonly TemplateRow[]): Promise<Uint8Array>
   const target = `${out}/q-batch-${batchCounter}.xlsx`;
   const rowsPath = `${out}/q-batch-${batchCounter}.json`;
   const scriptPath = `${out}/q-fill.py`;
+  // Значения по заголовкам: файл шаблона короче полного списка колонок (patch-148 убрал дубли
+  // адресов), позиционная раскладка сдвигала значения и «бренды», «оборот» терялись.
   const table = rows.map((row) =>
-    SUPPLIER_TEMPLATE_COLUMNS.map((column) => row[column.key] ?? ''),
+    Object.fromEntries(
+      SUPPLIER_TEMPLATE_COLUMNS.map((column) => [column.header, row[column.key] ?? '']),
+    ),
   );
   await writeFile(rowsPath, JSON.stringify(table), 'utf8');
   await writeFile(scriptPath, FILL_SCRIPT, 'utf8');
@@ -844,7 +882,8 @@ describe('сценарий q1: добавить поставщика текст�
     expect(found).toContain(`"innLast4":"${INN_MAIN.slice(-4)}"`);
     expect(found).not.toContain(INN_MAIN);
     expect(found).not.toContain(SEEDED_EMAIL);
-    expect(found).toContain('o***@romashka-test.example');
+    // Маска по первой букве засеянного адреса (SEEDED_EMAIL начинается с «z»).
+    expect(found).toContain(`${SEEDED_EMAIL.slice(0, 1)}***@romashka-test.example`);
     expectNoLeak();
   });
 
@@ -952,7 +991,7 @@ describe('сценарий q2: похожий поставщик уже есть
 // -------------------------------------------------------------------------------------------
 
 describe('сценарий q3: исправить карточку и добавить заметку', () => {
-  test('правка через агента: новый показ вытесняет прежний, запись по последнему', async () => {
+  test('две правки одной карточки: переспрос, выбор, в базе ровно выбранное', async () => {
     await seedCard();
     const run = await start(rulesAll);
     const threadA = threadOf(BOT_PRICES, USER_A);
@@ -963,24 +1002,49 @@ describe('сценарий q3: исправить карточку и добав
     expect(first).toContain(HINT_SAVE);
     expectNoButtons(run, threadA);
     // До ответа карточка прежняя.
-    const before = await new PostgresSupplierRepository(db).getCard(SEEDED_ID);
+    const repo = new PostgresSupplierRepository(db);
+    const before = await repo.getCard(SEEDED_ID);
     expect(before?.updatedBy).toBe('seed');
     expect(before?.contacts.some((contact) => contact.phone !== undefined)).toBe(false);
 
-    // «Изменить» теперь текстом: сотрудник просит поправить, агент готовит новый показ.
-    await say(run, BOT_PRICES, USER_A, `поменяй у Ромашки телефон на ${NEW_PHONE}`);
+    // Вторая правка того же поля с другим номером: теперь по карточке ждут две разные правки.
+    await say(run, BOT_PRICES, USER_A, `поменяй у Ромашки телефон на ${OTHER_PHONE}`);
     await waitCount(run, threadA, 'после правки', 2);
-    expect((await new PostgresSupplierRepository(db).getCard(SEEDED_ID))?.updatedBy).toBe('seed');
+    expect((await repo.getCard(SEEDED_ID))?.updatedBy).toBe('seed');
 
-    // Ответ относится к последнему показу: правка записана с автором и временем.
-    const saved = await decide(run, BOT_PRICES, USER_A, TEXT_SAVE);
-    expect(saved['status']).toBe('saved');
-    expect(String(saved['message'])).toContain(CARD_UPDATED);
-    const after = await new PostgresSupplierRepository(db).getCard(SEEDED_ID);
+    // D28: «да» не берёт последнюю молча. Бот переспрашивает и по каждой правке показывает
+    // карточку, поле, было и стало. В базе ничего не записано.
+    await say(run, BOT_PRICES, USER_A, TEXT_YES);
+    await waitCount(run, threadA, ASK_WHICH_EDIT);
+    const asked = lastWith(run, threadA, ASK_WHICH_EDIT);
+    expect(asked).toContain('«Ромашка»');
+    expect(asked).toContain('телефон');
+    expect(asked).toContain(NEW_PHONE_STORED);
+    expect(asked).toContain(OTHER_PHONE_STORED);
+    expect(asked).toContain('->');
+    expect(asked).toContain('1.');
+    expect(asked).toContain('2.');
+    // Оба варианта меняют одно поле: «обе» записать нельзя.
+    expect(asked).toContain('Обе записать нельзя');
+    const unchanged = await repo.getCard(SEEDED_ID);
+    expect(unchanged?.updatedBy).toBe('seed');
+    expect(unchanged?.contacts.some((contact) => contact.phone !== undefined)).toBe(false);
+
+    // Выбор «вторую»: в базе ровно её номер, первая правка не записана (проверяем базу).
+    await say(run, BOT_PRICES, USER_A, 'вторую');
+    await waitFor('запись выбранной правки', async () => {
+      const card = await repo.getCard(SEEDED_ID);
+      return card?.contacts.some((contact) => contact.phone === OTHER_PHONE_STORED) === true;
+    });
+    const after = await repo.getCard(SEEDED_ID);
     expect(after?.updatedBy).toBe(USER_A);
     expect(after?.createdBy).toBe('seed');
-    expect(after?.contacts.some((contact) => contact.phone === NEW_PHONE_STORED)).toBe(true);
+    const phones = (after?.contacts ?? []).flatMap((contact) => contact.phone ?? []);
+    expect(phones).toContain(OTHER_PHONE_STORED);
+    expect(phones).not.toContain(NEW_PHONE_STORED);
     expect(after?.supplies.categories.sort()).toEqual(['крепёж', 'метизы']);
+    // Невыбранная правка не отменена и не записана: ждёт слова сотрудника.
+    expect(lastWith(run, threadA, 'Остаётся ждать')).toContain('правка 1');
     expectNoLeak();
   });
 
@@ -1106,11 +1170,16 @@ describe('сценарий q4: пачка поставщиков файлом п
 
   test('«записать и обновить дубли» обновляет существующую; «отмена» пачку отменяет', async () => {
     await seedCard();
+    // Бренды карточки заданы в базе: файл нового шаблона их не содержит и затирать не должен.
+    await new PostgresSupplierRepository(db).saveCard({
+      ...seededCard(),
+      supplies: { categories: ['крепёж'], brands: ['Bosch'], regions: ['Москва'] },
+    });
     const run = await start(rulesAll);
     const threadA = threadOf(BOT_PRICES, USER_A);
     const rows: TemplateRow[] = [
       { name: 'ООО Зета Трейд', email: 'zeta@zeta-trade.example' },
-      { name: 'Ромашка Тест Групп', inn: INN_MAIN, phone: '+7 495 777-88-99', brands: 'Bosch' },
+      { name: 'Ромашка Тест Групп', inn: INN_MAIN, phone: '+7 495 777-88-99' },
     ];
     await sendFile(run, BOT_PRICES, USER_A, 'Пачка.xlsx', await buildBatchFile(rows));
     await waitCount(run, threadA, REPORT_MARK);
@@ -1127,7 +1196,12 @@ describe('сценарий q4: пачка поставщиков файлом п
     expect(await supplierCount()).toBe(2);
     const updated = await new PostgresSupplierRepository(db).getCard(SEEDED_ID);
     expect(updated?.updatedBy).toBe(USER_A);
+    // D28: колонка «Бренды» скрыта из шаблона (решение владельца 08.12): бренды карточки в базе
+    // не затираются, поиск по бренду её по-прежнему находит.
     expect(updated?.supplies.brands).toEqual(['Bosch']);
+    const repo = new PostgresSupplierRepository(db);
+    const byBrand = await repo.searchCards({ brand: 'Bosch', limit: 5 });
+    expect(byBrand.map((card) => card.id)).toContain(SEEDED_ID);
     expect(updated?.name).toBe('Ромашка Тест Групп');
     expectNoLeak();
   });
@@ -1388,7 +1462,8 @@ async function confirmSave(run: Running, bot: string, user: string): Promise<voi
 
 const DRAFT_NAME = 'Ромашка Черновик';
 // Подпись непроверенной карточки без слова «черновик» (коммит 08b4df4e).
-const TURNOVER_TEXT = 'Оборот по годам: 2025 - 160 000 000 руб.; 2024 - 150 000 000 руб.';
+// Формат черновика после списков в чате: заголовок и по строке на год (оба года и обе суммы).
+const TURNOVER_LINES = ['Оборот по годам:', '2025 - 160 000 000 руб.', '2024 - 150 000 000 руб.'];
 const PRICE_DATE = '2026-10-01T00:00:00.000Z';
 
 describe('сценарий q9: поиск, оборот по годам, черновик карточки', () => {
@@ -1423,7 +1498,10 @@ describe('сценарий q9: поиск, оборот по годам, чер�
     const turnoverPart = 'оборот 2024=150, 2025=160 млн';
     await say(run, BOT_PRICES, USER_A, `${addText(NEW_NAME, INN_NEW, false)} ${turnoverPart}`);
     await waitCount(run, threadA, CARD_SHOWN);
-    expect(lastWith(run, threadA, CARD_SHOWN)).toContain(TURNOVER_TEXT);
+    const shownDraft = lastWith(run, threadA, CARD_SHOWN);
+    for (const line of TURNOVER_LINES) expect(shownDraft).toContain(line);
+    // Новый год выше старого.
+    expect(shownDraft.indexOf('2025 - ')).toBeLessThan(shownDraft.indexOf('2024 - '));
     await confirmSave(run, BOT_PRICES, USER_A);
     const card = await cardByName('Новая-Ромашка');
     expect(card?.turnoverByYear).toEqual([

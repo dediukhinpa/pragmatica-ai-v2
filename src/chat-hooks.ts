@@ -27,6 +27,7 @@ import {
 import { recordWebConfirmation, parseWebConfirmButton } from './agents/documents/web-confirmation';
 import { DOCUMENTS_AGENT_ID } from './agents/documents/deps';
 import { noteEmployeeMessage } from './agents/documents/employee-messages';
+import { authorTextKey } from './request-intake-grounding';
 import { ORDER_CALC_AGENT_ID } from './agents/order-calc';
 import { noteRejectionByCode } from './reject-intent';
 import { deliverDiskFile, DISK_FILE_PREFIX, parseDiskFileButton } from './disk-file-send';
@@ -65,6 +66,7 @@ import {
 import { openMailProposalBlock } from './agents/suppliers/mail-proposal-store';
 import { SUPPLIER_HELP_TEXT } from './agents/suppliers/prompt';
 import { retiredPriceJumpButton } from './kit/app/chat-pump.owned';
+import { directiveOfRead, readIncoming } from './incoming-reading-flow';
 import { pragmatikaRuntime, type PragmatikaRuntime } from './runtime';
 import {
   DISCOVERY_FORCE_BLOCK_ID,
@@ -83,6 +85,7 @@ import { noteDossierIntent } from './supplier-dossier-intent';
 import { noteProductWords } from './shortlist-reshow';
 import { noteShortlistLookup } from './shortlist-lookup-intent';
 import { noteShortlistBaseIntent } from './shortlist-base';
+import { noteSearchMode, searchModeBlock } from './search-mode-intent';
 import { noteTaskSwitch, taskSwitchBlocks } from './task-switch-wiring';
 
 /** Тексты отказов и ответов на кнопки (как были в насосе чата до манифеста). */
@@ -552,22 +555,88 @@ export const PROJECT_BUTTONS: readonly ChatButtonHandler[] = [
  * документе прислал сам сотрудник. Служебное событие без автора не пишется. Сбой записи хук
  * не ловит: платформа сама пишет `chat_hook_failed` с кодом, ход агента не ломается.
  *
- * Агенту «Поиск поставщика» (patch-147) пишутся только признаки реплики для маршрута
- * «пополнение базы или заявка» (`supplier-discovery-intent.ts`), без текста. Пишется каждое
- * сообщение, в том числе без автора: прежняя просьба о базе не должна пережить новую реплику.
+ * Агенту «Поиск поставщика» (patch-147) пишутся признаки реплики для маршрута «пополнение базы
+ * или заявка» (`supplier-discovery-intent.ts`): каждое сообщение, в том числе без автора (прежняя
+ * просьба о базе не должна пережить новую реплику). С .82 ему же пишется и текст сообщения
+ * сотрудника (с автором): по нему приём заявки берёт критерии и подтверждает вид.
  */
 export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
+  // .82: слова сотрудника пишутся первыми и для агента заказов: по ним приём заявки берёт
+  // критерии (цвет, объём, бюджет, город) и сверяет вид. Прежде ветка заказов выходила раньше
+  // записи и текст order-тредов не накапливался ни разу. Сбой записи не отменяет остальные
+  // записи хука (признаки реплики нужны маршрутам независимо): ошибка отдаётся в конце, чтобы
+  // платформа записала chat_hook_failed.
+  let wordsError: unknown;
+  // D19: смысл реплики читает модель ДО записи слов и смены задачи; нет ответа - запасной путь.
+  const read =
+    services.agentId === ORDER_CALC_AGENT_ID && event.userId !== ''
+      ? await readIncoming(
+          services.state,
+          pragmatikaRuntime()?.orderCalc,
+          event.threadId,
+          event.text,
+          pragmatikaRuntime()?.clock.now() ?? new Date(),
+          services.log,
+          event.userId,
+        )
+      : { fallback: false };
+  const reading = read.reading;
+  // Слова сотрудника пишутся дословно; чтение лежит отдельно (реестр и запись рядом) и не
+  // выдаётся за слова. Сбой записи чтения не мешает остальным записям хука.
+  const wordsText = event.text;
+  // Чтение пишется полем той же записи, что и слова (`reading`): общего состояния нет.
+  const directive = directiveOfRead(read);
+  const noteWords =
+    (services.agentId === DOCUMENTS_AGENT_ID || services.agentId === ORDER_CALC_AGENT_ID) &&
+    event.userId !== '';
+  if (noteWords) {
+    try {
+      // Время реплики нужно, чтобы подпись более раннего хода с файлом не встала после неё.
+      const at = pragmatikaRuntime()?.clock.now() ?? new Date();
+      await noteEmployeeMessage(services.state, event.threadId, wordsText, {
+        at,
+        ...(directive === undefined ? {} : { reading: directive }),
+      });
+      // R37: те же слова отдельно по автору, чтобы заявка автора не брала слова другого.
+      if (services.agentId === ORDER_CALC_AGENT_ID) {
+        await noteEmployeeMessage(
+          services.state,
+          authorTextKey(event.threadId, event.userId),
+          wordsText,
+          { at, ...(directive === undefined ? {} : { reading: directive }) },
+        );
+      }
+    } catch (error) {
+      wordsError = error;
+    }
+  }
   // fix/urgent-215: человек бросил старую задачу и пишет о другой - прежняя откладывается.
   // Без платных вызовов; сбой классификации ход не ломает (платформа пишет chat_hook_failed).
   const switchNow = pragmatikaRuntime()?.clock.now() ?? new Date();
-  await noteTaskSwitch(
+  const switchOutcome = await noteTaskSwitch(
     services.state,
     pragmatikaRuntime()?.orderCalc,
     services.agentId,
     event.threadId,
     event.text,
     switchNow,
-  ).catch(() => undefined);
+    event.userId,
+    reading,
+  ).catch(() => null);
+  // .82 (R5, R6): уточнение без нового предмета меняет текущую заявку, ход - сразу новый подбор.
+  if (services.agentId === ORDER_CALC_AGENT_ID) {
+    await noteSearchMode(
+      services.state,
+      pragmatikaRuntime()?.orderCalc,
+      event.threadId,
+      event.text,
+      switchOutcome,
+      switchNow,
+      event.userId,
+      reading,
+      directive,
+    ).catch(() => undefined);
+  }
   if (services.agentId === ORDER_CALC_AGENT_ID) {
     const now = pragmatikaRuntime()?.clock.now() ?? new Date();
     await noteDiscoveryIntent(services.state, event.threadId, event.text, now);
@@ -589,10 +658,8 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
     );
     // Слова реплик (хэши): атрибуты заявки принимаются только из них.
     await noteReplyWords(services.state, event.threadId, event.text, now);
-    return;
   }
-  if (services.agentId !== DOCUMENTS_AGENT_ID || event.userId === '') return;
-  await noteEmployeeMessage(services.state, event.threadId, event.text);
+  if (wordsError !== undefined) throw wordsError;
 };
 
 /** Содержимое файла для разбора: диск читаем целиком, только если разборщик не умеет по пути. */
@@ -720,7 +787,13 @@ export const projectStateBlock: ChatStateBlock = async (threadId, agentId) => {
       ? [{ id: FORM_FORCE_BLOCK_ID, text: FORM_FORCE_TEXT }]
       : []),
   ];
-  const blocks: SystemContextBlock[] = [...force, ...switchBlocks, ...active];
+  const mode = await searchModeBlock(runtime.state, threadId, now).catch(() => null);
+  const blocks: SystemContextBlock[] = [
+    ...(mode === null ? [] : [mode]),
+    ...force,
+    ...switchBlocks,
+    ...active,
+  ];
   if (runtime.mailProposals !== undefined) {
     const offer = await openMailProposalBlock(runtime.mailProposals.deps, threadId);
     if (offer !== null) blocks.push(offer);

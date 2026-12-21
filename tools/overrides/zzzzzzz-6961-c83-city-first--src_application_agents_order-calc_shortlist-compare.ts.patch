@@ -1,0 +1,11 @@
+--- src/application/agents/order-calc/shortlist-compare.ts
++++ src/application/agents/order-calc/shortlist-compare.ts
+@@ -110,7 +110,7 @@
+   request: ShortlistRequestContext = {},
+ ): Promise<OrderedShortlist> {
+   const locations = request.locations ?? [];
+-  const byRule = compareByCriteria(pool);
++  const byRule = compareByCriteria(pool, locations);
+   // Одна функция порядка на правило и на модель (этап 143): топ из базы с локациями вперёд,
+   // недостающие места добирает Telegram-канал, после него интернет. Модель упорядочивает
+   // только базу.

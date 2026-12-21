@@ -1,0 +1,95 @@
+--- src/domain/shortlist-reason.ts
++++ src/domain/shortlist-reason.ts
+@@ -5,11 +5,15 @@
+   SHORTLIST_CODE_REASON_MAX_CHARS,
+   isCardWebMarked,
+   shownPricesOf,
++  VERDICT_RANK_CONTRADICTS,
++  VERDICT_RANK_SAME_UNSURE,
++  VERDICT_RANK_SIMILAR,
++  VERDICT_RANK_UNKNOWN,
++  verdictRankOf,
+   webFieldsOfEntry,
+   webPricesOf,
+   type ShortlistEntry,
+ } from './shortlist';
+-import { PRECISION_BANDS, precisionBandOf } from './shortlist-compare';
+ import { webDetailsOfKind } from './shortlist-web-details';
+ import { WEB_FILL_NOTE } from './supplier-card';
+ import { withWebNote } from './supplier-enrichment';
+@@ -146,24 +150,26 @@
+ /** Где поставщик найден, когда цен нет. Что цен нет, не пишется. */
+ function foundText(entry: ShortlistEntry): string {
+   if (entry.namedByManager === true) return 'добавлен по вашему указанию';
+-  // Проверка строк прайса моделью не удалась (patch-142): говорим прямо.
+-  if (entry.goodsUnchecked === true) return UNCHECKED_GOODS_TEXT;
++  // .83: причина говорит словами и цитатой вердикта модели, а не флагами правил (категория,
++  // группа, «товары не проверены»): откуда взят кандидат + что модель нашла в его данных.
++  const found = quoteOfVerdict(entry);
+   if (entry.sources.includes('knowledge')) {
+-    // По товарной группе слов позиции в карточке нет: строка называет группу.
+-    if (entry.cardGroup !== undefined) return `найден в базе по товарной группе ${entry.cardGroup}`;
+-    // Категория называет товар, а цены в прайсах нет: честно просим уточнить цену.
+-    if (entry.priceNote !== undefined) {
+-      const where = entry.categoryConfirmed === true ? 'по категории товара' : 'по товару заявки';
+-      return `найден в базе ${where}, ${entry.priceNote}`;
+-    }
+-    return entry.categoryConfirmed === true
+-      ? 'найден в базе по категории товара, цены нет - уточните цену'
+-      : 'найден в базе по товару заявки';
++    // Цены в прайсах нет, но поставщик найден: честно просим уточнить цену.
++    const note = entry.priceNote ?? 'цены нет - уточните цену';
++    return `найден в базе${found}, ${note}`;
+   }
+-  if (entry.sources.includes('telegram')) {
+-    return withTelegramNote('найден в канале по товару заявки');
++  if (entry.sources.includes('telegram')) return withTelegramNote(`найден в канале${found}`);
++  return withWebNote(`найден поиском${found}`);
++}
++
++/** Цитата вердикта модели из данных кандидата: «, в данных: «...»». Нет цитаты - пусто. */
++function quoteOfVerdict(entry: ShortlistEntry): string {
++  const verdict = entry.verdict;
++  if (verdict === undefined || verdict.verdict === 'unknown' || verdict.verdict === 'foreign') {
++    return '';
+   }
+-  return withWebNote('найден поиском по товару заявки');
++  const quote = verdict.quote?.trim() ?? '';
++  return quote === '' ? '' : `, в данных: «${quote.slice(0, LEAD_MAX_CHARS)}»`;
+ }
+ 
+ /** Главный факт: совпадение, цены и дата прайса либо где найден. */
+@@ -328,19 +334,27 @@
+ export const REASON_CRITERIA_DIFFER = 'по части критериев заявки расходится';
+ // Цену это не оспаривает: речь о критериях заявки, которых в строке прайса нет.
+ export const REASON_CRITERIA_UNCHECKED = 'часть критериев заявки в прайсе не указана';
++/** Слова владельца (E9): для `unknown` и сбоя оценки. */
++export const REASON_VERDICT_UNKNOWN = 'модель не смогла определить, тот ли это товар';
+ 
+ /**
+  * Поставщик с критериями запроса, но не в первой полосе точности: причина называет, почему он
+  * ниже. Без оценки по критериям (критериев в запросе нет) подписи нет.
+  */
+ function bandFact(entry: ShortlistEntry): string | undefined {
+-  if (entry.accuracy === undefined && entry.accuracyByGoods === undefined) return undefined;
+-  if (entry.goodsUnchecked === true) return undefined;
+-  const band = precisionBandOf(entry);
+-  if (band === PRECISION_BANDS.similar || band === PRECISION_BANDS.conflict) {
+-    return REASON_CRITERIA_DIFFER;
++  const rank = verdictRankOf(entry);
++  const differs = entry.verdict?.differs?.trim();
++  if (rank === VERDICT_RANK_UNKNOWN) return REASON_VERDICT_UNKNOWN;
++  if (rank === VERDICT_RANK_SAME_UNSURE) return REASON_CRITERIA_UNCHECKED;
++  if (rank === VERDICT_RANK_SIMILAR) {
++    return `похожий товар: ${differs === undefined || differs === '' ? 'отличие не названо' : differs}`;
++  }
++  if (rank === VERDICT_RANK_CONTRADICTS) {
++    return differs === undefined || differs === ''
++      ? REASON_CRITERIA_DIFFER
++      : `${REASON_CRITERIA_DIFFER}: ${differs}`;
+   }
+-  return band === PRECISION_BANDS.unchecked ? REASON_CRITERIA_UNCHECKED : undefined;
++  return undefined;
+ }
+ 
+ /** Факты строки: первый - главный (совпадение), дальше - что ещё интересно под запрос. */

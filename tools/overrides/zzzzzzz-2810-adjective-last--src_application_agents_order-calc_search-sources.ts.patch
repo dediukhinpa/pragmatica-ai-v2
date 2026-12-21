@@ -1,0 +1,48 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -9,6 +9,7 @@
+ import { cardInCategoryGroup, categoryGroupOf, categoryGroupSentence, matchedCategoryGroupLabels, shortWordList, type CategoryGroup } from '../../../domain/category-groups';
+ import { productQueryWithoutPackaging, significantProductTokens, splitProductParts, wordStartMatches, wordStartShare } from '../../../domain/product-search';
+ import { type PriceItem, type PriceTier, type PurchaseRequest } from '../../../domain/models';
++import { ADJECTIVE_SUBJECT_MARK } from '../../../domain/shortlist-compare';
+ import { type MarketPriceSample } from '../../../domain/market-price';
+ import { pickStockFields } from '../../../domain/price-stock';
+ import { articleDescription, pickArticles } from '../../../domain/shortlist-articles';
+@@ -735,6 +736,11 @@
+   return grade === 'exact' ? 0 : 1;
+ }
+ 
++/** Строка, где предмет заявки назван лишь прилагательным: после всех прочих «похожих». */
++function weakRank({ reason }: GradedPriceRow): number {
++  return reason?.includes(ADJECTIVE_SUBJECT_MARK) === true ? 1 : 0;
++}
++
+ /** Место по критериям сотрудника: подтверждённые раньше неизвестных и несовпавших. */
+ function fitRank({ fit }: GradedPriceRow): number {
+   return fit === undefined ? 0 : CRITERIA_FIT_RANK[fit];
+@@ -836,11 +842,16 @@
+     if (
+       current === undefined ||
+       gradeRank(graded.grade) < gradeRank(current.grade) ||
+-      (graded.grade === current.grade && fitRank(graded) < fitRank(current)) ||
++      (graded.grade === current.grade && weakRank(graded) < weakRank(current)) ||
++      (graded.grade === current.grade &&
++        weakRank(graded) === weakRank(current) &&
++        fitRank(graded) < fitRank(current)) ||
+       (graded.grade === current.grade &&
++        weakRank(graded) === weakRank(current) &&
+         fitRank(graded) === fitRank(current) &&
+         coverage(graded) > coverage(current)) ||
+       (graded.grade === current.grade &&
++        weakRank(graded) === weakRank(current) &&
+         fitRank(graded) === fitRank(current) &&
+         coverage(graded) === coverage(current) &&
+         graded.row.price < current.row.price)
+@@ -862,6 +873,7 @@
+     list.sort(
+       (a, b) =>
+         gradeRank(a.grade) - gradeRank(b.grade) ||
++        weakRank(a) - weakRank(b) ||
+         // Жалоба 1/2: сначала точность по критериям, потом цена («10 самых дешёвых» ставили
+         // выше строки с чужим цветом и объёмом).
+         fitRank(a) - fitRank(b) ||

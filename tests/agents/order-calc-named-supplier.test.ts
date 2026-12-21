@@ -25,7 +25,9 @@ const NAMED_NAME = 'ТЕСТ Поставщик А';
 const NAMED_EMAIL = 'a@test-supplier.test';
 const NAMED_PRICE = 310;
 /** Дешёвых поставщиков больше, чем мест в шорт-листе: названный вытесняется ранжированием. */
-const CHEAP_COUNT = SHORTLIST_MAX_SIZE + 2;
+// Дешёвых больше предела поиска по базе для первой выдачи (40, E23): названный остаётся вне
+// найденного, как и задумано в этих тестах.
+const CHEAP_COUNT = SHORTLIST_MAX_SIZE + 32;
 const CHEAP_BASE_PRICE = 10;
 /** Дешевле всех: «не работаем» попадает в результаты поиска и исключается автоотбором. */
 const INACTIVE_PRICE = 1;

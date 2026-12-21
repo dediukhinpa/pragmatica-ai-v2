@@ -289,7 +289,7 @@ export async function stageScriptItems(
       : []),
     ...((tiersDropped ?? 0) > 0
       ? [`Тиражей больше ${MAX_PRICE_TIERS}: у позиций оставлены первые ${MAX_PRICE_TIERS}, ` +
-        `отброшено тиражей: ${tiersDropped}.`]
+        `отброшено тиражей: ${tiersDropped} (их цены дописаны в описание позиции).`]
       : []),
     ...stockNotes,
   ];

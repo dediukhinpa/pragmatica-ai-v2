@@ -1,5 +1,6 @@
 import type { ModelRequest, ModelResponse, ModelStreamEvent } from '@business-ai/core';
 import { CARD_FIT_THREAD_ID } from '../card-fit-check';
+import { INCOMING_READING_THREAD_ID } from '../incoming-reading-model';
 import { SHORTLIST_REASON_THREAD_ID } from '../shortlist-reason-model';
 import { noteBodyBytes, startStreamDiag } from './model-stream-diag';
 import { baseThreadIdOf } from '../kit/adapters/litellm/call-thread';
@@ -58,6 +59,7 @@ export const CEILED_THREAD_IDS: ReadonlySet<string> = new Set([
   WEB_CANDIDATE_ENRICH_THREAD_ID,
   SUPPLIER_DIGEST_THREAD_ID,
   CARD_FIT_THREAD_ID,
+  INCOMING_READING_THREAD_ID,
   SHORTLIST_REASON_THREAD_ID,
 ]);
 

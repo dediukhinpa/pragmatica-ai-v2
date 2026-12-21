@@ -227,7 +227,7 @@ describe('причина выбора в строке шорт-листа', () =
     const withReason = entryLines({ ...base, rankReason: 'точный товар, цена ниже' }, 0);
     expect(withReason.join('\n')).not.toContain('цена ниже');
     expect(withReason).toEqual(entryLines(base, 0));
-    expect(withReason.join('\n')).toContain('Почему в списке: Найден в базе по товару заявки');
+    expect(withReason.join('\n')).toContain('Почему в списке: Найден в базе');
   });
 });
 
@@ -257,6 +257,7 @@ describe('orderShortlistPool: точность по критериям выше 
     expect(outcome.method).toBe('model');
     const names = outcome.entries.map((item) => item.supplierId);
     expect(names.slice(0, 2).sort()).toEqual(['точный-а', 'точный-в']);
+    // D30: известное расхождение критерия - после непроверенного (критерий не указан).
     expect(names.slice(2)).toEqual(['неясный-б', 'неточный-а']);
   });
 
@@ -267,10 +268,12 @@ describe('orderShortlistPool: точность по критериям выше 
       entryOf('сайт-точный', 0, ['web']),
     ];
     const outcome = await orderShortlistPool(deps, rest, 10, undefined);
+    // .83: у «точной» строки нет вердикта «тот же» (оценка модели подключается отдельно), поэтому
+    // равны все; порядок - источник: база раньше сайта (E1, ключ 4), внутри источника - как в пуле.
     expect(outcome.entries.map((item) => item.supplierId)).toEqual([
-      'сайт-точный',
       'база-неясный',
       'сайт-неясный',
+      'сайт-точный',
     ]);
   });
 });

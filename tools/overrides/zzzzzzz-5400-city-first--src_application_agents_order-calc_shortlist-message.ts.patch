@@ -1,0 +1,17 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -300,9 +300,13 @@
+  */
+ export function orderRuleLines(proposal: ShortlistProposal): string[] {
+   if (proposal.entries.length < 2) return [];
++  // R16: город назван - сначала подходящие по товару из города, затем остальные; точность
++  // (D17, D30) работает внутри групп, а расхождение по названному критерию остаётся последним.
+   const keys = [
++    ...(proposal.placeWhere === undefined
++      ? []
++      : ['подходящие по товару из названного города, затем остальные']),
+     'точность совпадения с товаром и критериями заявки',
+-    ...(proposal.placeWhere === undefined ? [] : ['город']),
+     ...(proposal.supplyKind === undefined
+       ? []
+       : ['вид поставщика (без указанного вида - позже)']),

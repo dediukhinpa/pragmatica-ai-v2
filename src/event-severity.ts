@@ -10,6 +10,13 @@ import type { Severity } from '@business-ai/adapters';
  * Прагматики; события платформы отсюда исключены.
  */
 export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
+  // D19: чтение реплики моделью. Сбой чтения не ломает ход (идёт запасной путь), поэтому
+  // события обычные; сбой записи слов голосового сообщения - предупреждение.
+  incoming_reading: 'info',
+  incoming_reading_call: 'info',
+  incoming_reading_checked: 'info',
+  voice_incoming_hook_failed: 'warning',
+  voice_incoming_hook_unavailable: 'warning',
   // .79: файл диска К по кнопке. Выдача - обычное событие; сбой журнала, выдачи идентификатора
   // или кнопок файл не отменяет (путь остаётся текстом), но человеку стоит увидеть.
   disk_file_delivery: 'info',
@@ -51,6 +58,16 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   shortlist_paging_channel: 'info',
   shortlist_paging_web_step: 'info',
   shortlist_paging_base_unavailable: 'warning',
+  // .83: оценка кандидатов моделью. Сбой пачки и памяти не ломает подбор (кандидаты `unknown`).
+  candidate_verdict_failed: 'warning',
+  candidate_verdict_memory_failed: 'warning',
+  candidate_verdict_split: 'info',
+  candidate_verdict_retry_missing: 'info',
+  candidate_verdict_summary: 'info',
+  // E26: запись о модели оценки кривая, берётся ORDER_CALC_MODEL.
+  candidate_verdict_model_invalid: 'info',
+  // E7: настройка главных складов не записана при установке.
+  main_stock_suppliers_missing: 'info',
   shortlist_paging_card_lookup_failed: 'warning',
   shortlist_paging_web_failed: 'warning',
   supplier_discovery: 'info',
@@ -252,6 +269,8 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   web_enrich_page_fallback: 'warning',
   web_enrich_search_failed: 'warning',
   web_query_plan_failed: 'warning',
+  // Повтор веб-поиска (R7) оборван лимитом или сбоем поиска: проверяется найденное, ход цел.
+  web_retry_search_stopped: 'warning',
   // Классификация хитов: сбой модели оставляет кандидатов как есть (название по домену).
   web_hit_classify_failed: 'warning',
   // Этап 121: гибридный поиск по прайсам. Сбой эмбеддингов - поиск по словам, импорт цел.
@@ -391,6 +410,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   supplier_lookup_unavailable: 'warning',
   web_query_plan: 'info',
   web_hit_classify: 'info',
+  web_hit_classify_done: 'info',
   web_hits_refined: 'info',
   shortlist_ranked: 'info',
   // Названные сотрудником поставщики в шорт-листе: только числа итогов по названиям.
@@ -453,6 +473,10 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   shortlist_web_details: 'info',
   shortlist_web_details_failed: 'warning',
   shortlist_site_product: 'info',
+  shortlist_site_fact: 'info',
+  card_site_proof: 'info',
+  card_site_proof_limited: 'info',
+  shortlist_site_host_swapped: 'info',
   // patch-147: SUPPLIER_DIGEST_SHORTLIST включён, а схема v2 не собрана - прежнее чтение.
   shortlist_site_scheme_missing: 'warning',
   shortlist_time_reserve: 'warning',

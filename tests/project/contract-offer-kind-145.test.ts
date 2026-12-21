@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MemoryModelGateway, WEB_PAGE_ROUTE } from '@business-ai/adapters';
@@ -38,6 +38,14 @@ import type { ContractOfferKindChecker } from '../../src/kit/ports/contract-offe
 import type { PriceRelevanceInput } from '../../src/kit/ports/price-relevance';
 import { PlatformModelGateway } from '../../src/model-clients';
 import { parseKindExpect, type ExpectPair } from '../../eval/contract-offer-kind/expect';
+import { setIncomingReader } from '../../src/incoming-reading-model';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
+
+// Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
+afterAll(() => setIncomingReader(undefined));
 
 /**
  * patch-145: подбор контрактных предложений карточек по виду товара. Все пары решает модель

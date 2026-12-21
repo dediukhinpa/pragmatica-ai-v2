@@ -1,0 +1,23 @@
+--- src/application/agents/order-calc/row-kind-confirm.ts
++++ src/application/agents/order-calc/row-kind-confirm.ts
+@@ -6,7 +6,7 @@
+   nameConfirmsKind,
+ } from '../../../domain/product-related';
+ import type { KindVerdict } from '../../../domain/product-related';
+-import { domainEvidenceMissing, itemSubjects } from '../../product-phrase';
++import { domainEvidenceMissing, itemSubjects, rowSubjectOf } from '../../product-phrase';
+ import type { SupplierCard } from '../../../domain/supplier-card';
+ import type { OrderCalcDeps } from './deps';
+ import type { GradedPriceRow } from './price-relevance';
+@@ -48,7 +48,10 @@
+       const subjects = itemSubjects(position);
+       // R9: многозначное слово предмета без признаков области позиции («обвес» автомобиля):
+       // строка сомнительна и без перечня слов - решают категории поставщика, как для вида.
+-      if (domainEvidenceMissing(position, `${entry.row.productName} ${entry.row.sku ?? ''}`)) {
++      if (
++        rowSubjectOf(position, entry.row.productName).kind === 'same' &&
++        domainEvidenceMissing(position, `${entry.row.productName} ${entry.row.sku ?? ''}`)
++      ) {
+         return true;
+       }
+       return entry.grade === 'analog'

@@ -35,6 +35,25 @@ export function normalizeFileText(text: string): string {
   return text.toLowerCase().replaceAll('ё', 'е');
 }
 
+/** Расширения служебных файлов системы и программ: журналы, кэши, ярлыки, временные копии. */
+const SERVICE_EXTENSIONS: ReadonlySet<string> = new Set([
+  'log', 'db', 'lnk', 'ini', 'tmp', '~tmp', 'temp', 'bak', 'ds_store',
+]);
+
+/**
+ * Служебный файл по виду: журнал, кэш миниатюр (`Thumbs.db`), ярлык, настройки папки, временная
+ * копия Office (`~$...`, `.~tmp`), скрытый файл с точки. Он не товар и не прайс: не попадает в
+ * поиск файлов, в кнопки и в отправку. Правило одно, по расширению и началу имени; путей и имён
+ * клиента здесь нет. Обычные xlsx, pdf, pptx, docx, картинки, cdr, архивы остаются.
+ */
+export function isServiceFilePath(path: string | null | undefined): boolean {
+  if (path === undefined || path === null || path === '') return false;
+  const name = path.replaceAll('\\', '/').split('/').at(-1)?.toLowerCase() ?? '';
+  if (name === '' || name.startsWith('~$') || name.startsWith('.')) return true;
+  const dot = name.lastIndexOf('.');
+  return dot >= 0 && SERVICE_EXTENSIONS.has(name.slice(dot + 1));
+}
+
 /** Имя или путь файла (или источника документа) указывает на секрет. */
 export function isSecretFilePath(path: string | null | undefined): boolean {
   if (path === undefined || path === null || path === '') return false;

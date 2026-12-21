@@ -1,0 +1,17 @@
+--- src/domain/shortlist-reason.ts
++++ src/domain/shortlist-reason.ts
+@@ -148,9 +148,11 @@
+   if (entry.goodsUnchecked === true) return UNCHECKED_GOODS_TEXT;
+   if (entry.sources.includes('knowledge')) {
+     // По товарной группе слов позиции в карточке нет: строка называет группу.
+-    return entry.cardGroup === undefined
+-      ? 'найден в базе по товару заявки'
+-      : `найден в базе по товарной группе ${entry.cardGroup}`;
++    if (entry.cardGroup !== undefined) return `найден в базе по товарной группе ${entry.cardGroup}`;
++    // Категория называет товар, а цены в прайсах нет: честно просим уточнить цену.
++    return entry.categoryConfirmed === true
++      ? 'найден в базе по категории товара, цены нет - уточните цену'
++      : 'найден в базе по товару заявки';
+   }
+   if (entry.sources.includes('telegram')) {
+     return withTelegramNote('найден в канале по товару заявки');

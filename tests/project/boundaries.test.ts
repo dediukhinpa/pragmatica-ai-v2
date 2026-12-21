@@ -12,6 +12,14 @@ const OWNED_ROOT_FILES = [
   // Учёт расхода модели (10.12.2026): таблица цен алиаса шлюза, MODEL_PRICES_FILE.
   'model-prices.json',
   'access-actions.ts',
+  // .83 (E1): оценка кандидата моделью - движок, проверка ответа и наложение на строки.
+  'candidate-verdict-apply.ts',
+  'candidate-verdict.ts',
+  // R18 (.82): итоги разбора файлов прайсов диска К, подпись раздела, заполнение из TSV.
+  'file-origin-note.ts',
+  'price-file-supplier-fill-cli.ts',
+  'price-file-supplier-fill.ts',
+  'price-file-supplier.ts',
   'background-cli.ts',
   'background-crm-sync.ts',
   'background-digest-recipients.ts',
@@ -41,6 +49,8 @@ const OWNED_ROOT_FILES = [
   'value-sources.ts',
   'web-contact-blocks.ts',
   'web-contact-lines.ts',
+  'main-warehouses.ts',
+  'web-budget.ts',
   'document-places.ts',
   'docx-pages-client.ts',
   'docx-pages-prompt.ts',
@@ -80,6 +90,7 @@ const OWNED_ROOT_FILES = [
   'price-spots-tool.ts',
   'price-spots.ts',
   'price-table-places.ts',
+  'price-unit-evidence.ts',
   'price-write-right.ts',
   'documents-template-sender.ts',
   'outgoing-guard.ts',
@@ -126,6 +137,12 @@ const OWNED_ROOT_FILES = [
   'schedules.ts',
   'seal-confirmations.ts',
   'seal-request-intent.ts',
+  'search-mode-intent.ts',
+  'incoming-reading.ts',
+  'incoming-reading-flow.ts',
+  'incoming-reading-model.ts',
+  'reading-directive.ts',
+  'search-mode.ts',
   'secret-file-guard.ts',
   // Этап 8z: общие ключи идентичности поставщика.
   'signatory-nominative.ts',
@@ -147,8 +164,13 @@ const OWNED_ROOT_FILES = [
   'supplier-search-closed.ts',
   // fix/candidate-region-2: фраза товара карточки и обязательный город шорт-листа.
   'product-phrase.ts',
+  // Различие двух правок одной карточки (D28): поле, было, стало.
+  'card-edit-diff.ts',
   // Спорные карточки подбора проверяет модель (SUPPLIER_CARD_FIT_MODEL_ENABLED).
   'card-fit-check.ts',
+  // .82, D22: подтверждение товара карточки по её сайту.
+  'site-product-proof.ts',
+  'card-site-proof.ts',
   'shortlist-place.ts',
   'supplier-site-contacts.ts',
   'contact-values-prompt.ts',
@@ -212,6 +234,7 @@ const OWNED_ROOT_FILES = [
   'shortlist-supplier-kinds.ts',
   // patch-170: строгое повеление - запись и отправка кодом только по нему.
   'intent-strictness.ts',
+  'knowledge-section.ts',
   // patch-172: файл из чата дочитывается целиком частями у всех агентов.
   'whole-file-reading.ts',
   // patch-167: дозаполнение списка поставщиков из интернета для досье и файла карточек.

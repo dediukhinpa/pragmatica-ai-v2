@@ -1,0 +1,21 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -42,6 +42,7 @@
+   RARE_DEFINITION_MAX_CARDS,
+   cardFit,
+   definitionProbes,
++  itemSubjects,
+   namesDefinition,
+   probeRootOf,
+   rareDefinitions,
+@@ -247,7 +248,9 @@
+ function cardMatchesProduct(card: SupplierCard, phrases: readonly string[]): boolean {
+   const title = [card.name, ...card.supplies.categories].join(' ');
+   const whole = [title, ...card.supplies.brands].join(' ');
+-  return phrases.some((phrase) => {
++  // Перечень («подвесы и обвесы»): карточке достаточно подойти хотя бы одному предмету.
++  const subjects = [...new Set(phrases.flatMap((phrase) => [phrase, ...itemSubjects(phrase)]))];
++  return subjects.some((phrase) => {
+     const tokens = significantProductTokens(phrase);
+     if (tokens.length === 0) return false;
+     if (tokens.every((token) => cardTokenMatches(token, title))) return true;

@@ -1,0 +1,20 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -533,7 +533,7 @@
+     const mainIdsAll =
+       wantsMainWarehouses(supplyKind.kind) && request !== undefined
+         ? await loadMainWarehouseIds(deps.state)
+-        : [];
++        : new Set<string>();
+     const inPoolIds = new Set([
+       ...namedIds,
+       ...(wide.pool ?? []).map((entry) => entry.supplierId),
+@@ -628,7 +628,7 @@
+     // .83: главные склады оценены вместе с пулом (вердикт есть у каждого); чужие (foreign) и не
+     // оценённые не показываются, как и остальные кандидаты.
+     const mainMissing =
+-      mainIdsAll.length === 0
++      mainIdsAll.size === 0
+         ? []
+         : missingMainWarehouseIds(
+             mainIdsAll,

@@ -1,0 +1,53 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -142,6 +142,8 @@
+   hiddenReady?: number | undefined;
+   /** Поиск в интернете отверг все сайты: сказать «в интернете подходящих не нашли». */
+   webAllRejected?: true | undefined;
++  /** Проверка найденных сайтов не сработала: сказать «повторите запрос». */
++  webCheckFailed?: true | undefined;
+ }
+ 
+ /** Правка карточки по найденному в интернете (форма входа `prepareSupplierCardEdit`). */
+@@ -346,6 +348,7 @@
+     hiddenUnknown: z.number().int().nonnegative().optional(),
+     hiddenReady: z.number().int().nonnegative().optional(),
+     webAllRejected: z.literal(true).optional(),
++    webCheckFailed: z.literal(true).optional(),
+     placeCheck: z
+       .object({
+         where: z.string(),
+@@ -629,10 +632,13 @@
+       supplyKind,
+       ...(place.required === undefined ? {} : { placeWhere: place.required.target.where }),
+       ...hiddenFieldsOf(refusals, merged.hidden),
+-      // Поиск (поток 3) ставит признак в результат веба: модель отвергла все сайты, повтор не помог.
++      // Поиск ставит признак в результат веба: модель отвергла все сайты, повтор не помог.
+       ...(found.some((result) => result.source === 'web' && result.webAllRejected === true)
+         ? { webAllRejected: true as const }
+         : {}),
++      ...(found.some((result) => result.source === 'web' && result.webCheckFailed === true)
++        ? { webCheckFailed: true as const }
++        : {}),
+       ...(rejectedList.length === 0
+         ? {}
+         : {
+@@ -676,6 +682,7 @@
+       ...(proposal.hiddenUnknown === undefined ? {} : { hiddenUnknown: proposal.hiddenUnknown }),
+       ...(proposal.hiddenReady === undefined ? {} : { hiddenReady: proposal.hiddenReady }),
+       ...(proposal.webAllRejected === true ? { webAllRejected: true as const } : {}),
++      ...(proposal.webCheckFailed === true ? { webCheckFailed: true as const } : {}),
+       ...onlySourceFields(deps, onlySource, statuses),
+     };
+   },
+@@ -814,7 +821,9 @@
+   if (cityRequired === undefined && !madeToOrderOnly) {
+     return { screen: undefined, cityOnly: false, madeToOrderOnly: false };
+   }
+-  const kinds = madeToOrderOnly ? await candidateKindsOf(deps, results) : new Map<string, SupplierKind[]>();
++  const kinds = madeToOrderOnly
++    ? await candidateKindsOf(deps, results)
++    : new Map<string, SupplierKind[]>();
+   const screen = (entry: ShortlistEntry): string | undefined => {
+     if (exempt.has(entry.supplierId)) return undefined;
+     if (cityRequired !== undefined) {

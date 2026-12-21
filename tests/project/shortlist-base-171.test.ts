@@ -33,6 +33,10 @@ import {
 } from '../../src/shortlist-base';
 import { MAIL_OWNER, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
 import { MANAGER_THREAD, MODEL_ALIAS } from '../agents/support';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
 
 /**
  * patch-171: «вышли шорт-лист» после списка карточек из базы - код заводит новую заявку на

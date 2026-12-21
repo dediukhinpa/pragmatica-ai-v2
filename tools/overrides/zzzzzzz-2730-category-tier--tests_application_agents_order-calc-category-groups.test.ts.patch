@@ -1,0 +1,11 @@
+--- tests/application/agents/order-calc-category-groups.test.ts
++++ tests/application/agents/order-calc-category-groups.test.ts
+@@ -74,7 +74,7 @@
+       'Найден в базе по товарной группе «персонализация»: гравировка.',
+     );
+     expect(shortlistReasonText(logo, true)).toContain(
+-      'Найден в базе по товару заявки.',
++      'Найден в базе по категории товара, цены нет - уточните цену.',
+     );
+   });
+ 

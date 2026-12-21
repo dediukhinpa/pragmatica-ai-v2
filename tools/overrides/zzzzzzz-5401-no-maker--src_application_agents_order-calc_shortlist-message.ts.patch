@@ -1,0 +1,36 @@
+--- src/application/agents/order-calc/shortlist-message.ts
++++ src/application/agents/order-calc/shortlist-message.ts
+@@ -285,6 +285,25 @@
+  * в нём (подтверждённым код ставит метку локации, остальным - пометку места). Названные
+  * сотрудником поставщики идут первыми и без проверки места - они не в счёт.
+  */
++/** Просили изготовителей в городе, а подтверждённые в нём - только склады и магазины (R12). */
++export function noMakerInPlaceLines(proposal: ShortlistProposal): string[] {
++  const where = proposal.placeWhere;
++  const decision = proposal.supplyKind;
++  if (where === undefined || decision === undefined || !isContractSelection(decision.kind)) {
++    return [];
++  }
++  if (decision.basis !== 'rule' && decision.basis !== 'form') return [];
++  const local = proposal.entries.filter(
++    (entry) => entry.locationGroup !== undefined && entry.namedByManager !== true,
++  );
++  // Вид неизвестен хоть у одной - утверждать нечего: «не нашли» было бы догадкой.
++  if (local.length === 0 || local.some((entry) => (entry.kinds ?? []).length === 0)) return [];
++  const makes = (entry: Entry): boolean =>
++    (entry.kinds ?? []).some((kind) => kind !== 'stock');
++  if (local.some(makes)) return [];
++  return [`Изготовителей в ${where} не нашли: из подтверждённых в городе только склады.`];
++}
++
+ function noPlaceMatchLines(proposal: ShortlistProposal): string[] {
+   const where = proposal.placeWhere;
+   if (where === undefined || proposal.entries.length === 0) return [];
+@@ -384,6 +403,7 @@
+     ...(proposal.supplyKind === undefined ? [] : [supplyKindHeadLine(proposal.supplyKind)]),
+     // .82: место требовали, а подтверждённых в нём нет - говорит код, не модель.
+     ...noPlaceMatchLines(proposal),
++    ...noMakerInPlaceLines(proposal),
+     ...orderRuleLines(proposal),
+     // Скрытое по отказам сотрудника и итог поиска в интернете - тоже слова кода (R16, R29).
+     ...hiddenLines(proposal),

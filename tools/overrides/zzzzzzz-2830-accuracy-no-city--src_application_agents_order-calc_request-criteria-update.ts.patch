@@ -1,0 +1,11 @@
+--- src/application/agents/order-calc/request-criteria-update.ts
++++ src/application/agents/order-calc/request-criteria-update.ts
+@@ -166,6 +166,8 @@
+       ...candidate,
+       accuracy: rank,
+       ...(gap === undefined ? {} : { accuracyGap: gap }),
++      // Город поднял ранг: порядок отбора берёт ранг без него.
++      ...(rank > byPrice.rank ? { accuracyByGoods: byPrice.rank } : {}),
+     };
+   });
+ }

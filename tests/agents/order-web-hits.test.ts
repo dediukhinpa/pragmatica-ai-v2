@@ -157,7 +157,7 @@ describe('searchWeb: хиты -> компании', () => {
   });
 });
 
-describe('searchWeb: сбой модели - прежнее поведение', () => {
+describe('searchWeb: сбой модели - сайты не показываются (D20)', () => {
   test.each([
     [
       'исключение',
@@ -167,14 +167,14 @@ describe('searchWeb: сбой модели - прежнее поведение',
     ],
     ['невалидный ответ', () => 'не json-объект'],
     ['чужая структура', () => ({ results: [{ domain: 'bashkirpaseki.ru', type: 'что-то' }] })],
-  ])('%s: кандидаты остаются, название по домену, площадки отсеяны', async (_name, answer) => {
+  ])('%s: проверка не удалась - сайтов из интернета нет', async (_name, answer) => {
     deps.webClassifier = new MemoryWebHitClassifier(answer);
     const out = await searchWeb.execute({ requestId: REQUEST_ID }, deps, CTX);
     expect(out.status).toBe('ok');
     await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
     const names = (await loadProposal(deps, REQUEST_ID))?.entries.map((entry) => entry.name) ?? [];
-    expect(names).toContain('Bashkirpaseki (bashkirpaseki.ru)');
-    expect(names).toContain('Medrossii (medrossii.ru)');
+    expect(names).not.toContain('Bashkirpaseki (bashkirpaseki.ru)');
+    expect(names).not.toContain('Medrossii (medrossii.ru)');
     expect(names.some((name) => name.toLowerCase().includes('ozon'))).toBe(false);
     expect(names.some((name) => name.includes('prom.ua'))).toBe(false);
   });
@@ -186,7 +186,7 @@ describe('searchWeb: сбой модели - прежнее поведение',
     expect(entries.map((entry) => entry.name)).not.toContain('Ozon (ozon.ru)');
   });
 
-  test('классификатор отсеял все домены: ответ недостоверен, откат на результат кода', async () => {
+  test('классификатор отсеял все домены: вердикт принят, подходящих нет (R7)', async () => {
     deps.webClassifier = new MemoryWebHitClassifier((input) => ({
       results: input.hits.map((hit) => ({
         domain: hit.domain,
@@ -196,11 +196,11 @@ describe('searchWeb: сбой модели - прежнее поведение',
       })),
     }));
     const names = (await webEntries()).map((entry) => entry.name);
-    expect(names).toContain('Bashkirpaseki (bashkirpaseki.ru)');
-    expect(names).toContain('Medrossii (medrossii.ru)');
+    expect(names).not.toContain('Bashkirpaseki (bashkirpaseki.ru)');
+    expect(names).not.toContain('Medrossii (medrossii.ru)');
   });
 
-  test('отсеяно больше 80% доменов: тоже откат; ровно 80% - ответ принимается', async () => {
+  test('отсеяно 80% доменов и больше: вердикт принят (R7)', async () => {
     const reject = (keep: number) =>
       new MemoryWebHitClassifier((input) => ({
         results: input.hits.map((hit, index) => ({
@@ -221,7 +221,7 @@ describe('searchWeb: сбой модели - прежнее поведение',
     expect((await webEntries()).map((entry) => entry.name)).toEqual(['Фирма 0']);
   });
 
-  test('отсеяно больше 80% (5 из 6): откат на результат кода', async () => {
+  test('отсеяно больше 80% (5 из 6): остаётся только принятый сайт (R7)', async () => {
     const six: WebSearchHit[] = [1, 2, 3, 4, 5, 6].map((n) => ({
       title: `Мёд ${n}`,
       url: `https://site${n}.ru/`,
@@ -237,8 +237,7 @@ describe('searchWeb: сбой модели - прежнее поведение',
       })),
     }));
     const names = (await webEntries()).map((entry) => entry.name);
-    expect(names).toHaveLength(6);
-    expect(names).toContain('Site2 (site2.ru)');
+    expect(names).toEqual(['Фирма 0']);
   });
 
   test('два сайта на одном хостинге не склеиваются в одного кандидата', async () => {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { MemoryModelGateway } from '@business-ai/adapters';
@@ -35,6 +35,14 @@ import {
 } from '../../src/kit/adapters/litellm/supplier-reply-model-matcher';
 import { SUPPLIER_RATING_FACTS_VERSION } from '../../src/kit/domain/supplier-rating-facts';
 import { PlatformModelGateway } from '../../src/model-clients';
+import { setIncomingReader } from '../../src/incoming-reading-model';
+import { resetAssemblyGuards } from './guards-reset';
+
+// Охраны сборки глобальны на весь процесс: после файла возвращаем исходное состояние.
+afterAll(resetAssemblyGuards);
+
+// Сборка адаптеров ставит читателя реплик на весь процесс: следующим файлам он не нужен.
+afterAll(() => setIncomingReader(undefined));
 
 /**
  * patch-145: свой тред псевдонимизатора на вызов (`PSEUDONYMIZER_THREAD_PER_CALL`) - сборка,

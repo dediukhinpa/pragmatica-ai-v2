@@ -1,0 +1,273 @@
+--- src/application/agents/order-calc/price-relevance.ts
++++ src/application/agents/order-calc/price-relevance.ts
+@@ -11,8 +11,8 @@
+ /**
+  * Проверка строк прайсов моделью (этапы 121 и 135). Поиск по прайсам находит строки по словам и
+  * смыслу, и среди них бывает другой товар («Сокочай ... и Мёд» на «мёд»), а также тот же товар
+- * не того года, объёма или ёмкости (ежедневник без даты на «датированный 2027», аккумулятор
+- * 2500 мА·ч на 10000). Каждому названию даётся ключ `p1`, `p2`...; модель отвечает по ключу:
++ * не того года, объёма или ёмкости (аккумулятор 2500 мА·ч на 10000). Каждому названию даётся
++ * ключ `p1`, `p2`...; модель отвечает по ключу:
+  * `exact` (тот же товар), `analog` (близкий, но не он) или `wrong`. `wrong` цены не даёт, `analog`
+  * идёт в шорт-лист с пометкой «похожий товар». Модель видит только позицию
+  * (название и требования к ней) и названия товаров (без поставщиков, цен, артикулов), ходит
+@@ -26,8 +26,8 @@
+  * «тем же товаром», как прежде, а поставщик идёт без строк с пометкой (см. `search-sources`).
+  *
+  * Повторная проверка отсеянных (patch-144, `PRICE_RELEVANCE_RECHECK_DROPPED`, по умолчанию
+- * выключена): на бою 09.12 одна и та же кружка с крышкой или термокружка то оставалась, то
+- * отсеивалась. Строки `wrong` идут модели ещё раз коротким вопросом «тот же товар или вариация /
++ * выключена): на бою 09.12 один и тот же товар то оставался, то
++ * отсеивался. Строки `wrong` идут модели ещё раз коротким вопросом «тот же товар или вариация /
+  * явно другой товар»; строка возвращается как `analog`, если повтор её отсев не подтвердил.
+  */
+ 
+@@ -126,227 +126,6 @@
+   return name.replace(WHITESPACE_RUN, ' ').trim().toLowerCase();
+ }
+ 
+-/**
+- * Группы материалов по основам слов: строка с материалом другой группы не «тот же товар», даже
+- * если модель оценила её `exact` (вариация материала - `analog`, пометка «похожий товар»).
+- * Эмаль - отдельная группа: покрытие металла не заменяет керамику.
+- */
+-const MATERIAL_STEMS: ReadonlyArray<readonly string[]> = [
+-  ['керами', 'фарфор', 'фаянс'],
+-  ['стекл'],
+-  ['метал', 'сталь', 'стальн', 'нержав', 'алюмин', 'латун', 'медн', 'титан'],
+-  ['эмал'],
+-  ['пластик', 'пластмасс', 'полипропилен', 'акрил', 'тритан'],
+-  ['дерев', 'бамбук', 'фанер'],
+-  ['ткан', 'хлопк', 'хлопков', 'льнян', 'оксфорд', 'полиэстер', 'войлок', 'фетр', 'нетканы'],
+-  ['бумаж', 'картон'],
+-  ['силикон'],
+-  ['кожа', 'кожан', 'экокож'],
+-];
+-/** Причина понижения оценки при несовпадении материала. */
+-export const MATERIAL_CONFLICT_REASON = 'другой материал';
+-/** Причина понижения оценки при другой модели или артикуле. */
+-export const MODEL_CONFLICT_REASON = 'другая модель или артикул';
+-/** Модель/артикул: не меньше стольких латинских букв и цифр в одном слове («KT-275»). */
+-const MODEL_MIN_LETTERS = 2;
+-const MODEL_MIN_DIGITS = 1;
+-/** Слово-бренд или серия: латинское слово не короче стольких букв («Multitask»). */
+-const BRAND_MIN_LETTERS = 3;
+-
+-const foldWords = (text: string): string[] =>
+-  text.toLowerCase().replace(/ё/g, 'е').split(/[^\p{L}\p{N}-]+/u).filter((word) => word !== '');
+-
+-function materialGroups(text: string): Set<number> {
+-  const found = new Set<number>();
+-  for (const word of foldWords(text)) {
+-    MATERIAL_STEMS.forEach((stems, group) => {
+-      if (stems.some((stem) => word.startsWith(stem))) found.add(group);
+-    });
+-  }
+-  return found;
+-}
+-
+-/** Окончания прилагательного и существительного: слово материала целиком, не начало слова. */
+-const ADJ_END = '(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|его|ых|их|ым|им|ую|юю|ом|ем|ыми|ими)';
+-const NOUN_END = '(?:а|у|ы|е|ой|ом|ов|ам|ами|ах|и|ей|ью|ь|ю|я)?';
+-/**
+- * Слова материалов целиком для карточки поставщика (по группам `MATERIAL_STEMS`): «Металлург»,
+- * «деревообработка», «стекловата», «Титан» (бренд) материалом не считаются.
+- */
+-const MATERIAL_WORD_PARTS: ReadonlyArray<readonly string[]> = [
+-  [`керамик${NOUN_END}`, `керамическ${ADJ_END}`, `фарфор${NOUN_END}`, `фарфоров${ADJ_END}`,
+-    `фаянс${NOUN_END}`, `фаянсов${ADJ_END}`],
+-  [`стекл(?:о|а|у|е|ом|ам|ами|ах)?`, `стеклянн${ADJ_END}`],
+-  [`металл${NOUN_END}`, `металлическ${ADJ_END}`, `нержавеющ${ADJ_END}`, `нержавейк${NOUN_END}`,
+-    `стал(?:ь|и|ью)`, `стальн${ADJ_END}`, `алюмини(?:й|я|ю|ем|и)`, `алюминиев${ADJ_END}`,
+-    `латун${NOUN_END}`, `мед(?:ь|и|ью)`, `медн${ADJ_END}`, `титанов${ADJ_END}`],
+-  [`эмал${NOUN_END}`, `эмалированн${ADJ_END}`, `эмалев${ADJ_END}`],
+-  [`пластик${NOUN_END}`, `пластиков${ADJ_END}`, `пластмасс${NOUN_END}`, `пластмассов${ADJ_END}`,
+-    `полипропилен${NOUN_END}`, `акрил${NOUN_END}`, `акрилов${ADJ_END}`],
+-  [`дерев(?:о|а|у|е|ом|ья|ьев|ьям|ьями|ьях)`, `деревянн${ADJ_END}`, `бамбук${NOUN_END}`,
+-    `бамбуков${ADJ_END}`, `фанер${NOUN_END}`],
+-  [`ткан(?:ь|и|ью)`, `тканев${ADJ_END}`, `хлопк${NOUN_END}`, `хлопков${ADJ_END}`, `льнян${ADJ_END}`,
+-    `войлок`, `фетр${NOUN_END}`, `полиэстер${NOUN_END}`, `оксфорд${NOUN_END}`],
+-  [`бумаж${ADJ_END}`, `бумаг${NOUN_END}`, `картон${NOUN_END}`, `картонн${ADJ_END}`],
+-  [`силикон${NOUN_END}`, `силиконов${ADJ_END}`],
+-  [`кож(?:а|и|у|ей)`, `кожан${ADJ_END}`, `экокож${NOUN_END}`],
+-];
+-const MATERIAL_WORDS = MATERIAL_WORD_PARTS.map(
+-  (parts) => new RegExp(`^(?:${parts.join('|')})$`, 'u'),
+-);
+-/** Самая короткая часть составного слова («стальэмаль»). */
+-const MIN_COMPOUND_PART = 3;
+-
+-function strictGroupOf(word: string): number | null {
+-  const group = MATERIAL_WORDS.findIndex((pattern) => pattern.test(word));
+-  return group < 0 ? null : group;
+-}
+-
+-/** Слово целиком из слов материалов («стальэмаль» = сталь + эмаль): группы всех частей. */
+-function compoundGroups(word: string): number[] | null {
+-  const direct = strictGroupOf(word);
+-  if (direct !== null) return [direct];
+-  for (let cut = MIN_COMPOUND_PART; cut <= word.length - MIN_COMPOUND_PART; cut += 1) {
+-    const head = strictGroupOf(word.slice(0, cut));
+-    if (head === null) continue;
+-    const tail = compoundGroups(word.slice(cut));
+-    if (tail !== null) return [head, ...tail];
+-  }
+-  return null;
+-}
+-
+-/** Материалы, названные в тексте словами целиком (для карточки поставщика и строки прайса). */
+-function strictMaterialGroups(text: string): Set<number> {
+-  const found = new Set<number>();
+-  // Дефис делит слова: «Эмаль-Трейд» - два слова.
+-  for (const word of foldWords(text).flatMap((item) => item.split('-'))) {
+-    for (const group of compoundGroups(word) ?? []) found.add(group);
+-  }
+-  return found;
+-}
+-
+-/** Эмаль - покрытие металла: при проверке «единственного материала» они одно семейство. */
+-const groupWith = (stem: string): number =>
+-  MATERIAL_STEMS.findIndex((stems) => stems.some((item) => item.startsWith(stem)));
+-const ENAMEL_GROUP = groupWith('эмал');
+-const METAL_GROUP = groupWith('метал');
+-const familyOf = (group: number): number => (group === ENAMEL_GROUP ? METAL_GROUP : group);
+-const familiesOf = (groups: ReadonlySet<number>): Set<number> => new Set([...groups].map(familyOf));
+-
+-/** Слова-модели («kt-275» -> «kt275»): латинские буквы вместе с цифрами. */
+-function modelTokens(text: string): Set<string> {
+-  const found = new Set<string>();
+-  for (const word of foldWords(text)) {
+-    const letters = (word.match(/[a-z]/g) ?? []).length;
+-    const digits = (word.match(/\d/g) ?? []).length;
+-    if (letters >= MODEL_MIN_LETTERS && digits >= MODEL_MIN_DIGITS && !/[а-я]/.test(word)) {
+-      found.add(word.replace(/[^a-z0-9]/g, ''));
+-    }
+-  }
+-  return found;
+-}
+-
+-/** Латинские слова-названия серии или бренда без цифр («multitask»). */
+-function brandWords(text: string): string[] {
+-  return foldWords(text).filter(
+-    (word) => /^[a-z]+$/.test(word) && word.length >= BRAND_MIN_LETTERS,
+-  );
+-}
+-
+-/**
+- * Код страхует оценку модели `exact`: материал, названный в позиции, и другой материал в
+- * названии строки, либо другая модель или артикул при названной в позиции модели или серии -
+- * это не тот же товар. Строка без материала и без модели не понижается. Нет конфликта - null.
+- */
+-export function exactConflictReason(
+-  position: string,
+-  requirements: string | undefined,
+-  rowName: string,
+-): string | null {
+-  const wanted = `${position} ${requirements ?? ''}`;
+-  const wantedMaterials = materialGroups(wanted);
+-  const rowMaterials = materialGroups(rowName);
+-  if (
+-    wantedMaterials.size > 0 &&
+-    rowMaterials.size > 0 &&
+-    ![...rowMaterials].some((group) => wantedMaterials.has(group))
+-  ) {
+-    return MATERIAL_CONFLICT_REASON;
+-  }
+-  if (modelTokens(rowName).size === 0) return null;
+-  const wantedModels = modelTokens(position);
+-  const rowCompact = rowName.toLowerCase().replace(/[^a-z0-9а-я]/g, '');
+-  // Названная в позиции модель: строка должна нести её же, иначе модель чужая.
+-  if (wantedModels.size > 0) {
+-    return [...wantedModels].some((model) => rowCompact.includes(model))
+-      ? null
+-      : MODEL_CONFLICT_REASON;
+-  }
+-  // Названа лишь серия или бренд: строка с чужой моделью и без этого слова - другой товар.
+-  const brands = brandWords(position);
+-  if (brands.length === 0) return null;
+-  return brands.some((brand) => rowCompact.includes(brand)) ? null : MODEL_CONFLICT_REASON;
+-}
+-
+-/** Что код знает о поставщике для сверки материала: название, категории, заметки. */
+-export interface SupplierMaterialSource {
+-  name: string;
+-  supplies: { categories: readonly string[]; brands: readonly string[] };
+-  notes: ReadonlyArray<{ text: string }>;
+-  strengths?: string | undefined;
+-}
+-
+-/**
+- * Материал запроса и поставщик (срочная 66): в строках прайса материала нет («Кружка без
+- * крышки 0.25»), он назван в названии или описании поставщика («...эмаль»). Запрос называет
+- * материал, поставщик называет несовместимый - его строки не показываются. Материал
+- * поставщика неизвестен, строка оценена моделью `analog` и сама материала не называет - она
+- * не прячется (материал неизвестен, не «другой»), а идёт ниже с пометкой `unknown`:
+- * «материал не указан, уточните». Скрывается только явно другой материал.
+- */
+-export type MaterialVerdict = 'drop' | 'unknown' | 'keep';
+-
+-/** Пометка строки, у которой материал при заданном в запросе неизвестен. */
+-export const MATERIAL_UNKNOWN_NOTE = 'материал не указан, уточните';
+-
+-export function supplierMaterialVerdict(
+-  wantedText: string,
+-  card: SupplierMaterialSource,
+-  rowName: string,
+-  grade: 'exact' | 'analog',
+-): MaterialVerdict {
+-  // Сравнение по семействам с обеих сторон: эмаль и металл - одно семейство (покрытие металла).
+-  const wanted = familiesOf(strictMaterialGroups(wantedText));
+-  if (wanted.size === 0) return 'keep';
+-  // Строка сама называет материал: решает она, а не карточка поставщика («Кружка керамическая»
+-  // у «Стеклозавода» остаётся; «Кружка стеклянная» при запросе керамики - не показывается).
+-  const row = familiesOf(strictMaterialGroups(rowName));
+-  if (row.size > 0) return [...row].some((group) => wanted.has(group)) ? 'keep' : 'drop';
+-  // Бренды в сверку не входят: слово бренда («Титан») не материал.
+-  const ownText = [
+-    card.name,
+-    ...card.supplies.categories,
+-    ...card.notes.map((note) => note.text),
+-    card.strengths ?? '',
+-  ].join(' ');
+-  const own = familiesOf(strictMaterialGroups(ownText));
+-  if (own.size === 0) return grade === 'analog' ? 'unknown' : 'keep';
+-  if ([...own].some((family) => wanted.has(family))) return 'keep';
+-  // Материал поставщика единственный и однозначный (одно семейство) - только тогда он другой.
+-  if (own.size === 1) return 'drop';
+-  return grade === 'analog' ? 'unknown' : 'keep';
+-}
+-
+-/** Явно другой материал: строки поставщика не показываются совсем. */
+-export function supplierMaterialDrops(
+-  wantedText: string,
+-  card: SupplierMaterialSource,
+-  rowName: string,
+-  grade: 'exact' | 'analog',
+-): boolean {
+-  return supplierMaterialVerdict(wantedText, card, rowName, grade) === 'drop';
+-}
+-
+ /** Название, отправляемое на проверку, и его ключ для модели. */
+ export interface NameEntry extends PriceRelevanceName {
+   nameKey: string;
+@@ -619,16 +398,12 @@
+         // Ключ пропущен в ответившей пачке - непроверенное, точной ценой не считается.
+         if (verdict === undefined) graded.push({ row, grade: 'analog' });
+         else if (verdict.grade !== 'wrong') {
+-          // Страховка кодом. Материал названия несовместим с названным в позиции (эмаль для
+-          // «керамических кружек») - строка не показывается ни как «тот же», ни как «похожий»;
+-          // другая модель или артикул - не `exact`, а `analog`.
+-          const conflict = exactConflictReason(group.position, group.requirements, row.productName);
+-          if (conflict === MATERIAL_CONFLICT_REASON) continue;
+-          const demoted = conflict !== null && verdict.grade === 'exact';
++          // .83: кодовой страховки по материалу, модели и артикулу нет - ответ модели не
++          // перебивается; материал и модель - признаки позиции, их оценивает модель.
+           graded.push({
+             row,
+-            grade: demoted ? 'analog' : verdict.grade,
+-            reason: demoted ? conflict : verdict.reason,
++            grade: verdict.grade,
++            reason: verdict.reason,
+             checked: true,
+           });
+         }

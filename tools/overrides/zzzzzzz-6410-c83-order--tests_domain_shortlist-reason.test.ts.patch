@@ -1,0 +1,71 @@
+--- tests/domain/shortlist-reason.test.ts
++++ tests/domain/shortlist-reason.test.ts
+@@ -2,7 +2,7 @@
+ import type { MarketPriceSample } from '../../src/domain/market-price';
+ import type { ShortlistEntry } from '../../src/domain/shortlist';
+ import {
+-  UNCHECKED_GOODS_TEXT,
++  REASON_VERDICT_UNKNOWN,
+   shortlistReasonText,
+   withShortlistReasons,
+ } from '../../src/domain/shortlist-reason';
+@@ -20,6 +20,8 @@
+   score: 1,
+   references: [],
+   contacts: 'Иванов, +7 900 000-00-00',
++  // .83: вердикт модели «тот же»; без вердикта строка - «не определено» (E10).
++  verdict: { verdict: 'same', source: 'batch', traits: [] },
+   ...extra,
+ });
+ 
+@@ -55,11 +57,11 @@
+ 
+   test('цен нет: где найден; про контакты не пишет (решение владельца 28.10)', () => {
+     const base = shortlistReasonText(entry({ contacts: undefined }), true);
+-    expect(base).toBe('Найден в базе по товару заявки.');
++    expect(base).toBe('Найден в базе, цены нет - уточните цену.');
+     const web = shortlistReasonText(entry({ sources: ['web'], contacts: undefined }), true);
+-    expect(web).toBe('Найден поиском по товару заявки (ИЗ ИНТЕРНЕТА).');
++    expect(web).toBe('Найден поиском (ИЗ ИНТЕРНЕТА).');
+     const channel = shortlistReasonText(entry({ sources: ['telegram'] }), true);
+-    expect(channel).toBe('Найден в канале по товару заявки (из Telegram-канала).');
++    expect(channel).toBe('Найден в канале (из Telegram-канала).');
+   });
+ 
+   test('названный сотрудником без цен: поиск по товару ему не приписывается', () => {
+@@ -98,13 +100,13 @@
+       true,
+     );
+     expect(text).toBe(
+-      'Найден в базе по товару заявки. Может изготовить под заказ, срок поставки 3 дня.',
++      'Найден в базе, цены нет - уточните цену. Может изготовить под заказ, срок поставки 3 дня.',
+     );
+     const empty = shortlistReasonText(
+       entry({ kinds: ['branding', 'stock'], technologyMissing: true }),
+       true,
+     );
+-    expect(empty).toBe('Найден в базе по товару заявки.');
++    expect(empty).toBe('Найден в базе, цены нет - уточните цену.');
+   });
+ 
+   test('внутренних оценок нет: рейтинг и его обоснование в причину не идут', () => {
+@@ -121,14 +123,14 @@
+       2,
+     );
+     expect(rows[0]?.reason).toBe('Есть тот же товар по 1 позиции: цена 10 ₽.');
+-    expect(rows[1]?.reason).toBe('Найден в базе по товару заявки.');
++    expect(rows[1]?.reason).toBe('Найден в базе, цены нет - уточните цену.');
+   });
+ });
+ 
+-describe('поставщик с непроверенными товарами (patch-142)', () => {
+-  test('строка говорит «товары не проверены» и не говорит «тот же товар»', () => {
+-    const text = shortlistReasonText(entry({ goodsUnchecked: true }), true);
+-    expect(text.toLowerCase()).toContain(UNCHECKED_GOODS_TEXT);
++describe('поставщик без определённого вердикта (.83, E9)', () => {
++  test('строка говорит «модель не смогла определить» и не говорит «тот же товар»', () => {
++    const text = shortlistReasonText(entry({ verdict: undefined, goodsUnchecked: true }), true);
++    expect(text.toLowerCase()).toContain(REASON_VERDICT_UNKNOWN);
+     expect(text).not.toContain('тот же товар');
+   });
+ });
