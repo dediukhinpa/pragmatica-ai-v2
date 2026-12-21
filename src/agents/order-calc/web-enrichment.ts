@@ -24,11 +24,12 @@ import {
   runAuditedWebSearch,
 } from '@business-ai/core';
 import {
-  ADJECTIVE_SUBJECT_MARK,
-  domainEvidenceMissing,
-  positionHasSubject,
-  rowSubjectOf,
-} from '../../product-phrase';
+  UNKNOWN_VERDICT_TEXT,
+  checkVerdictItem,
+  unknownVerdict,
+  verdictRankOf,
+  type CandidateVerdict,
+} from '../../candidate-verdict';
 import { UNIT_UNCLEAR_NOTE, unitUnclearOnPage } from '../../price-unit-evidence';
 import { loadCompleteness } from './state';
 import type { OrderCalcDeps, WebEnrichBudget } from './deps';
@@ -119,6 +120,8 @@ export function webItemNames(itemNames: readonly string[]): string[] {
 export interface WebItemRequirements {
   name: string;
   requirements: string;
+  /** Названные сотрудником признаки (`itemTraitsOf`); по ним модель отвечает в `verdicts`. */
+  traits?: readonly string[] | undefined;
 }
 
 /** Ключ сравнения позиции: без регистра, «ё» как «е». */
@@ -174,33 +177,80 @@ function positionOfPrice(
  * заявки: точно либо по словам названия и предложения; чужие позиции отбрасываются), иначе
  * прежняя одна цена без позиции. По одной цене на позицию - первая в ответе страницы.
  */
-/** Ключ строки цены для сверки с вердиктом модели: позиция и название товара. */
-function exactOfferKey(item: unknown, offer: unknown): string {
-  return `${itemKey(String(item ?? ''))}|${String(offer ?? '').trim().toLowerCase()}`;
+/** Разделители требований позиции на отдельные признаки. */
+const TRAIT_SEPARATORS = /[,;\n]+/u;
+/** Сколько признаков одной позиции уходит модели. */
+const ITEM_TRAITS_MAX = 12;
+/** Предел длины одного признака (знаки). */
+const ITEM_TRAIT_MAX_CHARS = 80;
+
+/**
+ * Признаки позиции, НАЗВАННЫЕ сотрудником: цвета и объёмы из критериев заявки и требования из
+ * задачи по запятым. Код признаков не придумывает: по ним модель отвечает «подтверждён /
+ * противоречит / не указан».
+ */
+export function itemTraitsOf(item: PurchaseRequest['items'][number]): string[] {
+  const requirements = requirementsForModel(item.requirements) ?? '';
+  const named = [
+    ...(item.criteria?.colors ?? []),
+    ...(item.criteria?.volumesMl ?? []).map((ml) => `${ml} мл`),
+    ...requirements.split(TRAIT_SEPARATORS),
+  ];
+  const seen = new Set<string>();
+  return named
+    .map((trait) => trait.replace(WHITESPACE_RUN, ' ').trim().slice(0, ITEM_TRAIT_MAX_CHARS))
+    .filter((trait) => trait !== '' && !seen.has(itemKey(trait)) && seen.add(itemKey(trait)))
+    .slice(0, ITEM_TRAITS_MAX);
 }
 
 /**
- * Строки цен, по которым модель ответила `exact: true` (товар страницы - тот же, что позиция).
- * Разбор ответа (`parseWebPageFacts`) эту отметку не хранит, а решение о названии без предмета
- * ею и принимается: модель видит заголовок результата, адрес и текст страницы, то есть раздел.
+ * Вердикты модели по страницам сайта, проверенные кодом (E1): по каждой позиции один вердикт.
+ * Цитата должна буквально быть в текстах страницы, иначе `unknown`; позиции без ответа - тоже
+ * `unknown`. Код вердикт по словам не меняет. Ответ без поля `verdicts` - `undefined`: вердикта
+ * страницы нет, кандидата оценит общая пачка (не «тот же» молча).
  */
-export function exactOfferKeys(raw: unknown): Set<string> {
-  const rows =
-    typeof raw === 'object' && raw !== null ? (raw as { prices?: unknown }).prices : undefined;
-  const keys = new Set<string>();
-  if (!Array.isArray(rows)) return keys;
-  for (const row of rows) {
-    if (typeof row !== 'object' || row === null) continue;
-    const { item, offer, exact } = row as Record<string, unknown>;
-    if (exact === true) keys.add(exactOfferKey(item, offer));
+export function pageVerdictsOf(
+  facts: WebPageFacts,
+  positions: readonly string[],
+  pageTexts: readonly string[],
+  traitsOf: ReadonlyMap<string, readonly string[]> = new Map(),
+): Map<string, CandidateVerdict> | undefined {
+  const answered = facts.verdicts;
+  if (answered === undefined || positions.length === 0) return undefined;
+  const text = pageTexts.join('\n');
+  const verdicts = new Map<string, CandidateVerdict>();
+  for (const position of positions) {
+    const raw = answered.find((entry) => itemKey(entry.item) === itemKey(position));
+    const checked =
+      raw === undefined
+        ? unknownVerdict('site')
+        : checkVerdictItem(raw, text, traitsOf.get(position) ?? [], 'site');
+    verdicts.set(position, { ...checked, source: 'site' });
   }
-  return keys;
+  return verdicts;
+}
+
+/**
+ * Вердикт кандидата по вердиктам его позиций: лучший по рангу (E1), `foreign` - только если чужая
+ * каждая позиция. Выбор среди ответов модели, а не новое решение кода.
+ */
+export function bestPageVerdict(
+  verdicts: ReadonlyMap<string, CandidateVerdict>,
+): CandidateVerdict | undefined {
+  let best: CandidateVerdict | undefined;
+  for (const verdict of verdicts.values()) {
+    if (best === undefined || verdictRankOf({ verdict }) < verdictRankOf({ verdict: best })) {
+      best = verdict;
+    }
+  }
+  return best;
 }
 
 export function webPricesFields(
   facts: WebPageFacts,
   positions: readonly string[],
-  modelExact: ReadonlySet<string> = new Set<string>(),
+  /** Вердикты страницы по позициям (`pageVerdictsOf`); нет - цена без вердикта, как ответила. */
+  verdicts: ReadonlyMap<string, CandidateVerdict> | undefined = undefined,
   /** Тексты страницы: по ним проверяется, названа ли единица у суммы «от N». */
   pageTexts: readonly string[] = [],
 ): Pick<SupplierCandidate, 'webPrice' | 'webPrices'> {
@@ -211,54 +261,24 @@ export function webPricesFields(
       (price.item === undefined ? undefined : byKey.get(itemKey(price.item))) ??
       positionOfPrice(price, positions);
     if (item === undefined || taken.has(item)) return [];
-    // R9: цена с сайта проходит ту же сверку предмета, что строка прайса, по ВСЕМ позициям заявки.
-    // Предмет назван (`same`) - тот же товар. Близкое слово или прилагательное при любой позиции
-    // («подвеска» при «подвесы» - и при соседней «обвесы»), а также название без предмета
-    // («Амулет», «Мышка») - похожий товар с подписью: в минимальную цену не входит, но и из списка
-    // не пропадает (синоним «худи» при «толстовки»). Решает код, ответ модели «точная» названия
-    // без предмета тем же товаром не делает.
-    const offer = price.offer;
-    const own = offer === undefined ? undefined : rowSubjectOf(item, offer);
     taken.add(item);
-    // Позиция без предмета для сверки (общее слово) назвать «не названным» нечем: цена как была.
-    // Модель уже назвала цену неточной (`approximate`): подпись «похожий» уже есть.
-    // Предмет в названии не назван (`unrelated`): решает ответ модели по этой строке. «Точная» -
-    // тот же товар (на бою «Santorini 700» на «термокружки»: раздел страницы называет товар);
-    // ответа нет - похожий. Близкое слово (`close`) и прилагательное вердиктом не снимаются.
-    const nearOther = offer !== undefined && positions.some((position) => {
-      const kind = rowSubjectOf(position, offer).kind;
-      return kind === 'adjective' || kind === 'close';
-    });
-    const unnamed =
-      own?.kind === 'unrelated' &&
-      !nearOther &&
-      (!positionHasSubject(item) ||
-        price.approximate === true ||
-        modelExact.has(exactOfferKey(price.item, offer)));
-    // R9: многозначное слово предмета («обвес» автомобиля, «подвес» для гипсокартона): без
-    // признаков области позиции в названии и на странице строка - не «тот же товар».
-    if (
-      offer !== undefined &&
-      own?.kind === 'same' &&
-      domainEvidenceMissing(item, offer, pageTexts.join(' '))
-    ) {
-      const gradeReason = 'область товара не подтверждена: признаков сувенира или нанесения нет';
-      return [{ ...price, item, approximate: true as const, similar: true as const, gradeReason }];
+    // .83 (E1): «тот же / похожий / чужой» решает вердикт модели по странице, а не слова
+    // названия. Нет вердикта (ответ прежней формы) - цена как ответила страница: оценку даст
+    // общая пачка.
+    const verdict = verdicts?.get(item);
+    if (verdict === undefined) return [{ ...price, item }];
+    // Чужое (другой товар, услуга, статья, категория сайта) цены в список не даёт.
+    if (verdict.verdict === 'foreign') return [];
+    if (verdict.verdict === 'same') {
+      const { approximate: _approximate, ...exact } = price;
+      return [{ ...exact, item }];
     }
-    if (offer !== undefined && own?.kind !== 'same' && !unnamed) {
-      const other = positions
-        .map((position) => rowSubjectOf(position, offer))
-        .find((kind) => kind.kind === 'adjective' || kind.kind === 'close');
-      const near = own?.kind === 'adjective' || own?.kind === 'close' ? own : other;
-      const gradeReason =
-        near === undefined || !('word' in near)
-          ? 'предмет заявки в названии не назван'
-          : near.kind === 'adjective'
-            ? `${ADJECTIVE_SUBJECT_MARK} «${near.word}», предмет заявки не назван`
-            : `близкое слово «${near.word}», а не предмет заявки`;
-      return [{ ...price, item, approximate: true as const, similar: true as const, gradeReason }];
-    }
-    return [{ ...price, item }];
+    // Похожий - причина отличия от модели; `unknown` - честная формулировка (E9).
+    const gradeReason =
+      verdict.verdict === 'similar'
+        ? (verdict.differs ?? UNKNOWN_VERDICT_TEXT)
+        : UNKNOWN_VERDICT_TEXT;
+    return [{ ...price, item, approximate: true as const, similar: true as const, gradeReason }];
   });
   // Сумма стоит после «от», а «за шт» рядом нет: единицу назвала модель, страница её не называет.
   // Цена показывается как «от N» без единицы и в сравнение цен не входит (есть признак «от»).
@@ -553,11 +573,22 @@ export async function enrichWebCandidates(
   // Требования только тех позиций, что остались после усечения списка названий.
   const needs = itemRequirements.flatMap(({ name, requirements }) => {
     const [item] = webItemNames([name]);
-    return item !== undefined && positions.includes(item) ? [{ item, requirements }] : [];
+    return item !== undefined && positions.includes(item) && requirements !== ''
+      ? [{ item, requirements }]
+      : [];
+  });
+  // Признаки, названные сотрудником, - по ним модель отвечает в вердикте (E1).
+  const traitsOf = new Map<string, readonly string[]>();
+  const itemTraits = itemRequirements.flatMap(({ name, traits }) => {
+    const [item] = webItemNames([name]);
+    if (item === undefined || !positions.includes(item) || (traits ?? []).length === 0) return [];
+    traitsOf.set(item, traits ?? []);
+    return [{ item, traits: [...(traits ?? [])] }];
   });
   const productField = {
     ...(positions.length === 0 ? {} : { items: positions }),
     ...(needs.length === 0 ? {} : { itemRequirements: needs }),
+    ...(itemTraits.length === 0 ? {} : { itemTraits }),
   };
   const enricher = deps.webEnricher;
   if (enricher === undefined) return found.map((item) => item.candidate);
@@ -643,7 +674,11 @@ export async function enrichWebCandidates(
           );
       const facts = parseWebPageFacts(raw);
       const contacts = webContactsLine(facts);
-      const priceFields = webPricesFields(facts, positions, exactOfferKeys(raw), allTexts);
+      // Вердикты страницы пришли в том же ответе, что цена и контакты: отдельного вызова нет.
+      // Цитата сверяется с текстами, которые видела модель (`allTexts`).
+      const verdicts = pageVerdictsOf(facts, positions, allTexts, traitsOf);
+      const siteVerdict = verdicts === undefined ? undefined : bestPageVerdict(verdicts);
+      const priceFields = webPricesFields(facts, positions, verdicts, allTexts);
       // Модель могла вернуть заметку не о сроке («ожидалась в сентябре 2025») - не показываем.
       const leadTime = leadTimeOrUndefined(facts.leadTime, deps.clock.now());
       // Только счётчики, без текстов: видно, вернула ли модель цены и сколько отбросил код
@@ -659,6 +694,7 @@ export async function enrichWebCandidates(
         ...(contacts === undefined ? {} : { contacts }),
         ...(leadTime === undefined ? {} : { leadTime }),
         ...priceFields,
+        ...(siteVerdict === undefined ? {} : { siteVerdict }),
       });
     } catch (error) {
       log?.('web_enrich_model_failed', { code: codeOf(error) });

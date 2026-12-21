@@ -19,7 +19,7 @@ import {
 } from './agents/order-calc/deps';
 import { siteUrlVariants } from './agents/order-calc/site-check';
 import { otherWwwHost } from './card-site-proof';
-import { isMainWarehouse } from './main-warehouses';
+import { loadMainWarehouseIds } from './main-warehouses';
 import { withinTurnReserve } from './agents/order-calc/turn-reserve';
 import { codeOf } from './agents/order-calc/web-enrichment';
 import { siteHostOf } from './agents/order-calc/web-page-facts';
@@ -1517,6 +1517,8 @@ export function createShortlistWebDetails(
 
   const add: ReportingWebDetails['add'] = async (context, entries, wanted, report) => {
     if (deps.webPageReader === undefined) return [...entries];
+    // R14 (E7): главные складские - настройка в состоянии, а не список в коде.
+    const mainIds = await loadMainWarehouseIds(deps.state);
     const targets = entries.flatMap((entry): Target[] => {
       const needs = needsOf(entry, wanted);
       const links = linksWanted(entry);
@@ -1639,7 +1641,7 @@ export function createShortlistWebDetails(
       // R14: «сайт не читается» и «точного на сайте не нашли» - факт строки главного склада;
       // недосмотренная (по времени или лимиту) проверка фактом не становится.
       const fact =
-        isMainWarehouse(entry.supplierId) && reason === undefined
+        mainIds.has(entry.supplierId) && reason === undefined
           ? productFacts.get(entry.supplierId)
           : undefined;
       const siteBlock = block ?? (fact === 'unreadable' ? ('unread' as const) : undefined);

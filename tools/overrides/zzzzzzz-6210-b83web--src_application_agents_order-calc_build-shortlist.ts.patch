@@ -1,0 +1,24 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -17,7 +17,11 @@
+   withChannelCards,
+   withWebSiteCards,
+ } from '../../channel-cards';
+-import { missingMainWarehouseIds, wantsMainWarehouses } from '../../main-warehouses';
++import {
++  loadMainWarehouseIds,
++  missingMainWarehouseIds,
++  wantsMainWarehouses,
++} from '../../main-warehouses';
+ import { assertOrderOwner } from './order-access';
+ import {
+   loadClarificationReadings,
+@@ -543,6 +547,8 @@
+     const mainMissing =
+       wantsMainWarehouses(supplyKind.kind) && request !== undefined
+         ? missingMainWarehouseIds(
++            // E7: список - настройка состояния; нет записи - главных нет, поведение прежнее.
++            await loadMainWarehouseIds(deps.state),
+             new Set([...namedIds, ...ranked.map((entry) => entry.supplierId)]),
+             rejectedIds,
+           )

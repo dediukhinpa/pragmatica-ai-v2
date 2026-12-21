@@ -1,21 +1,43 @@
 import type { RequestSupplyKind } from './kit/domain/request-supply-kind';
 
 /**
- * R14, решение владельца, жалоба Чижова: главные складские поставщики (Оазис, Океан, Gifts,
- * Happy) на складской запрос не пропадают молча. В данных карточек признака «главный» нет
- * (вид, статус и категории у них такие же, как у прочих складов), поэтому список заведён здесь
- * и сверяется по id карточки, а не по подстроке имени.
+ * R14 (.82), E7 (.83): главные складские поставщики на складской запрос не пропадают молча.
+ * Код никого не называет: список id карточек лежит в настройке `workflow_state`, её пишет
+ * оператор при установке. Нет записи - главных нет, поведение прежнее. Тот ли это товар, решает
+ * оценка кандидата (Q1), а не принадлежность к списку.
  */
-export const MAIN_WAREHOUSE_IDS: ReadonlySet<string> = new Set([
-  'sup-f43a9014da1ce1d6', // ГК Оазис
-  'sup-167fc2c131cefccb', // ОКЕАН бизнес сувениров
-  'sup-fd1c2c21f283745a', // Gifts.ru
-  'sup-70d28f85ea9255ec', // ГК Happy Gifts
-]);
 
-/** Карточка из списка главных складских. */
-export function isMainWarehouse(supplierId: string): boolean {
-  return MAIN_WAREHOUSE_IDS.has(supplierId);
+/** Пространство и ключ настройки в `workflow_state`. */
+export const MAIN_STOCK_NAMESPACE = 'order-calc:main-stock-suppliers';
+export const MAIN_STOCK_KEY = 'list';
+
+/** Хранилище состояния: нужен только `get`. */
+export interface MainStockStore {
+  get(namespace: string, key: string): Promise<unknown>;
+}
+
+/** Предел списка: защита от испорченной записи. */
+const MAIN_STOCK_MAX_IDS = 20;
+
+/** Список из значения настройки: массив строк либо объект `{ids: [...]}`; прочее - пусто. */
+export function mainWarehouseIdsOf(raw: unknown): ReadonlySet<string> {
+  const holder = typeof raw === 'object' && raw !== null ? (raw as { ids?: unknown }) : {};
+  const list = Array.isArray(raw) ? raw : holder.ids;
+  if (!Array.isArray(list)) return new Set();
+  const ids = list.filter((id): id is string => typeof id === 'string' && id !== '');
+  return new Set(ids.slice(0, MAIN_STOCK_MAX_IDS));
+}
+
+/** Главные складские из настройки; нет записи или сбой чтения - пусто (поведение прежнее). */
+export async function loadMainWarehouseIds(
+  store: MainStockStore | undefined,
+): Promise<ReadonlySet<string>> {
+  if (store === undefined) return new Set();
+  try {
+    return mainWarehouseIdsOf(await store.get(MAIN_STOCK_NAMESPACE, MAIN_STOCK_KEY));
+  } catch {
+    return new Set();
+  }
 }
 
 /** Вид запроса со складской частью: только для него главные склады обязательны в списке. */
@@ -25,8 +47,9 @@ export function wantsMainWarehouses(kind: RequestSupplyKind): boolean {
 
 /** Id главных складских, которых нет среди показанных и которые сотрудник не отклонял. */
 export function missingMainWarehouseIds(
+  main: ReadonlySet<string>,
   shownIds: ReadonlySet<string>,
   rejectedIds: ReadonlySet<string>,
 ): string[] {
-  return [...MAIN_WAREHOUSE_IDS].filter((id) => !shownIds.has(id) && !rejectedIds.has(id));
+  return [...main].filter((id) => !shownIds.has(id) && !rejectedIds.has(id));
 }

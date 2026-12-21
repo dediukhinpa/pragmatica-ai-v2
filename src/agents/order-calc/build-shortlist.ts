@@ -40,7 +40,11 @@ import {
   withChannelCards,
   withWebSiteCards,
 } from '../../channel-cards';
-import { missingMainWarehouseIds, wantsMainWarehouses } from '../../main-warehouses';
+import {
+  loadMainWarehouseIds,
+  missingMainWarehouseIds,
+  wantsMainWarehouses,
+} from '../../main-warehouses';
 import { assertOrderOwner } from './order-access';
 import {
   loadClarificationReadings,
@@ -571,6 +575,8 @@ export const buildShortlist = defineTool<
     const mainMissing =
       wantsMainWarehouses(supplyKind.kind) && request !== undefined
         ? missingMainWarehouseIds(
+            // E7: список - настройка состояния; нет записи - главных нет, поведение прежнее.
+            await loadMainWarehouseIds(deps.state),
             new Set([...namedIds, ...ranked.map((entry) => entry.supplierId)]),
             rejectedIds,
           )
