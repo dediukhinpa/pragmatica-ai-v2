@@ -52,6 +52,20 @@ describe('S6.2: раздел целиком', () => {
     expect(text.split(HEAD).length).toBe(2);
   });
 
+  test('перекрытие соседних фрагментов в разделе не дублируется', () => {
+    const overlap = 'полноцветную печать, металлизированные пантоны, трафаретный лак';
+    const text =
+      sectionText(
+        [
+          { index: 1, content: `${HEAD}\nНачало. ${overlap}` },
+          { index: 2, content: `${HEAD}\n${overlap} Конец.` },
+        ],
+        1,
+      ) ?? '';
+    expect(text.split(overlap).length).toBe(2);
+    expect(text).toContain('Конец.');
+  });
+
   test('фрагмент без заголовка раздела не расширяется', () => {
     expect(sectionText([{ index: 0, content: 'просто текст без заголовка' }], 0)).toBeUndefined();
   });
