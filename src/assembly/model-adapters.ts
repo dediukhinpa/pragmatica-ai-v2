@@ -235,6 +235,11 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
   const { models, services, orderCalc, config } = input;
   const wanted = config.project.PRICE_RELEVANCE_DIRECT_ROUTE === 'true';
   const pageModels = config.agents.webPageModelRoute ? services.webPageModels : undefined;
+  // E26: модель оценки можно сменить записью в данных; нет записи - `ORDER_CALC_MODEL`.
+  const verdictModelSetting = {
+    state: orderCalc.state,
+    log: (event: string, fields: Record<string, string | number>) => services.log(event, fields),
+  };
   if (wanted && pageModels === undefined) {
     services.log('price_relevance_direct_route_unavailable', { route: 'main' });
   }
@@ -244,12 +249,15 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
     });
     orderCalc.candidateVerdict = new ModelCandidateVerdictChecker(pageModels, orderCalcModel, {
       strip: services.webPagePiiStrip,
+      setting: verdictModelSetting,
     });
     orderCalc.priceRelevanceRoute = 'direct';
     return;
   }
   orderCalc.priceRelevance = new ModelPriceRelevanceChecker(models, orderCalcModel);
-  orderCalc.candidateVerdict = new ModelCandidateVerdictChecker(models, orderCalcModel);
+  orderCalc.candidateVerdict = new ModelCandidateVerdictChecker(models, orderCalcModel, {
+    setting: verdictModelSetting,
+  });
   orderCalc.priceRelevanceRoute = 'main';
 }
 

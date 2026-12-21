@@ -38,7 +38,7 @@ export const MAIN_STOCK_MISSING_EVENT = 'main_stock_suppliers_missing';
  */
 export async function loadMainWarehouseIds(
   store: MainStockStore | undefined,
-  log?: (event: string, data: Record<string, unknown>) => void,
+  log?: (event: string, fields: Record<string, string>) => void,
 ): Promise<ReadonlySet<string>> {
   if (store === undefined) return new Set();
   try {

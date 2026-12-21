@@ -19,6 +19,10 @@ const START = new Date('2026-12-21T10:00:00Z');
 class RecordedChecker implements CandidateVerdictChecker {
   calls: CandidateVerdictInput[] = [];
   failOn: ((call: number) => boolean) | undefined;
+  model = 'current';
+  modelName(): string {
+    return this.model;
+  }
   async check(input: CandidateVerdictInput): Promise<unknown> {
     this.calls.push(input);
     if (this.failOn?.(this.calls.length) === true) throw new Error('gateway_down');
@@ -53,6 +57,7 @@ const texts = (count: number, prefix = 'Лампа настольная'): strin
 describe('пачечная оценка (E1, Q2)', () => {
   test('один вызов на позицию, уникальные тексты, сводка в журнал', async () => {
     const checker = new RecordedChecker();
+    checker.model = 'named-model';
     const { deps, events } = setup(checker);
     const run = await evaluateCandidates(deps, [{
       subject: 'настольная лампа',
@@ -67,6 +72,8 @@ describe('пачечная оценка (E1, Q2)', () => {
     const summary = events.find((item) => item.event === 'candidate_verdict_summary');
     expect(summary?.fields.calls).toBe(1);
     expect(summary?.fields.candidates).toBe(2);
+    // E26: в сводке имя модели оценки.
+    expect(summary?.fields.model).toBe('named-model');
   });
 
   test('память: повтор и уточнение без вызова, срок 30 суток', async () => {

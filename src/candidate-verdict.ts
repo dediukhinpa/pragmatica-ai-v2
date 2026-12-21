@@ -707,7 +707,13 @@ export async function evaluateCandidates(
       if (verdict.verdict === 'foreign') summary.foreign += 1;
     }
   }
-  deps.log?.('candidate_verdict_summary', { ...summary, tokensEstimated: 'true' });
+  // E26: имя модели оценки (из настройки или ORDER_CALC_MODEL), без ключей и маршрута.
+  const model = deps.checker?.modelName?.();
+  deps.log?.('candidate_verdict_summary', {
+    ...summary,
+    tokensEstimated: 'true',
+    ...(model === undefined ? {} : { model }),
+  });
   return { verdicts, overflow, order: orderMarks, summary };
 }
 
