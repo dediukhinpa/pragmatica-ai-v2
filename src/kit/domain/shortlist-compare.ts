@@ -406,6 +406,7 @@ function rankKeyOf(entry: PrecisionFields): number {
 export function stampModelPlaces<T extends PrecisionFields & {
   modelOrder?: number | undefined;
   modelBatch?: number | undefined;
+  sources?: readonly string[] | undefined;
 }>(
   entries: readonly T[],
   /** Номер локации строки: поставщики названных городов - первой группой (меньше - раньше). */
@@ -449,6 +450,23 @@ export function stampModelPlaces<T extends PrecisionFields & {
       if (diff !== 0) return diff;
     }
     return a.at - b.at;
+  });
+  // F27: внутри полосы «похожих» поставщик базы идёт впереди найденного вне базы. Места,
+  // занятые «похожими», остаются теми же, меняется только, кто на них стоит; «тех же» и
+  // прочие полосы не затрагиваются.
+  const similarSlots = sorted.flatMap(({ entry }, index) =>
+    precisionBandOf(entry) === PRECISION_BANDS.similar ? [index] : [],
+  );
+  const similarItems = similarSlots.flatMap((index) => {
+    const item = sorted[index];
+    return item === undefined ? [] : [item];
+  });
+  const fromBase = ({ entry }: { entry: T }): boolean =>
+    entry.sources === undefined || entry.sources.includes('knowledge');
+  const similarFirst = [...similarItems.filter(fromBase), ...similarItems.filter((x) => !fromBase(x))];
+  similarSlots.forEach((slot, index) => {
+    const item = similarFirst[index];
+    if (item !== undefined) sorted[slot] = item;
   });
   const place = new Map(sorted.map(({ at }, index) => [at, index]));
   return clean.map((entry, at) =>

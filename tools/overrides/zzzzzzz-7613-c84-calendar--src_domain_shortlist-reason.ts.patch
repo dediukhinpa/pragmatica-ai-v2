@@ -1,0 +1,44 @@
+--- src/domain/shortlist-reason.ts
++++ src/domain/shortlist-reason.ts
+@@ -13,6 +13,7 @@
+   webFieldsOfEntry,
+   webPricesOf,
+   type ShortlistEntry,
++  type ShortlistVerdict,
+ } from './shortlist';
+ import { webDetailsOfKind } from './shortlist-web-details';
+ import { WEB_FILL_NOTE } from './supplier-card';
+@@ -68,10 +69,22 @@
+     .map(({ price, origin }): PricedSample => ({ sample: price, origin }));
+ }
+ 
++/** Цена есть, но модель товар не сверяла (нет вердикта) или не смогла определить (F27). */
++export const REASON_PRICE_UNCHECKED = 'есть цена, товар не сверен';
++
+ /** Соответствие заявке: тот же товар и похожий - по числу позиций. */
+-function coverageText(samples: readonly PricedSample[], singlePosition: boolean): string {
++function coverageText(
++  samples: readonly PricedSample[],
++  singlePosition: boolean,
++  verdict?: ShortlistVerdict['verdict'] | undefined,
++): string {
++  // F27: «тот же товар» говорит только вердикт модели `same`; без вердикта (и при `unknown`)
++  // цена есть, а товар не сверен; `similar` - только «похожий», даже если цена не помечена.
++  if (verdict !== 'same' && verdict !== 'similar') return REASON_PRICE_UNCHECKED;
+   const exact = new Set(
+-    samples.filter((item) => isExact(item.sample)).map((item) => positionKey(item.sample)),
++    verdict === 'similar'
++      ? []
++      : samples.filter((item) => isExact(item.sample)).map((item) => positionKey(item.sample)),
+   );
+   const similar = new Set(
+     samples.map((item) => positionKey(item.sample)).filter((key) => !exact.has(key)),
+@@ -206,7 +219,7 @@
+       worstSourceState(shown.map((item) => item.sample.sourceState)),
+     ),
+   ].filter((part): part is string => part !== undefined);
+-  const coverage = coverageText(samples, singlePosition);
++  const coverage = coverageText(samples, singlePosition, entry.verdict?.verdict);
+   const priced = details.length === 0 ? coverage : `${coverage}: ${details.join(', ')}`;
+   // Цена из прайса - не цена изготовления на заказ.
+   const ready = contractSelection && first?.origin === 'base';
