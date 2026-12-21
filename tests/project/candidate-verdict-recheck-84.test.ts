@@ -145,6 +145,8 @@ async function runScenario(options: {
   strongOf?: (text: string) => string;
   suppliers?: number;
   morePage?: boolean;
+  /** Все кандидаты - строки прайса с товаром запроса. */
+  allLamps?: boolean;
 }): Promise<Scenario> {
   const request: PurchaseRequest = {
     ...ORDER_REQUEST,
@@ -167,12 +169,14 @@ async function runScenario(options: {
   }
   for (let at = 1; at <= (options.suppliers ?? SUPPLIERS); at += 1) {
     const id = idOf(at);
-    await deps.suppliers.saveCard(card(id, textOf(at)));
+    // F23: «тот же» только по строке прайса: у кандидатов сценария текст общий с запросом.
+    const rowText = options.allLamps === true ? `Лампа настольная белая ${id}` : textOf(at);
+    await deps.suppliers.saveCard(card(id, rowText));
     await deps.prices.saveImport(
       id,
       [{
         supplierId: id,
-        productName: textOf(at),
+        productName: rowText,
         price: 100 + at,
         currency: 'RUB',
         date: DATE,
@@ -246,7 +250,11 @@ describe('Q1: условие повтора', () => {
   });
 
   test('без «похожих» в десятке повтора нет', async () => {
-    const out = await runScenario({ mainOf: () => 'same', strongOf: () => 'foreign' });
+    const out = await runScenario({
+      mainOf: () => 'same',
+      strongOf: () => 'foreign',
+      allLamps: true,
+    });
     expect(out.gateway.models).toEqual([]);
     expect(out.ids.length).toBe(SHOWN);
   });
@@ -255,6 +263,7 @@ describe('Q1: условие повтора', () => {
     const out = await runScenario({
       mainOf: (text) => (/s0[1-5]\b/u.test(text) ? 'same' : 'similar'),
       strongOf: () => 'foreign',
+      allLamps: true,
     });
     expect(out.gateway.models).toEqual([]);
     expect(out.events.find((e) => e.event === 'candidate_verdict_recheck')?.fields.reason)
@@ -801,5 +810,80 @@ describe('S2: «тот же» с признаком contradicts понижает
     const out = await runVolume();
     expect(out.verdicts.get('Лампа настольная 700')).toBe('same');
     expect(out.verdicts.get('Лампа настольная ровная')).toBe('same');
+  });
+});
+
+describe('F23: same только при подтверждённом товаре', () => {
+  const TEXT_OF: Record<string, string> = {
+    s01: 'Термокружка Stilo чёрный 700 мл',
+    s02: 'Термокружка розовая 500 мл',
+    s03: 'Термокружка голубая 450 мл',
+  };
+
+  async function runConfirmed() {
+    const request: PurchaseRequest = {
+      ...ORDER_REQUEST,
+      items: [{ name: 'термокружка', unit: 'не указана', criteria: { volumesMl: [700] } }],
+    };
+    const deps = await buildOrderDeps({ request });
+    const log: string[] = [];
+    deps.log = (event) => {
+      log.push(event);
+    };
+    const gateway = gatewayStub(
+      () => 'same',
+      'ok',
+      (text) => (/розовая|голубая/u.test(text) ? 'contradicts' : 'confirmed'),
+    );
+    deps.candidateVerdict = new ModelCandidateVerdictChecker(gateway as never, 'agent');
+    // s01: строка прайса с товаром; s02, s03: строки с другим цветом и объёмом;
+    // s04-s06: карточки базы без прайса («данные указаны, цены нет»).
+    for (const [id, text] of Object.entries(TEXT_OF)) {
+      await deps.suppliers.saveCard(card(id, `Поставщик ${id}`));
+      await deps.prices.saveImport(
+        id,
+        [{
+          supplierId: id,
+          productName: text,
+          price: 100,
+          currency: 'RUB',
+          date: DATE,
+        }] as never,
+        `seed-${id}`,
+      );
+    }
+    for (const id of ['s04', 's05', 's06']) {
+      await deps.suppliers.saveCard(card(id, `Термокружка карточка ${id}`));
+    }
+    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const built = await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const entries = (await loadProposal(deps, REQUEST_ID))?.entries ?? [];
+    return {
+      ids: entries.map((entry) => entry.supplierId),
+      verdictOf: (id: string) => entries.find((entry) => entry.supplierId === id)?.verdict?.verdict,
+      sameShown: built.sameShown,
+      log,
+    };
+  }
+
+  test('подтверждённая строка - same и выше карточек без товара', async () => {
+    const out = await runConfirmed();
+    expect(out.verdictOf('s01')).toBe('same');
+    expect(out.ids[0]).toBe('s01');
+    expect(out.sameShown).toBe(1);
+  });
+
+  test('розовая 500 и голубая 450 - не same; карточки без товара - не same', async () => {
+    const out = await runConfirmed();
+    for (const id of ['s02', 's03', 's04', 's05', 's06']) {
+      expect(out.verdictOf(id)).not.toBe('same');
+    }
+    expect(out.ids.slice(0, 1)).toEqual(['s01']);
+    expect(out.log).toContain('candidate_verdict_same_unconfirmed');
+  });
+
+  test('повтор Q1 и шапка считают same по новому числу', async () => {
+    const out = await runConfirmed();
+    expect(out.sameShown).toBe(1);
   });
 });
