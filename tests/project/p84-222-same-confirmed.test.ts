@@ -175,6 +175,69 @@ describe('F26: правило в одном месте (checkVerdictItem)', () =
   });
 });
 
+describe('F26: несколько допустимых цветов и объёмов - подойдёт любой подтверждённый', () => {
+  const blue = 'синий цвет';
+  const black = 'чёрный цвет';
+  const traits = [black, blue, VOLUME_TRAIT];
+  const item = (answered: Array<{ trait: string; state: State }>) => ({
+    key: 'k',
+    verdict: 'same' as const,
+    quote: 'Термокружка синяя 700 мл',
+    traits: answered,
+  });
+  const text = 'Термокружка синяя 700 мл';
+
+  test('«чёрный или синий, 700 мл», строка «синяя 700 мл» - тот же', () => {
+    const verdict = checkVerdictItem(
+      item([
+        { trait: black, state: 'contradicts' },
+        { trait: blue, state: 'confirmed' },
+        { trait: VOLUME_TRAIT, state: 'confirmed' },
+      ]),
+      text,
+      traits,
+    );
+    expect(verdict.verdict).toBe('same');
+  });
+
+  test('ни один из цветов не подтверждён: не тот же', () => {
+    const verdict = checkVerdictItem(
+      item([
+        { trait: black, state: 'absent' },
+        { trait: blue, state: 'absent' },
+        { trait: VOLUME_TRAIT, state: 'confirmed' },
+      ]),
+      text,
+      traits,
+    );
+    expect(verdict.verdict).toBe('similar');
+  });
+
+  test('составной признак «чёрный с белым» - один признак', () => {
+    const verdict = checkVerdictItem(
+      item([
+        { trait: 'чёрный с белым цвет', state: 'confirmed' },
+        { trait: VOLUME_TRAIT, state: 'confirmed' },
+      ]),
+      text,
+      ['чёрный с белым цвет', VOLUME_TRAIT],
+    );
+    expect(verdict.verdict).toBe('same');
+  });
+
+  test('два объёма: подтверждён любой - тот же', () => {
+    const verdict = checkVerdictItem(
+      item([
+        { trait: '500 мл', state: 'contradicts' },
+        { trait: VOLUME_TRAIT, state: 'confirmed' },
+      ]),
+      text,
+      ['500 мл', VOLUME_TRAIT],
+    );
+    expect(verdict.verdict).toBe('same');
+  });
+});
+
 describe('F26: прайс базы', () => {
   test('Riley без объёма и INCRUA без цвета и объёма не «тот же», Santorini - тот же', async () => {
     const result = await priceBaseVerdicts(WITH_COLOR_AND_VOLUME, [
