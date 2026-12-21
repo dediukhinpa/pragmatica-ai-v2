@@ -2,6 +2,14 @@ import { z } from 'zod';
 import {
   SHORTLIST_TRAIT_STATES,
   SHORTLIST_VERDICTS,
+  VERDICT_RANK_CONFIRMED,
+  VERDICT_RANK_CONTRADICTS,
+  VERDICT_RANK_FOREIGN,
+  VERDICT_RANK_SAME_UNSURE,
+  VERDICT_RANK_SIMILAR,
+  VERDICT_RANK_UNKNOWN,
+  isShownVerdict,
+  verdictRankOf,
   type ShortlistVerdict,
 } from './kit/domain/shortlist';
 
@@ -18,16 +26,19 @@ export type VerdictValue = CandidateVerdict['verdict'];
 export type TraitState = (typeof SHORTLIST_TRAIT_STATES)[number];
 export type VerdictSource = CandidateVerdict['source'];
 
-export { SHORTLIST_TRAIT_STATES, SHORTLIST_VERDICTS };
-
-/** Ранги вердикта для порядка списка (E1): меньше - выше. */
-export const VERDICT_RANK_CONFIRMED = 0;
-export const VERDICT_RANK_SAME_UNSURE = 1;
-export const VERDICT_RANK_SIMILAR = 2;
-export const VERDICT_RANK_CONTRADICTS = 3;
-export const VERDICT_RANK_UNKNOWN = 4;
-/** `foreign` не показывается никогда и в ранг списка не входит. */
-export const VERDICT_RANK_FOREIGN = 5;
+// Ранг и показ живут в kit-домене (их читает порядок списка); здесь - реэкспорт.
+export {
+  SHORTLIST_TRAIT_STATES,
+  SHORTLIST_VERDICTS,
+  VERDICT_RANK_CONFIRMED,
+  VERDICT_RANK_CONTRADICTS,
+  VERDICT_RANK_FOREIGN,
+  VERDICT_RANK_SAME_UNSURE,
+  VERDICT_RANK_SIMILAR,
+  VERDICT_RANK_UNKNOWN,
+  isShownVerdict,
+  verdictRankOf,
+};
 
 /** Что писать у `similar`, если модель не назвала отличие. */
 export const DIFFERS_NOT_NAMED = 'отличие не названо';
@@ -125,24 +136,4 @@ export function checkVerdictAnswer(
     verdicts.set(candidate.key, checkVerdictItem(byKey.get(candidate.key), candidate.text, traits));
   }
   return verdicts;
-}
-
-/**
- * Ранг вердикта строки (E1): 0 - `same`, все названные признаки подтверждены (или их нет);
- * 1 - `same`, есть не указанные; 2 - `similar` без противоречий; 3 - `same`/`similar` с
- * противоречием названному признаку; 4 - `unknown` (и строка без вердикта); 5 - `foreign`.
- */
-export function verdictRankOf(entry: { verdict?: CandidateVerdict | undefined }): number {
-  const verdict = entry.verdict;
-  if (verdict === undefined || verdict.verdict === 'unknown') return VERDICT_RANK_UNKNOWN;
-  if (verdict.verdict === 'foreign') return VERDICT_RANK_FOREIGN;
-  const states = (verdict.traits ?? []).map((item) => item.state);
-  if (states.includes('contradicts')) return VERDICT_RANK_CONTRADICTS;
-  if (verdict.verdict === 'similar') return VERDICT_RANK_SIMILAR;
-  return states.includes('absent') ? VERDICT_RANK_SAME_UNSURE : VERDICT_RANK_CONFIRMED;
-}
-
-/** Строку можно показывать: не `foreign`. */
-export function isShownVerdict(entry: { verdict?: CandidateVerdict | undefined }): boolean {
-  return verdictRankOf(entry) < VERDICT_RANK_FOREIGN;
 }
