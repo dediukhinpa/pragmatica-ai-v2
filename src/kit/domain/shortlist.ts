@@ -155,6 +155,8 @@ interface SupplierDetails {
   leadTime?: string | undefined;
   /** Сайт из карточки: нужен ранжированию (чем занимается поставщик), в показ не идёт. */
   website?: string | undefined;
+  /** Текст предложения кандидата без страницы (пост канала): по нему идёт оценка кандидатов. */
+  offerText?: string | undefined;
   /** Категории и бренды из карточки одной строкой - специализация для ранжирования. */
   specialization?: string | undefined;
   /**
@@ -312,6 +314,7 @@ const supplierDetailsShape = {
   webPrices: z.array(marketPriceSampleSchema).optional(),
   leadTime: z.string().min(1).optional(),
   website: z.string().min(1).optional(),
+  offerText: z.string().max(2000).optional(),
   specialization: z.string().min(1).optional(),
   cardGroup: z.string().min(1).max(CARD_GROUP_MAX_CHARS).optional(),
   goodsUnchecked: z.literal(true).optional(),
@@ -947,6 +950,7 @@ interface Group {
   hasNonWebCandidate: boolean;
   leadTime: string | undefined;
   website: string | undefined;
+  offerText: string | undefined;
   specialization: string | undefined;
   cardGroup: string | undefined;
   goodsUnchecked: boolean;
@@ -1089,6 +1093,7 @@ export function mergeCandidates(
         hasNonWebCandidate: false,
         leadTime: undefined,
         website: undefined,
+        offerText: undefined,
         specialization: undefined,
         cardGroup: undefined,
         goodsUnchecked: false,
@@ -1177,6 +1182,7 @@ export function mergeCandidates(
     if (source !== 'web') {
       if (group.website === undefined) markCardWebField(group, candidate, 'website');
       group.website ??= candidate.website;
+      group.offerText ??= candidate.offerText;
       group.specialization ??= candidate.specialization;
       group.cardGroup ??= candidate.cardGroup;
       group.goodsUnchecked ||= candidate.goodsUnchecked === true;
@@ -1327,6 +1333,7 @@ function toEntry(group: Group): ShortlistEntry {
       : { verdict: group.siteVerdict }),
     ...(group.leadTime === undefined ? {} : { leadTime: group.leadTime }),
     ...(group.website === undefined ? {} : { website: group.website }),
+    ...(group.offerText === undefined ? {} : { offerText: group.offerText }),
     ...(group.specialization === undefined ? {} : { specialization: group.specialization }),
     ...(group.cardGroup === undefined ? {} : { cardGroup: group.cardGroup }),
     // Пометка - только у строки без единой цены: цена из другого источника её снимает.
