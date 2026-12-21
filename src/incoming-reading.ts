@@ -53,6 +53,11 @@ export interface IncomingReading {
   /** Бюджет за единицу, ₽. */
   budget: number | null;
   quantity: number | null;
+  /**
+   * Явная просьба найти файл, прайс или презентацию на диске: это поиск файлов, а не уточнение
+   * заявки (R20). Признак ставит модель разбора; ссылка при нём всегда `action`.
+   */
+  fileAsk?: true;
   /** Подпись текущей заявки на момент чтения (ставит вызывающий код). */
   currentLabel?: string | null;
   /** Какие поля ответа отброшены проверкой (для журнала: только имена полей). */
@@ -353,6 +358,8 @@ export function validateReading(raw: unknown, context: ReadingContext): Incoming
     return { ...first, link: 'action', rejected: [...first.rejected, 'clarify'] };
   }
   if (first.link !== 'action') return first;
+  // Просьба о файле условий поиска не несёт: слова о предмете в ней - тема файла.
+  if (first.fileAsk === true) return first;
   // Действие, в котором названо условие поиска, не пропадает: это уточнение.
   const condition = conditionIn(context.text);
   if (condition === null) return first;
@@ -566,6 +573,15 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
     reject('maker');
     maker = 'none';
   }
+  // R20: просьба о файле на диске не меняет заявку и не начинает новую; ссылки возврата,
+  // вопроса о списке и «неясно» остаются как есть.
+  const fileAsk =
+    answer['files'] === true && (link === 'clarify' || link === 'new' || link === 'action');
+  if (fileAsk && finalLink !== 'action') {
+    reject(finalLink);
+    finalLink = 'action';
+    product = null;
+  }
   return {
     link: finalLink,
     product,
@@ -576,6 +592,7 @@ function validateOnce(raw: unknown, context: ReadingContext): IncomingReading | 
     excludedCities: excluded,
     budget,
     quantity,
+    ...(fileAsk ? { fileAsk: true as const } : {}),
     rejected,
   };
 }
