@@ -16,6 +16,7 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   incoming_reading_call: 'info',
   incoming_reading_checked: 'info',
   voice_incoming_hook_failed: 'warning',
+  voice_incoming_hook_unavailable: 'warning',
   // .79: файл диска К по кнопке. Выдача - обычное событие; сбой журнала, выдачи идентификатора
   // или кнопок файл не отменяет (путь остаётся текстом), но человеку стоит увидеть.
   disk_file_delivery: 'info',

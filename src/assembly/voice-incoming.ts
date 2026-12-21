@@ -37,17 +37,41 @@ export function installVoiceIncoming(): void {
   proto[INSTALLED] = true;
 }
 
+/** Журнал насоса: событие с числами и кодами, без текстов. */
+type Log = (event: string, fields: Record<string, string | number>) => void;
+/** Какие недостающие части насоса уже записаны: одно событие на часть за процесс. */
+const REPORTED = new Set<string>();
+
+/**
+ * Платформа сменила внутренности насоса: обёртка не может позвать хук, и голосовые снова
+ * молча теряют слова. Раньше она выходила без следа; теперь пишется событие (один раз на
+ * часть за процесс, чтобы не засорять журнал каждым сообщением).
+ */
+function reportMissing(pump: object, part: string): void {
+  if (REPORTED.has(part)) return;
+  REPORTED.add(part);
+  const options = Reflect.get(pump, 'options') as { log?: Log } | undefined;
+  options?.log?.('voice_incoming_hook_unavailable', { part });
+}
+
+/** Сбросить память о записанных событиях (тесты). */
+export function resetVoiceIncomingReports(): void {
+  REPORTED.clear();
+}
+
 /** Хук для сообщения, собранного из голосового файла; сбой хука ход не ломает. */
-async function notifyVoiceText(
+export async function notifyVoiceText(
   pump: object,
   event: Extract<ChatEvent, { kind: 'message' }>,
 ): Promise<void> {
   try {
     const origins = Reflect.get(pump, 'origins') as WeakMap<ChatEvent, ChatEvent> | undefined;
-    if (origins?.get(event)?.kind !== 'file') return;
+    if (!(origins instanceof WeakMap)) return reportMissing(pump, 'origins');
+    if (origins.get(event)?.kind !== 'file') return;
     const notify = Reflect.get(pump, 'notifyIncoming') as Notify | undefined;
     const agentOf = Reflect.get(pump, 'agentOf') as ((e: ChatEvent) => unknown) | undefined;
-    if (typeof notify !== 'function' || typeof agentOf !== 'function') return;
+    if (typeof notify !== 'function') return reportMissing(pump, 'notifyIncoming');
+    if (typeof agentOf !== 'function') return reportMissing(pump, 'agentOf');
     await notify.call(pump, event, agentOf.call(pump, event));
   } catch (error) {
     // Расшифровка уходит агенту и без записи слов: хук - добавка, а не условие хода. Сбой
