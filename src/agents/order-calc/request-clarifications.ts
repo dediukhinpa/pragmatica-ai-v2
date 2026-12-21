@@ -7,6 +7,7 @@ import {
   type ReadingDirective,
   type ReadingOf,
 } from '../../reading-directive';
+import { intakePatchSchema, mergePatch, type IntakePatch } from '../../intake-verify-patch';
 import type { OrderCalcDeps } from './deps';
 import { loadProposal, saveProposal } from './state';
 
@@ -27,6 +28,8 @@ const clarificationsSchema = z.object({
   items: z.array(z.string().min(1).max(CLARIFICATION_MAX_CHARS)).max(CLARIFICATIONS_MAX),
   /** D19: проверенное чтение уточнений (ключ - текст уточнения); у старых записей поля нет. */
   readings: z.record(z.string(), readingDirectiveSchema).optional(),
+  /** F21: правки проверяющего вызова поверх критериев заявки; у старых записей поля нет. */
+  patch: intakePatchSchema.optional(),
 });
 
 /** Привести текст к записи: пробелы схлопнуты, длина ограничена. */
@@ -103,8 +106,42 @@ export async function appendClarification(
   await writeState(deps.state, REQUEST_CLARIFICATIONS_NAMESPACE, requestId, {
     items,
     ...(Object.keys(readings).length === 0 ? {} : { readings }),
+    ...(record?.patch === undefined ? {} : { patch: record.patch }),
   });
   return { added: true, count: items.length };
+}
+
+/** Правки проверяющего вызова заявки; нет записи - `undefined`. */
+export async function loadIntakePatch(
+  deps: Pick<OrderCalcDeps, 'state'>,
+  requestId: string,
+): Promise<IntakePatch | undefined> {
+  const record = await readState(
+    deps.state,
+    REQUEST_CLARIFICATIONS_NAMESPACE,
+    requestId,
+    clarificationsSchema,
+  );
+  return record?.patch;
+}
+
+/** Записать правки проверяющего вызова: складываются с прежними, уточнения не трогаются. */
+export async function saveIntakePatch(
+  deps: Pick<OrderCalcDeps, 'state'>,
+  requestId: string,
+  patch: IntakePatch,
+): Promise<void> {
+  const record = await readState(
+    deps.state,
+    REQUEST_CLARIFICATIONS_NAMESPACE,
+    requestId,
+    clarificationsSchema,
+  );
+  await writeState(deps.state, REQUEST_CLARIFICATIONS_NAMESPACE, requestId, {
+    items: record?.items ?? [],
+    ...(record?.readings === undefined ? {} : { readings: record.readings }),
+    patch: mergePatch(record?.patch, patch),
+  });
 }
 
 /**

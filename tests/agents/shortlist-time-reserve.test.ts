@@ -173,7 +173,8 @@ describe('сборка шорт-листа', () => {
       return [];
     };
     const progress: EnrichProgress = { found: new Map() };
-    await enrichShownSuppliers(deps, CTX, entries, progress);
+    // Новый ход: кэш поиска (.84, Q4c) живёт в пределах хода, повтор в том же ходе не ищет.
+    await enrichShownSuppliers(deps, { ...CTX, turnNumber: CTX.turnNumber + 1 }, entries, progress);
     expect(searches).toBeGreaterThan(0);
     expect(progress.pending).toEqual(new Set());
   });

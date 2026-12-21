@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ORDER_CALC_PROMPT } from '../../src/agents/order-calc/prompt';
+import { COMPANY_CONTEXT } from '../../src/kit/domain/company-context';
 import { SUPPLIER_DISCOVERY_PROMPT } from '../../src/supplier-discovery';
 
 /**
@@ -14,7 +15,8 @@ describe('подсказки модели без слов из жалоб', () =
     ['пополнения базы', SUPPLIER_DISCOVERY_PROMPT],
   ] as const) {
     test(`подсказка ${name}`, () => {
-      expect(COMPLAINT_WORDS.exec(text)?.[0]).toBeUndefined();
+      // .84 F2: описание компании владельца само называет часть этих слов; его не проверяем.
+      expect(COMPLAINT_WORDS.exec(text.replace(COMPANY_CONTEXT, ''))?.[0]).toBeUndefined();
     });
   }
 });

@@ -111,9 +111,18 @@ function positionsOfSample(
   return exact >= 0 ? [exact] : all;
 }
 
+/** Пометка цены, взятой из сниппета выдачи, а не со страницы (структурный признак строки). */
+export const SNIPPET_PRICE_NOTE = 'цена из описания в выдаче';
+
+/** Сколько знаков поста канала идёт в текст кандидата для оценки. */
+const CARD_OFFER_MAX_CHARS = 400;
+
 /** Текст кандидата-карточки: название поставщика и специализация (категории, бренды). */
 function cardTextOf(entry: ShortlistEntry): string {
-  return [entry.name, entry.specialization].filter((part) => part !== undefined && part !== '')
+  // .84 (F15): у кандидата канала страницы нет, оценивается текст его поста (`offerText`).
+  const post = entry.offerText?.replace(/\s+/gu, ' ').trim().slice(0, CARD_OFFER_MAX_CHARS);
+  return [entry.name, entry.specialization, post]
+    .filter((part) => part !== undefined && part !== '')
     .join('. ');
 }
 
@@ -252,8 +261,18 @@ export interface AppliedVerdicts {
   foreign: number;
   /** Сколько строк не вошло в предел входа и не оценивалось. */
   notEvaluated: number;
+  /** F23: «тот же» без подтверждённого товара (карточка без цены) стал unknown. */
+  sameUnconfirmed: number;
   run: VerdictRun;
+  /** Вход оценки (позиции с кандидатами): тот же вход идёт в повтор сильной моделью. */
+  collected: VerdictRequestPosition[];
 }
+
+/** Дополнение хода оценки (повтор сильной моделью из памяти): вход и ход основной -> новый ход. */
+export type VerdictRunOverlay = (
+  collected: VerdictRequestPosition[],
+  run: VerdictRun,
+) => Promise<VerdictRun>;
 
 /**
  * Оценить строки по позициям заявки и наложить вердикты. Строка прайса `foreign` или не
@@ -268,7 +287,25 @@ export async function applyCandidateVerdicts(
   exempt: ReadonlySet<string> = new Set(),
   /** Фразы сотрудника по позициям заявки (`requestPhrasesOf`); нет - предмет сам по себе. */
   phrases: ReadonlyArray<string | undefined> = [],
+  /** Дополнение хода после основной оценки (вердикты повтора из памяти, .84). */
+  overlay?: VerdictRunOverlay,
 ): Promise<AppliedVerdicts> {
+  const collected = collectVerdictInput(request, entries, phrases);
+  const main = await evaluateCandidates(deps, collected);
+  const run = overlay === undefined ? main : await overlay(collected, main);
+  const applied = applyVerdictRun(run, request, entries, exempt);
+  if (applied.sameUnconfirmed > 0) {
+    deps.log?.('candidate_verdict_same_unconfirmed', { downgraded: applied.sameUnconfirmed });
+  }
+  return { ...applied, collected, run };
+}
+
+/** Вход оценки: позиции заявки с текстами, ключами и контекстом кандидатов строк. */
+export function collectVerdictInput(
+  request: PurchaseRequest | null,
+  entries: readonly ShortlistEntry[],
+  phrases: ReadonlyArray<string | undefined> = [],
+): VerdictRequestPosition[] {
   const positions = verdictPositionsOf(request);
   const names = positions.length === 0 ? [''] : positions.map((position) => position.name);
   const requestPositions: VerdictRequestPosition[] =
@@ -281,7 +318,7 @@ export async function applyCandidateVerdicts(
           texts: [],
         }));
   const perEntry = entries.map((entry) => textsOfEntry(entry, names));
-  const collected = requestPositions.map((position, index) => ({
+  return requestPositions.map((position, index) => ({
     ...position,
     texts: perEntry.flatMap((texts) => texts[index] ?? []),
     stables: perEntry.flatMap((texts, entryIndex) =>
@@ -295,7 +332,18 @@ export async function applyCandidateVerdicts(
       otherIndex === index || other.subject === '' ? [] : [other.subject],
     ),
   }));
-  const run = await evaluateCandidates(deps, collected);
+}
+
+/** Наложить готовый ход оценки (основной или с повтором) на строки. */
+export function applyVerdictRun(
+  run: VerdictRun,
+  request: PurchaseRequest | null,
+  entries: readonly ShortlistEntry[],
+  exempt: ReadonlySet<string> = new Set(),
+): Omit<AppliedVerdicts, 'collected' | 'run'> {
+  const positions = verdictPositionsOf(request);
+  const names = positions.length === 0 ? [''] : positions.map((position) => position.name);
+  const perEntry = entries.map((entry) => textsOfEntry(entry, names));
   const verdictOf = (
     position: number,
     text: string,
@@ -304,18 +352,30 @@ export async function applyCandidateVerdicts(
     run.verdicts[position]?.get(verdictKeyOf(text, stableOf(entry, text)));
   let foreign = 0;
   let notEvaluated = 0;
+  let sameUnconfirmed = 0;
   const result: ShortlistEntry[] = [];
   entries.forEach((entry, entryIndex) => {
     const texts = perEntry[entryIndex] ?? [];
     const keepAll = exempt.has(entry.supplierId);
+    // F23: «тот же» подтверждён только строкой прайса, страницей или постом канала; по одной
+    // карточке базы (без цены и товара) он не стоит - вердикт становится unknown.
+    const hasPost = (entry.offerText ?? '').trim() !== '';
+    let unconfirmedHere = false;
+    const confirmedOnly = (verdict: CandidateVerdict, onRow: boolean): CandidateVerdict => {
+      if (verdict.verdict !== 'same' || onRow || hasPost) return verdict;
+      unconfirmedHere = true;
+      return { verdict: 'unknown', source: verdict.source };
+    };
     // Вердикт строки по лучшей позиции; нет вердикта - не вошла в предел входа.
     const sampleVerdict = (sample: MarketPriceSample): CandidateVerdict | undefined => {
       const offer = sample.offer?.trim() || cardTextOf(entry);
       if (offer === '') return undefined;
+      // Цена из сниппета выдачи товар не подтверждает: страница не прочитана (F23).
+      const onRow = (sample.offer?.trim() ?? '') !== '' && sample.note !== SNIPPET_PRICE_NOTE;
       return bestOf(
         positionsOfSample(names, sample.item).flatMap((index) => {
           const verdict = verdictOf(index, offer, entry);
-          return verdict === undefined ? [] : [verdict];
+          return verdict === undefined ? [] : [confirmedOnly(verdict, onRow)];
         }),
       );
     };
@@ -342,7 +402,7 @@ export async function applyCandidateVerdicts(
         ? []
         : own.flatMap((text) => {
             const verdict = verdictOf(index, text, entry);
-            return verdict === undefined ? [] : [verdict];
+            return verdict === undefined ? [] : [confirmedOnly(verdict, false)];
           }),
     );
     const own = bestOf(rowVerdicts.length > 0 ? rowVerdicts : cardVerdicts);
@@ -364,6 +424,7 @@ export async function applyCandidateVerdicts(
       else updated[kind] = samples;
     }
     updated.verdict = own ?? { verdict: 'unknown', source: 'failure' };
+    if (unconfirmedHere && own?.verdict === 'unknown') sameUnconfirmed += 1;
     // E17: место строки в порядке ответа модели - у лучшей по рангу из её оценённых строк.
     const wantedRank = verdictRankOf(updated);
     const marks = texts.flatMap((own, index) =>
@@ -383,7 +444,7 @@ export async function applyCandidateVerdicts(
     }
     result.push(updated);
   });
-  return { entries: result, foreign, notEvaluated, run };
+  return { entries: result, foreign, notEvaluated, sameUnconfirmed };
 }
 
 /**
@@ -459,6 +520,12 @@ export async function judgeSiteProducts(
 
 /** Пометки строки по вердикту: `similar` и причина отличия (показ берёт их из строки). */
 function withVerdictMarks(sample: MarketPriceSample, verdict: CandidateVerdict): MarketPriceSample {
+  if (verdict.verdict === 'same') {
+    // .84 (Q4b): вердикт по самому товару первичен; пометки вердикта страницы (много моделей на
+    // странице) точную строку «похожей» не делают.
+    const { similar: _s, approximate: _a, gradeReason: _g, ...exact } = sample;
+    return exact;
+  }
   if (verdict.verdict !== 'similar') return sample;
   return {
     ...sample,

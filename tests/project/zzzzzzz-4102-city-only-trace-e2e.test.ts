@@ -158,8 +158,10 @@ describe('S1.1 с ответом модели cityOnly on: другие горо
     );
     await seed();
     const first = await shownText(saved.requestId);
-    expect(first).toContain(OTHER_CITY);
-    expect(first.indexOf('Поставщик ekb')).toBeLessThan(first.indexOf(OTHER_CITY));
+    // F15: решение владельца 21.12 - город при любом упоминании:
+    // другого города в основном списке нет и до отказа.
+    expect(first).not.toContain(OTHER_CITY);
+    expect(first).toContain('Поставщик ekb');
 
     await say('есть', REFUSAL, answer({ modes: { cityOnly: 'on' }, city: 'екатеринбурге' }));
     expect(await shownText(saved.requestId)).not.toContain(OTHER_CITY);

@@ -42,6 +42,15 @@ import { pickStockFields } from '../../kit/domain/price-stock';
 import { articleDescription, pickArticles } from '../../kit/domain/shortlist-articles';
 import { articleLinkOnSite, linkInPriceRow } from '../../kit/domain/article-link';
 import type { KnowledgeScope } from '../../kit/ports/knowledge-search.owned';
+import type { SemanticSupplierSearch } from '../../kit/ports/repositories.owned';
+import {
+  POSITION_POOL_MAX,
+  REGION_ONLY_MAX,
+  SEMANTIC_LIST_MAX,
+  SEMANTIC_POOL_MAX,
+  fuseRanked,
+} from '../../kit/domain/semantic-suppliers';
+import { entryPlaceVerdict, shortlistPlaceOf } from '../../shortlist-place';
 import { defineTool } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import { similarSupplyValues } from '../suppliers/supplier-near-name';
@@ -102,6 +111,7 @@ import {
   rowCriteriaVerdict,
   type RequestCriteria,
 } from '../../request-criteria';
+import { runTurnWebSearch } from '../../web-search-turn';
 import { withWebBudget } from '../../web-budget';
 import { wordInLastReply } from '../../reply-grounding';
 import { confirmCardsOnSite } from '../../card-site-proof';
@@ -116,6 +126,14 @@ const QUERIES_CAPPED_REASON = 'queries_capped';
 
 /** Сколько позиций заявки обходятся одновременно: пул соединений с БД всего из 4. */
 const KNOWLEDGE_SEARCH_CONCURRENCY = 3;
+/** Адрес электронной почты в тексте подсказки (письма из почты лежат в базе знаний как есть). */
+const HINT_EMAIL = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+/gu;
+/** Заменитель адреса в подсказке. */
+const HINT_EMAIL_MASK = '[почта]';
+/** Подсказка без адресов почты: находка из письма остаётся, адрес сотруднику и модели не идёт. */
+function hintWithoutMail(snippet: string): string {
+  return snippet.replace(HINT_EMAIL, HINT_EMAIL_MASK);
+}
 
 /** Порядок идентификаторов по возрастанию (для устойчивой сортировки). */
 function compareIds(a: string, b: string): number {
@@ -178,7 +196,7 @@ async function retryRejectedWebSearch(
     if (isAborted(context)) return null;
     let hits: Awaited<ReturnType<typeof runAuditedWebSearch>>['hits'];
     try {
-      ({ hits } = await runAuditedWebSearch(deps, context, query, { limit: SOURCE_RESULT_LIMIT }));
+      ({ hits } = await runTurnWebSearch(deps, context, query, { limit: SOURCE_RESULT_LIMIT }));
     } catch (error) {
       // Лимит или сбой посреди повтора: что набрано - проверяется, дальше не ищем.
       deps.log?.('web_retry_search_stopped', { code: webSearchLimitReason(error) ?? 'error' });
@@ -403,6 +421,183 @@ function withoutRejected(
     }
   }
   return kept;
+}
+
+/** «Группа» карточки, найденной по смыслу заметок (строка «почему в списке»). */
+const SEMANTIC_NOTE_GROUP: CategoryGroup = {
+  id: 'semantic_note',
+  name: 'по заметкам карточки',
+  triggers: [],
+  members: [],
+};
+/** «Группа» карточки, взятой в пул только по городу из заявки. */
+const REGION_CARD_GROUP: CategoryGroup = {
+  id: 'region_card',
+  name: 'город из заявки',
+  triggers: [],
+  members: [],
+};
+
+/** Место из заявки для позиции: цель проверки города или `undefined`. */
+function placeTargetOf(request: PurchaseRequest, query: string) {
+  const item = positionForItemName(request, query);
+  if (item === undefined) return undefined;
+  return shortlistPlaceOf({ items: [item] }, undefined, undefined, []).required?.target;
+}
+type PositionPlace = NonNullable<ReturnType<typeof placeTargetOf>>;
+
+/** Названия, по которым карточки города ищутся в `regions` и городе производства. */
+function regionTermsOf(target: PositionPlace): string[] {
+  const names =
+    target.cities.length > 0
+      ? target.cities.map((city) => city.name)
+      : target.regions.flatMap((region) => [region.name, ...(region.aliases ?? [])]);
+  return [...new Set(names)];
+}
+
+/** Карточка в городе из заявки по той же проверке места, что у шорт-листа (cityOnly, R16). */
+function cardInPlace(card: SupplierCard, target: PositionPlace): boolean {
+  return (
+    entryPlaceVerdict(
+      {
+        ...(card.productionCity === undefined ? {} : { city: card.productionCity }),
+        address: card.supplies.regions.join(', '),
+      },
+      target,
+    ).status === 'local'
+  );
+}
+
+/**
+ * Смысловой поиск карточек для позиции (.84, Q3). Сбой не бросается: событие в журнал и пул
+ * остаётся прежним. Нет метода у репозитория - поиска нет.
+ */
+async function semanticSuppliersOf(
+  deps: OrderCalcDeps,
+  query: string,
+  target: PositionPlace | undefined,
+): Promise<SemanticSupplierSearch | null> {
+  const search = deps.suppliers.searchSuppliersSemantic?.bind(deps.suppliers);
+  if (search === undefined) return null;
+  try {
+    const found = await search(query, SEMANTIC_LIST_MAX, {
+      ...(target === undefined ? {} : { regionTerms: regionTermsOf(target) }),
+      regionOnlyMax: REGION_ONLY_MAX,
+    });
+    if (found.embedFailed) deps.log?.('supplier_semantic_degraded', { reason: 'embed_failed' });
+    return found;
+  } catch (error: unknown) {
+    deps.log?.('supplier_semantic_degraded', { reason: 'search_failed', code: failureCode(error) });
+    return null;
+  }
+}
+
+/** Что пул позиции читает и меняет в результате поиска по позиции. */
+interface PoolFound<I, A> {
+  query: string;
+  items: I[];
+  articles: A[];
+  cards: Map<string, CardMatch>;
+  documents: Map<string, string>;
+  semantic: SemanticSupplierSearch | null;
+}
+
+/**
+ * Пул кандидатов позиции до оценки (.84, Q3): слияние RRF источников (строки прайса в порядке
+ * поиска, карточки и документы, смысловой поиск по заметкам и категориям), не больше
+ * `POSITION_POOL_MAX` поставщиков. Город из заявки - жёсткая группа выше RRF: карточки в городе
+ * идут первыми (в малом городе входят в пул и без слов товара), остальные после. Без смыслового
+ * поиска (нет метода, сбой) пул остаётся прежним. Поставщик, не вошедший в пул позиции, снимается
+ * с неё: цены, артикулы, карточка и документ этой позиции. Второй результат - карточки города,
+ * они идут первыми и в общем списке кандидатов.
+ */
+async function poolPositions<I extends { supplierId: string }, A extends { row: { supplierId: string } }>(
+  deps: OrderCalcDeps,
+  request: PurchaseRequest,
+  found: ReadonlyArray<PoolFound<I, A>>,
+): Promise<{
+  patches: Array<Pick<PoolFound<I, A>, 'items' | 'articles' | 'cards' | 'documents'>>;
+  inPlace: Set<string>;
+}> {
+  const inPlace = new Set<string>();
+  const patches: Array<Pick<PoolFound<I, A>, 'items' | 'articles' | 'cards' | 'documents'>> = [];
+  for (const position of found) {
+    const unchanged = {
+      items: position.items,
+      articles: position.articles,
+      cards: position.cards,
+      documents: position.documents,
+    };
+    const { semantic } = position;
+    if (semantic === null) {
+      patches.push(unchanged);
+      continue;
+    }
+    const target = placeTargetOf(request, position.query);
+    const priceIds = [...new Set(position.items.map((item) => item.supplierId))];
+    // Сначала карточки, найденные по товару, затем найденные по группе: порядок поиска карточек.
+    const cardIds = [
+      ...[...position.cards].filter(([, match]) => match.group === undefined).map(([id]) => id),
+      ...[...position.cards].filter(([, match]) => match.group !== undefined).map(([id]) => id),
+      ...position.documents.values(),
+    ];
+    const semanticIds = semantic.hits
+      .filter((hit) => hit.via.length > 0)
+      .map((hit) => hit.supplierId)
+      .slice(0, SEMANTIC_POOL_MAX);
+    const fused = [...fuseRanked([priceIds, cardIds, semanticIds]).keys()];
+    // Карточки, которых у позиции ещё нет: смысловые находки и (для проверки города) прайсовые.
+    const cards = new Map<string, SupplierCard>(
+      [...position.cards].map(([id, match]) => [id, match.card]),
+    );
+    const wanted = [
+      ...new Set([
+        ...semantic.hits.map((hit) => hit.supplierId),
+        ...(target === undefined ? [] : fused),
+      ]),
+    ].filter((id) => !cards.has(id));
+    if (wanted.length > 0) {
+      for (const card of await deps.suppliers.getCards(wanted)) cards.set(card.id, card);
+    }
+    const local = (id: string): boolean => {
+      const card = cards.get(id);
+      return target !== undefined && card !== undefined && cardInPlace(card, target);
+    };
+    // Новая карточка в пул входит по заметкам (вектор, слова): список категорий только поднимает
+    // уже найденных, а чужой предмет карточки с общим словом в категории решает оценка модели
+    // и прежний отбор по товару (`cardMatchesProduct`), а не пополнение пула.
+    const legacy = new Set([...priceIds, ...cardIds]);
+    const byNotes = new Set(
+      semantic.hits
+        .filter((hit) => hit.via.some((source) => source !== 'category'))
+        .map((hit) => hit.supplierId),
+    );
+    // Карточки города без совпадения по заметкам: только подтверждённые кодом (малый город).
+    const regionOnly = semantic.hits
+      .filter((hit) => hit.region && !legacy.has(hit.supplierId) && !byNotes.has(hit.supplierId))
+      .map((hit) => hit.supplierId)
+      .filter(local);
+    const universe = [...fused.filter((id) => legacy.has(id) || byNotes.has(id)), ...regionOnly];
+    const ordered = [...universe.filter(local), ...universe.filter((id) => !local(id))];
+    const kept = new Set(ordered.slice(0, POSITION_POOL_MAX));
+    for (const id of kept) if (local(id)) inPlace.add(id);
+    const known = new Set([...priceIds, ...position.cards.keys()]);
+    const added = new Map<string, CardMatch>();
+    for (const id of kept) {
+      const card = cards.get(id);
+      if (known.has(id) || card === undefined) continue;
+      added.set(id, { card, group: regionOnly.includes(id) ? REGION_CARD_GROUP : SEMANTIC_NOTE_GROUP });
+    }
+    const cut = universe.length > POSITION_POOL_MAX;
+    const keep = (id: string): boolean => !cut || kept.has(id);
+    patches.push({
+      items: position.items.filter((item) => keep(item.supplierId)),
+      articles: position.articles.filter((article) => keep(article.row.supplierId)),
+      cards: new Map([...position.cards].filter(([id]) => keep(id)).concat([...added])),
+      documents: new Map([...position.documents].filter(([, id]) => keep(id))),
+    });
+  }
+  return { patches, inPlace };
 }
 
 /**
@@ -1728,7 +1923,14 @@ export const knowledgeSearch = {
                 return new Map<string, string>();
               },
             );
-            return { query, priceSearch, cards, rare, documents };
+            // Смысловой поиск по заметкам и категориям карточек (.84, Q3): для карточек без
+            // прайса, у которых слов позиции в названии нет. Сбой - прежний пул и событие.
+            const semantic = await semanticSuppliersOf(
+              deps,
+              query,
+              placeTargetOf(request, query),
+            );
+            return { query, priceSearch, cards, rare, documents, semantic };
           },
         );
         // Одна проверка моделью на всю сборку: какие найденные строки - тот же товар. Код после
@@ -1814,7 +2016,7 @@ export const knowledgeSearch = {
             `Все найденные цены выше бюджета ${budget} ₽: показаны ближайшие по цене с пометкой ` +
             '«дороже бюджета». Скажи об этом сотруднику.';
         }
-        const settled = perQuery.map((found, index) => ({
+        const settledBeforePool = perQuery.map((found, index) => ({
           ...found,
           ...settlePrices(
             found.priceSearch,
@@ -1825,6 +2027,12 @@ export const knowledgeSearch = {
           ),
           cards: withoutRejected(found.cards, rejected[index] ?? new Set<string>()),
           articles: articleRowsOf(found.query, found.priceSearch, byCriteria[index] ?? []),
+        }));
+        // .84 (Q3): пул позиции - RRF прежнего поиска и смыслового, город из заявки выше RRF.
+        const pooled = await poolPositions(deps, request, settledBeforePool);
+        const settled = settledBeforePool.map((found, index) => ({
+          ...found,
+          ...(pooled.patches[index] ?? {}),
         }));
         stages.cardsKept = new Set(settled.flatMap((found) => [...found.cards.keys()])).size;
         stages.priceKept = new Set(
@@ -1899,7 +2107,7 @@ export const knowledgeSearch = {
             pricesOf.set(price.supplierId, own);
           }
           for (const hit of hintsOf[index] ?? []) {
-            if (!hints.has(hit.documentId)) hints.set(hit.documentId, hit.snippet);
+            if (!hints.has(hit.documentId)) hints.set(hit.documentId, hintWithoutMail(hit.snippet));
           }
           for (const [cardId, { card, group }] of cards) {
             const entry = cardsMatched.get(cardId) ?? {
@@ -2055,7 +2263,7 @@ export const knowledgeSearch = {
         const views = await Promise.all(
           drafts.map((draft) => sectionViewOf(deps, draft.card, draft.prices)),
         );
-        return candidates.map((candidate, at) => {
+        const viewed = candidates.map((candidate, at) => {
           const view = views[at];
           if (view === undefined) return candidate;
           const { prices, articles, ...rest } = candidate;
@@ -2068,6 +2276,11 @@ export const knowledgeSearch = {
             fileOrigin: view.origin,
           };
         });
+        // Город из заявки - группа выше остальных и в списке кандидатов (порядок прочих прежний).
+        return [
+          ...viewed.filter((candidate) => pooled.inPlace.has(candidate.supplierId ?? '')),
+          ...viewed.filter((candidate) => !pooled.inPlace.has(candidate.supplierId ?? '')),
+        ];
       },
       () => [...hints].slice(0, KNOWLEDGE_REFERENCE_LIMIT).map(([documentId, snippet]) => ({
         documentId,
@@ -2194,7 +2407,7 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
           let hits: Awaited<ReturnType<typeof runAuditedWebSearch>>['hits'];
           try {
             // Лимитер и аудит платного поиска - общие с searchInternet.
-            ({ hits } = await runAuditedWebSearch(deps, context, query, {
+            ({ hits } = await runTurnWebSearch(deps, context, query, {
               limit: SOURCE_RESULT_LIMIT,
             }));
           } catch (error) {

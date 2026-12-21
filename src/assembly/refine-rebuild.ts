@@ -71,7 +71,8 @@ export async function refineRebuildRequired(
   now: Date,
 ): Promise<string | undefined> {
   const pending = await freshPending(store, threadId, now);
-  if (pending === null) return undefined;
+  // Вопрос «по прежней заявке или новая?» пересбора не требует (F19).
+  if (pending === null || pending.kind === 'ask') return undefined;
   if (pending.kind === 'base' && pending.sourceOnly === true) {
     if (await baseOnlyListShown(deps, pending.requestId)) return undefined;
   }
@@ -102,7 +103,7 @@ export async function directRefinePlan(
 ): Promise<DirectPlan | undefined> {
   if (!isRefineRetry(threadId)) return undefined;
   const pending = await freshPending(store, threadId, now);
-  if (pending === null) return undefined;
+  if (pending === null || pending.kind === 'ask') return undefined;
   const { requestId } = pending;
   const chain = chainOf(pending, toolNames.has(SEARCH_WEB_TOOL)).filter((tool) =>
     toolNames.has(tool),

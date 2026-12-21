@@ -45,7 +45,7 @@ export interface RequestCriteria {
    * нужны»): в списке остаются подтверждённые в городе, прочие считаются в строку «ещё N».
    * Ставит код по словам сотрудника; «покажи другие города» признак снимает.
    */
-  cityOnly?: true | undefined;
+  cityOnly?: boolean | undefined;
   /**
    * Сотрудник просит искать только в интернете («ищи через интернет»): подбор по текущей
    * заявке идёт только из интернета. Ставит код; просьба искать в базе или новая заявка снимает.
@@ -95,7 +95,7 @@ const requestCriteriaSchema: z.ZodType<RequestCriteria, z.ZodTypeDef, unknown> =
   volumesMl: z.array(z.number().positive()).max(5).optional(),
   maxPrice: z.number().positive().optional(),
   city: z.string().min(1).max(100).optional(),
-  cityOnly: z.literal(true).optional(),
+  cityOnly: z.boolean().optional(),
   webOnly: z.literal(true).optional(),
   madeToOrderOnly: z.literal(true).optional(),
 });

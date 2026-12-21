@@ -6,10 +6,10 @@ import {
   isWebSearchLimited,
   normalizeSiteHost,
   registrableDomain,
-  runAuditedWebSearch,
   runAuditedWebUrlRead,
   siteScopedQueryProblem,
 } from '@business-ai/core';
+import { runTurnWebSearch } from './web-search-turn';
 import type { ToolContext, WebPage, WebSearchHit } from '@business-ai/core';
 import type { IndustrySitesSettings, OrderCalcDeps } from './agents/order-calc/deps';
 import { codeOf } from './agents/order-calc/web-enrichment';
@@ -277,7 +277,7 @@ async function searchHits(
     // Списывается до await: параллельные поставщики не превысят предел вызова.
     budget.searchesLeft -= 1;
     try {
-      const { hits } = await runAuditedWebSearch(deps, context, query.text, {
+      const { hits } = await runTurnWebSearch(deps, context, query.text, {
         limit: INDUSTRY_HITS_LIMIT,
         ...(query.domain === undefined ? {} : { siteDomain: query.domain }),
       });

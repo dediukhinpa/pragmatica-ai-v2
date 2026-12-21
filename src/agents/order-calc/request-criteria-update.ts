@@ -13,7 +13,12 @@ import {
   type CandidateAccuracy,
 } from '../../request-criteria';
 import type { OrderCalcDeps } from './deps';
-import { loadClarificationReadings, loadClarifications } from './request-clarifications';
+import { patchedItem } from '../../intake-verify-patch';
+import {
+  loadClarificationReadings,
+  loadClarifications,
+  loadIntakePatch,
+} from './request-clarifications';
 
 /**
  * Критерии заявки с уточнениями сотрудника (ревью 18.12, п.7): «нет, не дороже 800 руб» после
@@ -53,7 +58,9 @@ export async function withClarifiedCriteria(
   request: PurchaseRequest,
 ): Promise<PurchaseRequest> {
   const clarifications = await loadClarifications(deps, request.id);
-  if (clarifications.length === 0) return request;
+  // F21: правки проверяющего вызова ложатся последними и перекрывают слова уточнений.
+  const patch = await loadIntakePatch(deps, request.id);
+  if (clarifications.length === 0 && patch === undefined) return request;
   const readingOf = await loadClarificationReadings(deps, request.id);
   const names = request.items.map((item) => item.name);
   const items = request.items.map((item) => {
@@ -70,7 +77,8 @@ export async function withClarifiedCriteria(
       const update = bare === undefined ? found : { ...(found ?? {}), maxPrice: bare };
       if (update !== undefined) criteria = overridden(criteria, update);
     }
-    return criteria === undefined ? item : { ...item, criteria };
+    const clarified = criteria === undefined ? item : { ...item, criteria };
+    return patch === undefined ? clarified : patchedItem(clarified, patch, names.length === 1);
   });
   return { ...request, items };
 }

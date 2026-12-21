@@ -48,11 +48,20 @@ import type {
   PurchaseRequestRepository,
   SaveCardOptions,
   SaveImportOptions,
+  SemanticSupplierHit,
+  SemanticSupplierOptions,
+  SemanticSupplierSearch,
   SupplierCardQuery,
   SupplierProductSearchOptions,
   SupplierAddressMatch,
   SupplierRepository,
 } from '../../ports/repositories.owned';
+import {
+  REGION_ONLY_MAX,
+  SEMANTIC_LIST_MAX,
+  SEMANTIC_MIN_COSINE,
+  fuseRanked,
+} from '../../domain/semantic-suppliers';
 
 /** Запись поставщика в памяти: столбцы `suppliers` и части карточки рядом, как в БД. */
 interface SupplierRecord {
@@ -95,11 +104,115 @@ function listHas(values: readonly string[], needle: string, wordStart = false): 
     wordStart ? wordStartMatches(needle, value) : foldText(value).includes(needle),
   );
 }
+/** Параметры смыслового поиска памяти (см. `SupplierRepository.searchSuppliersSemantic`). */
+export interface MemorySupplierOptions {
+  /** Вектор текста (запрос и заметки карточек); нет - только слова и категории. */
+  embedQuery?: ((text: string) => Promise<readonly number[]>) | undefined;
+}
+/** Длина основы слова для сравнения слов: «календарь» и «календари» - одна основа. */
+const SEMANTIC_STEM_CHARS = 5;
+/** Самое короткое слово, которое сравнивается (союзы и предлоги не считаются). */
+const SEMANTIC_WORD_MIN = 3;
+/** Основы слов текста. */
+function semanticStems(text: string): Set<string> {
+  return new Set(
+    foldText(text)
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((word) => word.length >= SEMANTIC_WORD_MIN)
+      .map((word) => word.slice(0, SEMANTIC_STEM_CHARS)),
+  );
+}
+/** Косинус двух векторов. */
+function cosineOf(a: readonly number[], b: readonly number[]): number {
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
+    dot += (a[index] ?? 0) * (b[index] ?? 0);
+    na += (a[index] ?? 0) ** 2;
+    nb += (b[index] ?? 0) ** 2;
+  }
+  return na === 0 || nb === 0 ? 0 : dot / Math.sqrt(na * nb);
+}
 /** Поставщики в памяти. */
 export class MemorySupplierRepository implements SupplierRepository {
   private readonly items = new Map<string, SupplierRecord>();
 
-  constructor(private readonly now: NowSource = () => new Date().toISOString()) {}
+  constructor(
+    private readonly now: NowSource = () => new Date().toISOString(),
+    private readonly semantic: MemorySupplierOptions = {},
+  ) {}
+
+  async searchSuppliersSemantic(
+    query: string,
+    limit: number,
+    options: SemanticSupplierOptions = {},
+  ): Promise<SemanticSupplierSearch> {
+    const max = Math.min(Math.max(0, Math.trunc(limit)), SEMANTIC_LIST_MAX);
+    let wanted: readonly number[] | null = null;
+    if (this.semantic.embedQuery !== undefined) {
+      try {
+        wanted = await this.semantic.embedQuery(query);
+      } catch {
+        wanted = null;
+      }
+    }
+    const words = semanticStems(query);
+    const records = [...this.items.values()].sort(
+      (a, b) => compareText(a.supplier.id, b.supplier.id),
+    );
+    const byVector: Array<{ id: string; sim: number }> = [];
+    const byWords: Array<{ id: string; hits: number }> = [];
+    const byCategory: Array<{ id: string; hits: number }> = [];
+    for (const { supplier, parts } of records) {
+      if (wanted !== null && this.semantic.embedQuery !== undefined) {
+        let best = 0;
+        for (const note of parts.notes) {
+          best = Math.max(best, cosineOf(wanted, await this.semantic.embedQuery(note.text)));
+        }
+        if (best >= SEMANTIC_MIN_COSINE) byVector.push({ id: supplier.id, sim: best });
+      }
+      const noteStems = semanticStems(parts.notes.map((note) => note.text).join(' '));
+      const noteHits = [...words].filter((stem) => noteStems.has(stem)).length;
+      if (noteHits > 0) byWords.push({ id: supplier.id, hits: noteHits });
+      const categoryStems = semanticStems(parts.supplies.categories.join(' '));
+      const categoryHits = [...words].filter((stem) => categoryStems.has(stem)).length;
+      if (categoryHits > 0) byCategory.push({ id: supplier.id, hits: categoryHits });
+    }
+    const idsOf = (list: Array<{ id: string }>): string[] =>
+      list.slice(0, max).map((entry) => entry.id);
+    const vector = idsOf(byVector.sort((a, b) => b.sim - a.sim || compareText(a.id, b.id)));
+    const fts = idsOf(byWords.sort((a, b) => b.hits - a.hits || compareText(a.id, b.id)));
+    const category = idsOf(byCategory.sort((a, b) => b.hits - a.hits || compareText(a.id, b.id)));
+    const fused = fuseRanked([vector, fts, category]);
+    const hits = new Map<string, SemanticSupplierHit>();
+    for (const [supplierId, score] of [...fused].slice(0, max)) {
+      const via: SemanticSupplierHit['via'] = [
+        ...(vector.includes(supplierId) ? (['vector'] as const) : []),
+        ...(fts.includes(supplierId) ? (['fts'] as const) : []),
+        ...(category.includes(supplierId) ? (['category'] as const) : []),
+      ];
+      hits.set(supplierId, { supplierId, score, via, region: false });
+    }
+    const terms = (options.regionTerms ?? []).map((term) => foldText(term.trim())).filter(Boolean);
+    if (terms.length > 0) {
+      const local = records.filter(({ parts }) =>
+        [...parts.supplies.regions, parts.productionCity ?? ''].some((value) =>
+          terms.some((term) => foldText(value).includes(term)),
+        ),
+      );
+      const only = local.filter(({ supplier }) => !hits.has(supplier.id));
+      const room = options.regionOnlyMax ?? REGION_ONLY_MAX;
+      for (const { supplier } of local) {
+        const known = hits.get(supplier.id);
+        if (known !== undefined) hits.set(supplier.id, { ...known, region: true });
+        else if (only.length <= room) {
+          hits.set(supplier.id, { supplierId: supplier.id, score: 0, via: [], region: true });
+        }
+      }
+    }
+    return { hits: [...hits.values()], embedFailed: this.semantic.embedQuery !== undefined && wanted === null };
+  }
 
   async upsert(input: Supplier): Promise<void> {
     // Те же правила записи реквизитов, что в Postgres-адаптере.

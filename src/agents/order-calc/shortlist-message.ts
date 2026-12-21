@@ -365,6 +365,13 @@ export function unknownVerdictLines(proposal: ShortlistProposal): string[] {
   return shown.length === 0 ? [] : [UNKNOWN_VERDICT_HEAD_TEXT];
 }
 
+/** F12: «тех же» нет ни одного, показаны ближайшие похожие (каждая строка - с причиной). */
+export const NO_SAME_HEAD_TEXT = 'Тех же нет, вот ближайшие похожие.';
+
+function noSameLines(proposal: ShortlistProposal): string[] {
+  return proposal.noSame === true ? [NO_SAME_HEAD_TEXT] : [];
+}
+
 function noPlaceMatchLines(proposal: ShortlistProposal): string[] {
   const where = proposal.placeWhere;
   if (where === undefined || proposal.entries.length === 0) return [];
@@ -465,6 +472,7 @@ export function shortlistHeaderLines(
     // .82: место требовали, а подтверждённых в нём нет - говорит код, не модель.
     ...noPlaceMatchLines(proposal),
     ...noMakerInPlaceLines(proposal),
+    ...noSameLines(proposal),
     ...unknownVerdictLines(proposal),
     ...orderRuleLines(proposal),
     // Скрытое по отказам сотрудника и итог поиска в интернете - тоже слова кода (R16, R29).
@@ -655,10 +663,14 @@ export function siteTermsParts(
   options: { forModel?: boolean } = {},
 ): { text: string; url: string }[] {
   const forModel = options.forModel === true;
+  // .84 (Q4b): срок в условиях - только со страницы найденного товара (если он найден): на странице с другими
+  // моделями срок относится к другому товару.
+  const productUrls = new Set(webDetailsOfKind(entry.webDetails, 'product').map((d) => d.url));
   const found = SITE_TERM_LABELS.flatMap(([kind, label]) =>
     kind === 'leadTime' && entry.leadTime === undefined
       ? []
       : webDetailsOfKind(entry.webDetails, kind)
+          .filter((detail) => kind !== 'leadTime' || productUrls.size === 0 || productUrls.has(detail.url))
           .slice(0, 1)
           .map((detail) => ({ label, detail })),
   );

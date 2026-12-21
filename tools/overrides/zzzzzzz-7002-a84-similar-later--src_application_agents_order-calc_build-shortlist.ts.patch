@@ -1,0 +1,34 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -587,11 +587,12 @@
+             overlayRecheckMemory({ ...recheckBase, recheck: recheckPort }, collected, run),
+     );
+     const namedCountRaw = namedRaw?.entries.length ?? 0;
+-    const stage = (applied: AppliedVerdicts) => {
++    const stage = (applied: AppliedVerdicts, withoutSimilar = false) => {
+       // Главные склады вне пула оценены, но в пул сравнения не входят: их место - `mainExtra`.
+       const pool = applied.entries
+         .slice(namedCountRaw)
+         .filter((entry) => !mainRawIds.has(entry.supplierId))
++        .filter((entry) => !withoutSimilar || entry.verdict?.verdict !== 'similar')
+         .slice(0, SHORTLIST_COMPARE_POOL);
+       return {
+         named:
+@@ -628,6 +629,17 @@
+           run: again.run,
+         };
+         staged = stage(judged);
++        // F11: повтор состоялся - в первую десятку идут same, затем unknown; «похожие» сильной
++        // модели уходят в «ещё 10» (страницы читают их из памяти повтора). Нет ни одного same -
++        // похожие остаются в десятке с подписью, как в .83: ответ не бывает пустым.
++        const hasSame = staged.judgedPool.some((entry) => entry.verdict?.verdict === 'same');
++        if (again.stats.replaced > 0 && hasSame) {
++          const before = staged.judgedPool.length;
++          staged = stage(judged, true);
++          deps.log?.('candidate_verdict_recheck_similar_moved', {
++            moved: before - staged.judgedPool.length,
++          });
++        }
+       }
+     }
+     const { named, judgedPool, judgedKept } = staged;

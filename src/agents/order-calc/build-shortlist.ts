@@ -1,3 +1,4 @@
+import { assertNoPendingAsk } from '../../ask-guard';
 import { z } from 'zod';
 import { withClarifiedCriteria } from './request-criteria-update';
 import {
@@ -29,9 +30,18 @@ import {
 import {
   VERDICT_WIDE_POOL,
   applyCandidateVerdicts,
+  applyVerdictRun,
   judgeSiteProducts,
   requestPhrasesOf,
+  type AppliedVerdicts,
 } from '../../candidate-verdict-apply';
+import {
+  logRecheckSkipped,
+  overlayRecheckMemory,
+  recheckEnabled,
+  recheckNeedFor,
+  recheckVerdicts,
+} from '../../candidate-verdict-recheck';
 import { isDomainError } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
@@ -84,7 +94,7 @@ import {
 import { withShortlistReasons } from '../../kit/domain/shortlist-reason';
 import { isContractSelection } from './shortlist-message';
 import {
-  cityOnlyOf,
+  cityReleasedOf,
   madeToOrderOnlyOf,
   placeArranged,
   placeCheckOf,
@@ -134,6 +144,12 @@ type OnlySource = (typeof ONLY_SOURCES)[number];
 function supplierSourceOf(only: OnlySource): SupplierSource {
   return only === 'base' ? 'knowledge' : only;
 }
+/** F17: в первой десятке не «похожий» либо «похожий» только из интернета. */
+function shownAmongSame(entry: ShortlistEntry): boolean {
+  if (entry.verdict?.verdict !== 'similar') return true;
+  return entry.sources.length > 0 && entry.sources.every((source) => source === 'web');
+}
+
 interface BuildShortlistOutput {
   requestId: string;
   version: string;
@@ -193,6 +209,8 @@ interface BuildShortlistOutput {
   webAllRejected?: true | undefined;
   /** Проверка найденных сайтов не сработала: сказать «повторите запрос». */
   webCheckFailed?: true | undefined;
+  /** F12: число «тех же» среди показанных (без названных сотрудником). */
+  sameShown: number;
 }
 
 /** Правка карточки по найденному в интернете (форма входа `prepareSupplierCardEdit`). */
@@ -398,6 +416,8 @@ export const buildShortlist = defineTool<
     hiddenReady: z.number().int().nonnegative().optional(),
     webAllRejected: z.literal(true).optional(),
     webCheckFailed: z.literal(true).optional(),
+    /** F12: число «тех же» в показанном списке: по нему решается добор из интернета. */
+    sameShown: z.number().int().nonnegative(),
     placeCheck: z
       .object({
         where: z.string(),
@@ -422,6 +442,8 @@ export const buildShortlist = defineTool<
       .optional(),
   }),
   async execute(input, deps, context) {
+    // Ждёт ответа вопрос «по прежней заявке или новая?»: подбор не собираем.
+    await assertNoPendingAsk(deps, context.threadId);
     await assertOrderOwner(deps, input.requestId, context);
     // Уточнения сотрудника хранятся отдельно от позиций: заявка не обновляется, а вид и
     // источник должны учитывать новые слова (жалоба order/60). Источник, названный словами
@@ -590,29 +612,89 @@ export const buildShortlist = defineTool<
       // Общий счёт вызовов на подбор: основная пачка и карточки сайта - не больше четырёх.
       budget: { used: 0 },
     };
-    const judged = await applyCandidateVerdicts(
+    // Порядок входа оценки: названные, главные склады, пул. В оценку идут первые 40 текстов
+    // позиции: главные склады не должны вытесняться пулом за предел (находка D на бою).
+    const rawEntries = [...(namedRaw?.entries ?? []), ...mainEntries, ...(wide.pool ?? [])];
+    const recheckPort = deps.candidateVerdictRecheck;
+    const recheckBase = { state: deps.state, clock: deps.clock, log: deps.log };
+    // .84 (F1): вердикты повтора из памяти (уточнение того же подбора) берутся без вызова модели.
+    let judged: AppliedVerdicts = await applyCandidateVerdicts(
       verdictDeps,
       request,
-      [...(namedRaw?.entries ?? []), ...(wide.pool ?? []), ...mainEntries],
+      rawEntries,
       namedIds,
       phrases,
+      recheckPort === undefined
+        ? undefined
+        : (collected, run) =>
+            overlayRecheckMemory({ ...recheckBase, recheck: recheckPort }, collected, run),
     );
     const namedCountRaw = namedRaw?.entries.length ?? 0;
-    const named =
-      namedRaw === undefined
-        ? undefined
-        : { ...namedRaw, entries: judged.entries.slice(0, namedCountRaw) };
-    // Главные склады вне пула оценены, но в пул сравнения не входят: их место - `mainExtra`.
-    const judgedPool = judged.entries
-      .slice(namedCountRaw)
-      .filter((entry) => !mainRawIds.has(entry.supplierId))
-      .slice(0, SHORTLIST_COMPARE_POOL);
-    const judgedKept = orderShortlistByRule(
-      judgedPool,
-      input.limit,
-      locations,
-      SHORTLIST_COMPARE_POOL,
+    const stage = (applied: AppliedVerdicts, withoutSimilar = false) => {
+      // Главные склады вне пула оценены, но в пул сравнения не входят: их место - `mainExtra`.
+      const pool = applied.entries
+        .slice(namedCountRaw)
+        .filter((entry) => !mainRawIds.has(entry.supplierId))
+        .filter((entry) => !withoutSimilar || shownAmongSame(entry))
+        .slice(0, SHORTLIST_COMPARE_POOL);
+      return {
+        named:
+          namedRaw === undefined
+            ? undefined
+            : { ...namedRaw, entries: applied.entries.slice(0, namedCountRaw) },
+        judgedPool: pool,
+        judgedKept: orderShortlistByRule(pool, input.limit, locations, SHORTLIST_COMPARE_POOL),
+      };
+    };
+    let staged = stage(judged);
+    // .84 (F1): после основной оценки и порядка модели - один повтор полного подбора сильной
+    // моделью, если в первой десятке мало «тех же» и есть «похожие» (настройка повтора есть).
+    const mainFailedAll =
+      judged.run.summary.candidates > 0 &&
+      judged.run.summary.unknownByFailure >= judged.run.summary.candidates;
+    if (recheckPort === undefined || deps.candidateVerdict === undefined || mainFailedAll) {
+      logRecheckSkipped(deps.log, 'no_setting');
+    } else if (!(await recheckEnabled(recheckPort))) {
+      logRecheckSkipped(deps.log, 'no_setting');
+    } else {
+      const need = recheckNeedFor(staged.judgedKept);
+      if (need !== 'run') {
+        logRecheckSkipped(deps.log, need);
+      } else {
+        const again = await recheckVerdicts(
+          { ...recheckBase, signal: verdictDeps.signal, recheck: recheckPort },
+          judged.collected,
+          judged.run,
+        );
+        judged = {
+          ...applyVerdictRun(again.run, request, rawEntries, namedIds),
+          collected: judged.collected,
+          run: again.run,
+        };
+        staged = stage(judged);
+      }
+    }
+    // F12 (F11 для всех подборов): первая десятка - только «те же» (порядок модели), затем
+    // unknown; «похожие» уходят в «ещё 10» с причиной. Нет ни одного same - показываются
+    // ближайшие похожие с шапкой «Тех же нет...»: ответ не бывает пустым и не вопросом.
+    const hasSame = staged.judgedPool.some((entry) => entry.verdict?.verdict === 'same');
+    // F17: «похожие» из базы и канала идут в «ещё 10»; в десятке остаются same и «похожие»
+    // из интернета. Нет ни same, ни показанных похожих - в десятку идут похожие базы и канала
+    // (перед unknown), чтобы под шапкой «Тех же нет» было ближайшее, а не одни unknown.
+    const before = staged.judgedPool.length;
+    const narrowed = stage(judged, true);
+    const narrowedHasSimilar = narrowed.judgedKept.some(
+      (entry) => entry.verdict?.verdict === 'similar',
     );
+    if (hasSame || narrowedHasSimilar) {
+      staged = narrowed;
+      deps.log?.('shortlist_similar_moved', { moved: before - staged.judgedPool.length });
+    }
+    // Шапка «Тех же нет...» - всегда, когда среди показанных same нет.
+    const noSameShown =
+      staged.judgedKept.length > 0 &&
+      !staged.judgedKept.some((entry) => entry.verdict?.verdict === 'same');
+    const { named, judgedPool, judgedKept } = staged;
     // Чужие в «ещё N» не считаются; не вошедшие в предел входа оценки - считаются, не показаны.
     const merged = {
       ...wide,
@@ -666,7 +748,11 @@ export const buildShortlist = defineTool<
     const judgedById = new Map(judged.entries.map((entry) => [entry.supplierId, entry]));
     const mainExtra = mainMissing.flatMap((id) => {
       const entry = judgedById.get(id);
-      if (entry === undefined) return [];
+      if (entry === undefined) {
+        // Главный склад без вердикта (сверх предела входа оценки) молча не пропадает.
+        deps.log?.('main_stock_not_evaluated', { supplierId: id });
+        return [];
+      }
       const { namedByManager: _named, namedInactive: _inactive, ...rest } = entry;
       return [rest];
     });
@@ -792,6 +878,7 @@ export const buildShortlist = defineTool<
       ...(found.some((result) => result.source === 'web' && result.webCheckFailed === true)
         ? { webCheckFailed: true as const }
         : {}),
+      ...(noSameShown ? { noSame: true as const } : {}),
       ...(rejectedList.length === 0
         ? {}
         : {
@@ -836,6 +923,9 @@ export const buildShortlist = defineTool<
       ...(proposal.hiddenReady === undefined ? {} : { hiddenReady: proposal.hiddenReady }),
       ...(proposal.webAllRejected === true ? { webAllRejected: true as const } : {}),
       ...(proposal.webCheckFailed === true ? { webCheckFailed: true as const } : {}),
+      sameShown: proposal.entries.filter(
+        (entry) => entry.namedByManager !== true && entry.verdict?.verdict === 'same',
+      ).length,
       ...onlySourceFields(deps, onlySource, statuses),
     };
   },
@@ -977,7 +1067,8 @@ export async function refusalScreenOf(
   results: readonly SourceResult[],
   exempt: ReadonlySet<string>,
 ): Promise<RefusalScreen> {
-  const cityRequired = cityOnlyOf(request) ? required : undefined;
+  // F15: решение владельца 21.12 - город при любом упоминании; снято только явным «false».
+  const cityRequired = cityReleasedOf(request) ? undefined : required;
   const madeToOrderOnly = madeToOrderOnlyOf(request);
   if (cityRequired === undefined && !madeToOrderOnly) {
     return { screen: undefined, cityOnly: false, madeToOrderOnly: false, strip: keepResults };

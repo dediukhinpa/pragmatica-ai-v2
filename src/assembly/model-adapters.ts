@@ -1,4 +1,5 @@
 import type { ModelGateway, PlatformServices } from '@business-ai/core';
+import { ModelIntakeVerifier } from '../intake-verify';
 import type { ProductionConfig } from '@business-ai/core/compose';
 import type { OrderCalcDeps } from '../agents/order-calc';
 import type { IndustrySitesSettings } from '../agents/order-calc/deps';
@@ -43,6 +44,7 @@ import {
   ModelSupplierSiteChooser,
   ModelWebCandidateEnricher,
   ModelWebHitClassifier,
+  ModelWebAggregator,
   ModelWebQueryPlanner,
   WEB_HIT_CLASSIFY_THREAD_ID,
   WEB_QUERY_PLAN_THREAD_ID,
@@ -251,6 +253,17 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
       strip: services.webPagePiiStrip,
       setting: verdictModelSetting,
     });
+    // .84 (F1): повтор сильной моделью - тот же маршрут страниц, своя настройка модели.
+    orderCalc.candidateVerdictRecheck = new ModelCandidateVerdictChecker(
+      pageModels,
+      orderCalcModel,
+      { strip: services.webPagePiiStrip, setting: verdictModelSetting, recheck: true },
+    );
+    // .85 (F21): проверяющий заявку - тот же маршрут и та же запись модели, что у повтора.
+    orderCalc.intakeVerifier = new ModelIntakeVerifier(
+      pageModels,
+      orderCalc.candidateVerdictRecheck,
+    );
     orderCalc.priceRelevanceRoute = 'direct';
     return;
   }
@@ -258,6 +271,11 @@ function attachPriceRelevanceChecker(input: ModelAdapterInput, orderCalcModel: s
   orderCalc.candidateVerdict = new ModelCandidateVerdictChecker(models, orderCalcModel, {
     setting: verdictModelSetting,
   });
+  orderCalc.candidateVerdictRecheck = new ModelCandidateVerdictChecker(models, orderCalcModel, {
+    setting: verdictModelSetting,
+    recheck: true,
+  });
+  orderCalc.intakeVerifier = new ModelIntakeVerifier(models, orderCalc.candidateVerdictRecheck);
   orderCalc.priceRelevanceRoute = 'main';
 }
 
@@ -341,10 +359,20 @@ function attachWebModels(
 ): void {
   const { models, services, orderCalc, config } = input;
   const project = config.project;
-  orderCalc.webQueryPlanner = new ModelWebQueryPlanner(
-    threadModels(input, WEB_QUERY_PLAN_THREAD_ID),
-    orderCalcModel,
-  );
+  const plannerGateway = threadModels(input, WEB_QUERY_PLAN_THREAD_ID);
+  // .84 (F20): составитель запросов - на сильной модели из настройки повтора подбора
+  // (`candidate-verdict:recheck-model`), тем же загрузчиком; нет записи - прежняя модель.
+  const strongSetting = {
+    state: orderCalc.state,
+    log: (event: string, fields: Record<string, string | number>) => services.log(event, fields),
+  };
+  orderCalc.webQueryPlanner = new ModelWebQueryPlanner(plannerGateway, orderCalcModel, {
+    chooser: new ModelCandidateVerdictChecker(plannerGateway, orderCalcModel, {
+      setting: strongSetting,
+      recheck: true,
+    }),
+    log: strongSetting.log,
+  });
   orderCalc.webEnrichBudget = {
     maxCandidates: project.WEB_ENRICH_MAX_CANDIDATES,
     maxQueries: project.WEB_ENRICH_MAX_QUERIES,
@@ -378,9 +406,16 @@ function attachWebModels(
     orderCalc.sitePagePicker = new ModelSitePagePicker(pageModels, orderCalcModel, strip);
   }
   if (project.WEB_HIT_CLASSIFY_ENABLED === 'true') {
-    orderCalc.webClassifier = new ModelWebHitClassifier(
-      threadModels(input, WEB_HIT_CLASSIFY_THREAD_ID),
-      orderCalcModel,
+    const classifyGateway = threadModels(input, WEB_HIT_CLASSIFY_THREAD_ID);
+    orderCalc.webClassifier = new ModelWebHitClassifier(classifyGateway, orderCalcModel);
+    // .84 (F22): сводка выдачи сильной моделью перед этим отбором (тот же шлюз и загрузчик
+    // модели, что у составителя запросов); нет настройки или сбой - отбор классификатором.
+    orderCalc.webAggregator = new ModelWebAggregator(
+      classifyGateway,
+      new ModelCandidateVerdictChecker(plannerGateway, orderCalcModel, {
+        setting: strongSetting,
+        recheck: true,
+      }),
     );
   }
   if (project.SUPPLIER_DIGEST_ENABLED === 'true') {

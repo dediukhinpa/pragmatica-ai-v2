@@ -380,8 +380,18 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/agents/order-calc/shortlist-compare.ts',
   'src/kit/adapters/litellm/contract-offer-kind-model.ts',
   'src/kit/domain/web-candidate.ts',
+  'src/agents/order-calc/supplier-enrich.ts',
+  'src/ask-guard.ts',
+  'src/intake-verify-patch.ts',
+  'src/intake-verify-run.ts',
+  'src/intake-verify.ts',
+  'src/candidate-verdict-recheck.ts',
+  'src/kit/adapters/postgres/supplier-semantic.ts',
+  'src/kit/domain/company-context.ts',
+  'src/kit/domain/semantic-suppliers.ts',
   'src/main-warehouses.ts',
   'src/web-budget.ts',
+  'src/web-search-turn.ts',
 ];
 
 /** Корень проекта в образе app. */

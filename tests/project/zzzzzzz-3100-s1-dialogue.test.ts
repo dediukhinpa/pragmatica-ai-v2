@@ -187,7 +187,8 @@ describe('перефразировки: отказ от других регио�
     await say('другие регионы не нужны');
     expect((await clarified(requestId)).items[0]?.criteria?.cityOnly).toBe(true);
     await say('покажи другие города');
-    expect((await clarified(requestId)).items[0]?.criteria?.cityOnly).toBeUndefined();
+    // F15: решение владельца 21.12 - город при любом упоминании: снятие пишет false.
+    expect((await clarified(requestId)).items[0]?.criteria?.cityOnly).toBe(false);
   });
 
   test('просто названный город в первом запросе отказ не включает', async () => {

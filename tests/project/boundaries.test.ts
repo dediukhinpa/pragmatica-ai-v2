@@ -15,6 +15,8 @@ const OWNED_ROOT_FILES = [
   // .83 (E1): оценка кандидата моделью - движок, проверка ответа и наложение на строки.
   'candidate-verdict-apply.ts',
   'candidate-verdict.ts',
+  // .84 (F1): повтор полного подбора сильной моделью.
+  'candidate-verdict-recheck.ts',
   // R18 (.82): итоги разбора файлов прайсов диска К, подпись раздела, заполнение из TSV.
   'file-origin-note.ts',
   'price-file-supplier-fill-cli.ts',
@@ -51,6 +53,7 @@ const OWNED_ROOT_FILES = [
   'web-contact-lines.ts',
   'main-warehouses.ts',
   'web-budget.ts',
+  'web-search-turn.ts',
   'document-places.ts',
   'docx-pages-client.ts',
   'docx-pages-prompt.ts',
@@ -232,6 +235,12 @@ const OWNED_ROOT_FILES = [
   'supplier-kinds-backfill-cli.ts',
   // patch-143 Z6: вид карточек без вида при составлении шорт-листа.
   'shortlist-supplier-kinds.ts',
+  // .84 F21: проверяющий вызов сильной модели после сохранения заявки.
+  // F19: охрана вопроса «по прежней заявке или новая».
+  'ask-guard.ts',
+  'intake-verify-patch.ts',
+  'intake-verify-run.ts',
+  'intake-verify.ts',
   // patch-170: строгое повеление - запись и отправка кодом только по нему.
   'intent-strictness.ts',
   'knowledge-section.ts',

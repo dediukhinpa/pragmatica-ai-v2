@@ -221,7 +221,8 @@ export function extractRequestCriteria(
     ...(volumesMl.length === 0 ? {} : { volumesMl }),
     ...(maxPrice === undefined ? {} : { maxPrice }),
     ...(city === undefined ? {} : { city }),
-    ...(mode.cityOnly === undefined ? {} : { cityOnly: mode.cityOnly === 'set' || undefined }),
+    // F15: снятие пишет `false` (не затирает до undefined): город остаётся, фильтр снят.
+    ...(mode.cityOnly === undefined ? {} : { cityOnly: mode.cityOnly === 'set' }),
     ...(mode.webOnly === undefined ? {} : { webOnly: mode.webOnly === 'set' || undefined }),
     ...(mode.madeToOrderOnly === undefined
       ? {}

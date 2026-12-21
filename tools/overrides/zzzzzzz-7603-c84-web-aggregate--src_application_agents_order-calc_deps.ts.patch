@@ -1,0 +1,23 @@
+--- src/application/agents/order-calc/deps.ts
++++ src/application/agents/order-calc/deps.ts
+@@ -25,7 +25,7 @@
+ import type { SupplierReplyMatcher } from '../../../ports/supplier-reply-matcher';
+ import type { PriceRepository, PurchaseRequestRepository, SupplierRepository } from '../../../ports/repositories.owned';
+ import type { SupplierQuoteRepository } from '../../../ports/supplier-quote-repository';
+-import type { SitePagePicker, SupplierDigester, SupplierSiteChooser, WebCandidateEnricher, WebHitClassifier, WebQueryPlanner } from '../../../ports/web-candidate-model';
++import type { SitePagePicker, SupplierDigester, SupplierSiteChooser, WebAggregator, WebCandidateEnricher, WebHitClassifier, WebQueryPlanner } from '../../../ports/web-candidate-model';
+ import type { SupplierDigestScheme } from '../../../ports/supplier-digest-scheme';
+ import type { CardFitChecker } from '../../card-fit-check';
+ import type { ShortlistReasonWriter } from '../../shortlist-reason-model';
+@@ -217,6 +217,11 @@
+    */
+   webClassifier?: WebHitClassifier | undefined;
+   /**
++   * Сводка выдачи сильной моделью (.84, F22): сначала она, при отсутствии настройки или сбое -
++   * прежний `webClassifier`.
++   */
++  webAggregator?: WebAggregator | undefined;
++  /**
+    * Проверка строк прайсов моделью: один вызов на сборку отвечает, какие найденные строки - тот
+    * же товар, что в позиции заявки (этап 121). Без неё найденные строки принимаются как есть. В
+    * боевой сборке - флаг `PRICE_RELEVANCE_ENABLED` (по умолчанию включён).

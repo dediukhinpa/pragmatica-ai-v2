@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { COMPANY_CONTEXT } from '../../src/kit/domain/company-context';
 import {
   ModelCandidateVerdictChecker,
 } from '../../src/kit/adapters/litellm/candidate-verdict-model';
@@ -27,7 +28,8 @@ describe('подсказка и вход оценки кандидата', () =>
     const system = seen.find((item) => item.role === 'system')?.content ?? '';
     const user = seen.find((item) => item.role === 'user')?.content ?? '';
     expect(user).toContain('нужны лампы для офиса');
-    expect(system).toContain('рекламно-сувенирной продукции');
+    // .84 F2: строку области работы заменило описание компании.
+    expect(system).toContain(COMPANY_CONTEXT);
     expect(system).toContain('символ в');
     // Правило E18 (шаги meaning и is) и многоточия в цитате запрещены.
     expect(system).toContain('Шаг 1. Для каждой позиции сначала напиши meaning');
@@ -38,7 +40,9 @@ describe('подсказка и вход оценки кандидата', () =>
     expect(system).toContain('возьми его из ctx');
     expect(system).toContain('общее назначение - куда их крепят');
     expect(user).not.toContain('usage');
-    for (const word of COMPLAINT_WORDS) expect(system.toLowerCase()).not.toContain(word);
+    // Слова самого описания владельца не проверяем: только остальной текст подсказки.
+    const rest = system.replace(COMPANY_CONTEXT, '').toLowerCase();
+    for (const word of COMPLAINT_WORDS) expect(rest).not.toContain(word);
   });
 
   /** Шлюз-заглушка: запоминает модель каждого вызова. */
