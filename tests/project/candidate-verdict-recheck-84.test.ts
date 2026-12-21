@@ -136,7 +136,9 @@ async function runScenario(options: {
   };
   const deps = await buildOrderDeps({ request });
   const events: Scenario['events'] = [];
-  deps.log = (event, fields) => events.push({ event, fields: fields ?? {} });
+  deps.log = (event, fields) => {
+    events.push({ event, fields: (fields ?? {}) as Record<string, string | number> });
+  };
   const main = new StubCandidateVerdictChecker(options.mainOf ?? mainVerdictOf);
   const gateway = gatewayStub(options.strongOf ?? strongVerdictOf, options.mode ?? 'ok');
   deps.candidateVerdict = main;

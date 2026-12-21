@@ -318,7 +318,7 @@ src/kit/adapters/http/http-price-file-editor.ts	39fe8677c63dd3c7e7e687b7c7a9b574
 src/kit/adapters/http/http-telegram-channel-source.ts	40a22a9f977d19542dd89d542d0d7823019a1e8e14a96f999147221efdfbb63d
 src/kit/adapters/index.shim.ts	2682c9a3342a4b4fa4eac5f060cc2621538cb24ea7735caf7e88f9ef2f744067
 src/kit/adapters/litellm/call-thread.ts	c5ab60a28bd6175f7154fd0cd93ecd7cb09f2432379164934993bae4adcb5c3a
-src/kit/adapters/litellm/candidate-verdict-model.ts	f7d8dd7ed2c57e223435807fed38a6b3d416162f95d25a2785e435431a62b2cd
+src/kit/adapters/litellm/candidate-verdict-model.ts	244590c5ae33081d04c4d8ea3b3c648b833aa297106c15331a4feca53d001c81
 src/kit/adapters/litellm/contract-offer-kind-model.ts	2bbfe676d033a2406c2a9b2405e7cee74a0d228fcc0cb631689c79b28d776f76
 src/kit/adapters/litellm/model-schema-call.ts	7a3a4ec1021363f0dcf732792645d392a430685631bbfc4264282791b44b1a1c
 src/kit/adapters/litellm/price-file-date-model-fallback.ts	1297e3fda9cc29797f6ec5d2c0edcb3ba7d82e65715e490ded0394082a550e70
