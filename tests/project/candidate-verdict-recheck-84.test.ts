@@ -34,6 +34,7 @@ import type { PurchaseRequest } from '../../src/kit/domain/models';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import { CTX } from '../agents/support';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
+import { CATEGORY_ONLY_DIFFERS } from '../../src/candidate-verdict-apply';
 import { StubCandidateVerdictChecker } from './candidate-verdict-stub';
 
 /** Повтор полного подбора сильной моделью (.84, F1). Данные вымышленные, слова общие. */
@@ -287,8 +288,8 @@ describe('Q1: приоритет вердикта повтора', () => {
     // Три чужих убраны и из «ещё N»: всего было 14, стало 11.
     expect(base.ids.length + base.truncated).toBe(SUPPLIERS);
     expect(out.ids.length + out.truncated).toBe(SUPPLIERS - 3);
-    // F11: после повтора в десятке только same (4), остальные похожие и так считаются в «ещё N».
-    expect(out.ids.length).toBe(SAME_COUNT);
+    // F11: после повтора в десятке same (4) и s14 (категория), остальные в «ещё N».
+    expect(out.ids.length).toBe(SAME_COUNT + 1);
     expect(out.truncated).toBe(SUPPLIERS - 3 - out.ids.length);
   });
 
@@ -717,7 +718,7 @@ describe('F15: город в заявке - в основном списке т�
   });
 });
 
-describe('F17: нет same и нет web-похожих - похожие базы перед unknown', () => {
+describe('F17: нет same и нет web-похожих - похожие базы и категорийные карточки в десятке', () => {
   test('0 same, 2 unknown, 2 похожих из базы: шапка есть, похожие первыми', async () => {
     const request: PurchaseRequest = {
       ...ORDER_REQUEST,
@@ -748,7 +749,13 @@ describe('F17: нет same и нет web-похожих - похожие баз�
     const proposal = await loadProposal(deps, REQUEST_ID);
     const shown = (proposal?.entries ?? []).map((entry) => entry.name);
     expect(shown.length).toBe(4);
-    expect(shown.slice(0, 2).every((name) => name.startsWith('Светильник'))).toBe(true);
+    // F27 (d): «не определено» по карточке базы без строк цен - «похожий» с причиной «категория»,
+    // а не unknown: все четыре в десятке, отличить их можно по причине.
+    const reasons = new Map(
+      (proposal?.entries ?? []).map((entry) => [entry.name, entry.verdict?.differs]),
+    );
+    expect(reasons.get('Неясно один')).toBe(CATEGORY_ONLY_DIFFERS);
+    expect(reasons.get('Светильник один')).not.toBe(CATEGORY_ONLY_DIFFERS);
     expect(shortlistHeaderLines(proposal!).join('\n')).toContain('Тех же нет');
     expect(built.sameShown).toBe(0);
   });

@@ -1,0 +1,19 @@
+--- src/application/agents/order-calc/build-shortlist.ts
++++ src/application/agents/order-calc/build-shortlist.ts
+@@ -10,6 +10,7 @@
+   regroupByLocation,
+ } from '../../../domain/shortlist-compare';
+ import {
++  CATEGORY_ONLY_DIFFERS,
+   VERDICT_WIDE_POOL,
+   applyCandidateVerdicts,
+   applyVerdictRun,
+@@ -119,6 +120,8 @@
+ /** F17: в первой десятке не «похожий» либо «похожий» только из интернета. */
+ function shownAmongSame(entry: ShortlistEntry): boolean {
+   if (entry.verdict?.verdict !== 'similar') return true;
++  // .84d (d): владелец - карточка базы с подтверждённой категорией выше интернет-похожих.
++  if (entry.verdict.differs === CATEGORY_ONLY_DIFFERS) return true;
+   return entry.sources.length > 0 && entry.sources.every((source) => source === 'web');
+ }
+ 

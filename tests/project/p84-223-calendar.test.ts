@@ -87,7 +87,14 @@ async function runCalendars() {
       reference: `https://${name.toLowerCase().replace(/\s+/gu, '-')}.test/kalendari`,
       score: 1,
       offerText: `${name}: квартальные календари на заказ, цена от ${DATE.length} руб`,
-      webPrices: [{ item: 'календари', amount: 100, currency: 'RUB', offer: `${name}: квартальные календари на заказ` }],
+      webPrices: [
+        {
+          item: 'календари',
+          amount: 100,
+          currency: 'RUB',
+          offer: `${name}: квартальные календари на заказ`,
+        },
+      ],
     })),
   } as never);
   await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);

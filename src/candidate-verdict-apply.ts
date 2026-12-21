@@ -369,14 +369,20 @@ export function applyVerdictRun(
     // причиной (а не «не определено»), чтобы карточка не уходила под интернет-«похожих».
     const hasPost = (entry.offerText ?? '').trim() !== '';
     let unconfirmedHere = false;
-    // Карточка базы дошла до оценки по категории (поиск по базе и проверка соответствия), поэтому
-    // ответ модели «тот же» или «не определено» (не сбой) без строки товара - это категория.
-    const fromBase = entry.sources.includes('knowledge');
-    const confirmedOnly = (verdict: CandidateVerdict, onRow: boolean): CandidateVerdict => {
+    // Карточка базы без строки товара дошла до оценки по категории (поиск по базе и проверка
+    // соответствия, строк цен нет вовсе): ответ модели «не определено» (не сбой) - это категория.
+    const fromBase =
+      entry.sources.includes('knowledge') &&
+      SAMPLE_KINDS.every((kind) => (entry[kind] ?? []).length === 0);
+    const confirmedOnly = (
+      verdict: CandidateVerdict,
+      onRow: boolean,
+      cardOnly = false,
+    ): CandidateVerdict => {
       if (onRow || hasPost) return verdict;
       const categoryOnly =
         verdict.verdict === 'same' ||
-        (verdict.verdict === 'unknown' && verdict.source !== 'failure' && fromBase);
+        (cardOnly && fromBase && verdict.verdict === 'unknown' && verdict.source !== 'failure');
       if (!categoryOnly) return verdict;
       unconfirmedHere = true;
       return { ...verdict, verdict: 'similar', differs: CATEGORY_ONLY_DIFFERS };
@@ -417,7 +423,7 @@ export function applyVerdictRun(
         ? []
         : own.flatMap((text) => {
             const verdict = verdictOf(index, text, entry);
-            return verdict === undefined ? [] : [confirmedOnly(verdict, false)];
+            return verdict === undefined ? [] : [confirmedOnly(verdict, false, true)];
           }),
     );
     const own = bestOf(rowVerdicts.length > 0 ? rowVerdicts : cardVerdicts);
