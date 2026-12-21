@@ -18,6 +18,8 @@ function entry(id: string, patch: Partial<ShortlistEntry> = {}): ShortlistEntry 
     sources: ['knowledge'],
     score: 1,
     references: [],
+    // .83: вердикт модели «тот же»; без вердикта строка - «не определено» (E10).
+    verdict: { verdict: 'same', source: 'batch', traits: [] },
     ...patch,
   } as ShortlistEntry;
 }
@@ -68,14 +70,11 @@ describe('R33: правило порядка в шапке', () => {
   });
 
   test('причина называет, почему строка ниже: расходится или не проверено', () => {
-    const exact = entry('exact', { prices: [sample()], accuracy: 0, accuracyByGoods: 0 });
-    const conflict = entry('conflict', {
-      prices: [sample()],
-      accuracy: 2,
-      accuracyByGoods: 2,
-      accuracyGap: 0.1,
-    });
-    const unknown = entry('unknown', { prices: [sample()], accuracy: 1, accuracyByGoods: 1 });
+    const verdictWith = (state: 'confirmed' | 'contradicts' | 'absent') =>
+      ({ verdict: 'same', source: 'batch', traits: [{ trait: 'цвет', state }] }) as const;
+    const exact = entry('exact', { prices: [sample()], verdict: verdictWith('confirmed') });
+    const conflict = entry('conflict', { prices: [sample()], verdict: verdictWith('contradicts') });
+    const unknown = entry('unknown', { prices: [sample()], verdict: verdictWith('absent') });
     const [a, b, c] = withShortlistReasons([exact, conflict, unknown], 1, false).map(
       (row) => row.reason ?? '',
     );

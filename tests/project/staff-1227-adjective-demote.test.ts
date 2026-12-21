@@ -78,16 +78,16 @@ describe('ярус: цены только по прилагательному - 
   const entry = (id: string, patch: Partial<ShortlistEntry>): ShortlistEntry =>
     ({ supplierId: id, name: id, sources: ['knowledge'], score: 1, ...patch }) as ShortlistEntry;
 
-  test('selectByTiers: после «похожего» и пустой карточки', () => {
+  test('selectByTiers: ярус только про цену, слова «прилагательное» ярус не меняют (.83)', () => {
     const weak = entry('weak', { prices: [weakPrice] });
     const similar = entry('similar', {
       prices: [{ item: 'x', amount: 5, currency: 'RUB', approximate: true } as never],
     });
     const group = entry('group', { cardGroup: '«g»: брелоки' });
-    expect(shortlistTierOf(weak)).toBeLessThan(shortlistTierOf(group));
+    expect(shortlistTierOf(weak)).toBe(SHORTLIST_TIERS.approximate);
+    expect(shortlistTierOf(group)).toBe(SHORTLIST_TIERS.none);
     const picked = selectByTiers([weak, similar, group], 10).required.map((e) => e.supplierId);
-    expect(picked).toEqual(['similar', 'group', 'weak']);
-    expect(shortlistTierOf(weak)).not.toBe(SHORTLIST_TIERS.approximate);
+    expect(picked).toEqual(['weak', 'similar', 'group']);
   });
 });
 

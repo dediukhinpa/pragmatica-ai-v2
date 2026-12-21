@@ -4,23 +4,14 @@
  * сайтом), идут первыми из всех источников; у остальных - честная пометка «другой город: X» или
  * «город не подтверждён». Справочник мест общий с поиском кандидатов (`ru-places`).
  */
-import {
-  accuracyKeyOf,
-  capPrecisionKey,
-  FIT_BANDS,
-  fitBandOf,
-  PRECISION_BANDS,
-  precisionBandOf,
-  SHORTLIST_TIERS,
-  shortlistTierOf,
-} from './kit/domain/shortlist-compare';
+import { accuracyKeyOf, isSubjectByVerdict } from './kit/domain/shortlist-compare';
 import {
   supplierKindGroupOf,
   type RequestSupplyKind,
   type RequestSupplyKindBasis,
 } from './kit/domain/request-supply-kind';
 import type { SupplierKind } from './kit/domain/supplier-card-full';
-import { fileOriginRank, type ShortlistEntry } from './kit/domain/shortlist';
+import { fileOriginRank, type ShortlistEntry, type ShortlistVerdict } from './kit/domain/shortlist';
 import {
   cityMentions,
   parsePlaceRequest,
@@ -283,28 +274,21 @@ export function entryPlaceVerdict(entry: EntryPlaceFacts, target: PlaceTarget): 
 /** Строка шорт-листа, которую можно отнести к локации. */
 type PlaceEntry = EntryPlaceFacts & {
   locationGroup?: string | undefined;
-  /** Признаки пригодности товара: город сортирует только внутри одной полосы пригодности. */
-  accuracy?: number | undefined;
-  accuracyGap?: number | undefined;
-  definitionConfirmed?: boolean | undefined;
-  goodsUnchecked?: boolean | undefined;
+  /** Вердикт модели (.83): город сортирует только внутри одного ранга вердикта. */
+  verdict?: ShortlistVerdict | undefined;
   /** Файл-раздел без известного поставщика (R18): после города, вида и источника. */
   fileOrigin?: ShortlistEntry['fileOrigin'] | undefined;
   kinds?: readonly SupplierKind[] | undefined;
-  /** Ярус по цене и категории: у строк шорт-листа есть, у голых фактов места - нет. */
+  /** Источники: у строк шорт-листа есть, у голых фактов места - нет. */
   sources?: ShortlistEntry['sources'] | undefined;
-  prices?: ShortlistEntry['prices'] | undefined;
-  webPrice?: ShortlistEntry['webPrice'] | undefined;
-  webPrices?: ShortlistEntry['webPrices'] | undefined;
-  categoryConfirmed?: true | undefined;
-  cardGroup?: string | undefined;
 };
 
-/** Полоса пригодности товара строки; нет цен и источника (голые факты места) - «похожее». */
-function goodsBandOf(entry: PlaceEntry): number {
-  return entry.sources === undefined
-    ? FIT_BANDS.similar
-    : fitBandOf({ ...entry, sources: entry.sources });
+/**
+ * Подходит по предмету (R16): вердикт модели `same` или `similar` (ранг 0-3). Голые факты места
+ * (нет источников) о товаре не говорят: в счёт города идут, как и прежде.
+ */
+export function suitableBySubject(entry: PlaceEntry): boolean {
+  return entry.sources === undefined || isSubjectByVerdict(entry);
 }
 
 /** Вид запроса и кто его решил: от этого зависит, что важнее - вид поставщика или город. */
@@ -319,24 +303,10 @@ export interface PlaceKindWish {
  * сортирует среди подходящих - чужой товар из нужного города не стоит выше точного товара из
  * другого города.
  */
-function placeBandOf(entry: PlaceEntry, wish?: PlaceKindWish | undefined): number[] {
-  // D17: вид, названный сотрудником, входит в точность: заведомо другой вид не выше полосы 1.
-  const key =
-    kindSaidByEmployee(wish) && kindConflict(entry, wish) === 1
-      ? capPrecisionKey(accuracyKeyOf(entry), PRECISION_BANDS.similar)
-      : accuracyKeyOf(entry);
-  return [key, goodsBandOf(entry), entry.goodsUnchecked === true ? 1 : 0];
-}
-
-/**
- * Подходит по предмету: товар подтверждён как тот же (полоса точного), а не найден по группе, по
- * прилагательному или случайному слову. Вид поставщика не в счёт: «склад» при просьбе найти
- * изготовителя снижает полосу точности (D17), но предмет у него тот же.
- */
-function suitableBySubject(entry: PlaceEntry): boolean {
-  if (entry.sources === undefined) return false;
-  if (goodsBandOf(entry) === FIT_BANDS.weakSubject) return false;
-  return precisionBandOf(entry) === PRECISION_BANDS.exact;
+function placeBandOf(entry: PlaceEntry): number[] {
+  // Ключ точности - ранг вердикта модели (.83, E1): `same`, `similar`, противоречие, не
+  // определено. Вид (R12) - третий ключ, после города: `keys` в `arrangeByRequiredPlace`.
+  return [accuracyKeyOf(entry)];
 }
 
 /** Сравнение полос пригодности по элементам. */
@@ -389,10 +359,10 @@ export function arrangeByRequiredPlace<T extends PlaceEntry>(
 ): Array<WithPlaceNote<T>> {
   const marked = entries.map((entry, index) => {
     const verdict = entryPlaceVerdict(entry, required.target);
-    // R16: город «подтверждён» только для подходящих по предмету; карточка, найденная лишь по
-    // товарной группе, в городе, но предмет не подтверждён - в счёт города не идёт.
+    // R16: город «подтверждён» только для подходящих по предмету (вердикт `same`/`similar`);
+    // строка в городе без такого вердикта - предмет не подтверждён, в счёт города не идёт.
     const withNote: WithPlaceNote<T> =
-      verdict.status === 'local' && goodsBandOf(entry) !== FIT_BANDS.groupOnly
+      verdict.status === 'local' && suitableBySubject(entry)
         ? { ...entry, locationGroup: entry.locationGroup ?? required.target.label }
         : {
             ...withoutLocation(entry),
@@ -401,12 +371,12 @@ export function arrangeByRequiredPlace<T extends PlaceEntry>(
     const conflict = kindConflict(entry, wish);
     return {
       entry: withNote,
-      // R16: сначала подходящие по предмету из названного города, затем остальные; внутри групп -
-      // прежняя полоса (D17, D30). Известное расхождение по названному критерию - последним.
+      // E1: первый ключ - ранг вердикта (тот же, похожий, противоречие, не определено); город
+      // (R16) и вид - следующие. Противоречие и «не определено» ранги 3-4 и так последние.
       band: [
-        precisionBandOf(entry) >= PRECISION_BANDS.conflict ? 1 : 0,
+        ...placeBandOf(entry),
+        // R16: при равном ранге сначала подходящие по предмету из названного города.
         verdict.status === 'local' && suitableBySubject(entry) ? 0 : 1,
-        ...placeBandOf(entry, wish),
       ],
       // Вид решён словами сотрудника: сначала подошедшие и по виду, и по городу, затем вид,
       // затем город. Вид по умолчанию или от модели: город важнее вида.
@@ -427,12 +397,12 @@ export function confirmedCount(
   entries: readonly EntryPlaceFacts[],
   required: RequiredPlace,
 ): number {
-  // Карточка, найденная лишь по товарной группе, предмета заявки не подтверждает: «в городе» она
-  // не считается (приёмка .82, D2).
+  // Строка без вердикта `same`/`similar` предмета заявки не подтверждает: «в городе» она не
+  // считается (приёмка .82, D2; .83, E1).
   return entries.filter(
     (entry) =>
       entryPlaceVerdict(entry, required.target).status === 'local' &&
-      goodsBandOf(entry) !== FIT_BANDS.groupOnly,
+      suitableBySubject(entry as PlaceEntry),
   ).length;
 }
 
@@ -540,7 +510,7 @@ export interface CitySplit<T> {
   local: T[];
   /** Город узнан и он другой. */
   other: T[];
-  /** Город не подтверждён (не указан, одноимённый) или в городе только по группе. */
+  /** Город не подтверждён (не указан, одноимённый). */
   unknown: T[];
 }
 
@@ -557,7 +527,9 @@ export function splitByRequiredCity<T extends EntryPlaceFacts & PlaceEntry>(
   const split: CitySplit<T> = { local: [], other: [], unknown: [] };
   for (const entry of entries) {
     const verdict = entryPlaceVerdict(entry, required.target);
-    if (verdict.status === 'local' && goodsBandOf(entry) !== FIT_BANDS.groupOnly) {
+    // Жёсткое условие города стоит ДО оценки модели (E1): вердикта у строки ещё нет, товар
+    // здесь не судится - только место.
+    if (verdict.status === 'local') {
       split.local.push(entry);
     } else if (verdict.status === 'other') split.other.push(entry);
     else split.unknown.push(entry);
@@ -573,7 +545,7 @@ export function otherPlacesLine(hidden: { other: number; unknown: number }): str
   const parts: string[] = [];
   if (hidden.other > 0) parts.push(`в других городах есть ещё ${hidden.other}`);
   if (hidden.unknown > 0) {
-    parts.push(`ещё ${hidden.unknown} - город не подтверждён или товар не подтверждён`);
+    parts.push(`ещё ${hidden.unknown} - город не подтверждён`);
   }
   if (parts.length === 0) return undefined;
   return `${parts.join('; ')}, напишите «покажи другие города».`;
@@ -600,27 +572,20 @@ function localEntry(entry: NotedEntry): boolean {
   return entry.locationGroup !== undefined && entry.placeNote === undefined;
 }
 
-/**
- * Известно ли, что товар строки только похожий: есть цены без точного совпадения, цены лишь по
- * прилагательному или находка по товарной группе. Записи без данных о товаре (нет цен, категория
- * не подтверждена, группы нет) - неизвестно: бот не вправе называть их «похожими».
- */
+/** Модель назвала товар строки только похожим (вердикт `similar`, ранг 2). */
 function knownSimilar(entry: NotedEntry): boolean {
-  if (entry.sources === undefined) return false;
-  const tier = shortlistTierOf({ ...entry, sources: entry.sources });
-  if (tier === SHORTLIST_TIERS.approximate || tier === SHORTLIST_TIERS.weakSubject) return true;
-  return tier === SHORTLIST_TIERS.none && entry.cardGroup !== undefined;
+  return entry.sources !== undefined && entry.verdict?.verdict === 'similar';
 }
 
 /**
- * Что сказать первой строкой о городе: `none` - подтверждённых в городе нет, `similar` - есть, и
- * про все из них известно, что товар похожий, `exact` - иначе (точный товар есть или данных о
- * товаре нет: прежнее поведение, строки нет).
+ * Что сказать первой строкой о городе: `none` - подходящих по вердикту (ранг 0-3) в городе нет,
+ * `similar` - есть, и про все из них модель сказала «похожий», `exact` - иначе (тот же товар
+ * есть: строки нет). R16 решает вердикт, а не слова.
  */
 export function placeVerdictLine(
   entries: readonly NotedEntry[],
 ): 'none' | 'similar' | 'exact' {
-  const local = entries.filter(localEntry);
+  const local = entries.filter((entry) => localEntry(entry) && suitableBySubject(entry));
   if (local.length === 0) return 'none';
   return local.every(knownSimilar) ? 'similar' : 'exact';
 }

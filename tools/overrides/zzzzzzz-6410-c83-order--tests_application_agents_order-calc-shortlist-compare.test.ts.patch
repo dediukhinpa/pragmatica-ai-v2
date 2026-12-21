@@ -1,0 +1,25 @@
+--- tests/application/agents/order-calc-shortlist-compare.test.ts
++++ tests/application/agents/order-calc-shortlist-compare.test.ts
+@@ -227,7 +227,7 @@
+     const withReason = entryLines({ ...base, rankReason: 'точный товар, цена ниже' }, 0);
+     expect(withReason.join('\n')).not.toContain('цена ниже');
+     expect(withReason).toEqual(entryLines(base, 0));
+-    expect(withReason.join('\n')).toContain('Почему в списке: Найден в базе по товару заявки');
++    expect(withReason.join('\n')).toContain('Почему в списке: Найден в базе');
+   });
+ });
+ 
+@@ -268,10 +268,12 @@
+       entryOf('сайт-точный', 0, ['web']),
+     ];
+     const outcome = await orderShortlistPool(deps, rest, 10, undefined);
++    // .83: у «точной» строки нет вердикта «тот же» (оценка модели подключается отдельно), поэтому
++    // равны все; порядок - источник: база раньше сайта (E1, ключ 4), внутри источника - как в пуле.
+     expect(outcome.entries.map((item) => item.supplierId)).toEqual([
+-      'сайт-точный',
+       'база-неясный',
+       'сайт-неясный',
++      'сайт-точный',
+     ]);
+   });
+ });

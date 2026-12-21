@@ -1,6 +1,18 @@
 import type { MarketPriceSample } from './market-price';
 import { REQUEST_ITEM_REQUIREMENTS_MAX_CHARS } from './models';
-import { fileOriginRank, shownPricesOf, webPricesOf, type ShortlistEntry } from './shortlist';
+import {
+  VERDICT_RANK_CONFIRMED,
+  VERDICT_RANK_CONTRADICTS,
+  VERDICT_RANK_SAME_UNSURE,
+  VERDICT_RANK_SIMILAR,
+  fileOriginRank,
+  isShownVerdict,
+  shownPricesOf,
+  verdictRankOf,
+  webPricesOf,
+  type ShortlistEntry,
+  type ShortlistVerdict,
+} from './shortlist';
 import { groupByLocation, prioritizeByLocation } from './shortlist-location';
 import {
   SUPPLIER_KIND_GROUPS,
@@ -310,122 +322,63 @@ export function sourceRankOf(entry: Pick<ShortlistEntry, 'sources'>): SourceRank
   return entry.sources.includes('telegram') ? SOURCE_RANKS.channel : SOURCE_RANKS.web;
 }
 
-/** Ранг точности «что-то неизвестно»: его получает находка, у которой оценки точности нет. */
-const ACCURACY_UNKNOWN_RANK = 1;
-/** Ранг точности «конфликт с критериями запроса». */
-const ACCURACY_CONFLICT_RANK = 2;
-/** Шаг полосы расхождения объёма (доля нужного): 5 % и менее - одна полоса. */
-const ACCURACY_GAP_STEP = 0.05;
-/** Число полос расхождения; дальше все находки в одной (самой дальней) полосе. */
-const ACCURACY_GAP_BANDS = 20;
-
-/** Вес полосы точности в ключе: тонкий ключ (ранг и расхождение) всегда меньше шага. */
+/** Вес полосы точности в ключе: тонкий ключ (внутри полосы) всегда меньше шага. */
 export const PRECISION_BAND_STEP = 1000;
 /**
- * Полосы точности (D17, D30): подтверждённое точное, подтверждённое похожее, непроверенное, а
- * последней - известное расхождение по названному критерию (жёлтая вместо чёрной, 500 мл вместо
- * 700): оно ниже «критерий не указан», при любой цене и виде поставщика.
+ * Полосы точности (D17, D30), считаются ТОЛЬКО по вердикту модели (.83, E1): подтверждённое
+ * тот же, тот же или похожий без противоречий (`similar`; `unchecked` остался для подписей),
+ * противоречие названному признаку (`conflict`), модель не смогла определить (`unknown`).
  */
-export const PRECISION_BANDS = { exact: 0, similar: 1, unchecked: 2, conflict: 3 } as const;
+export const PRECISION_BANDS = {
+  exact: 0,
+  similar: 1,
+  unchecked: 2,
+  conflict: 3,
+  unknown: 4,
+} as const;
 
-/** Поля строки, по которым считается полоса точности (у голых фактов места их нет). */
-type PrecisionFields = {
-  accuracy?: number | undefined;
-  accuracyByGoods?: number | undefined;
-  sources?: ShortlistEntry['sources'] | undefined;
-  prices?: ShortlistEntry['prices'] | undefined;
-  webPrice?: ShortlistEntry['webPrice'] | undefined;
-  webPrices?: ShortlistEntry['webPrices'] | undefined;
-  categoryConfirmed?: true | undefined;
-  cardGroup?: string | undefined;
-  goodsUnchecked?: boolean | undefined;
-  siteProof?: ShortlistEntry['siteProof'] | undefined;
-};
+/** Поле строки, по которому считается полоса точности (у голых фактов места его нет). */
+type PrecisionFields = { verdict?: ShortlistVerdict | undefined };
+
+/** Строку можно показывать: не `foreign` либо её назвал сам сотрудник (E10). */
+export function isShownByVerdict(
+  entry: PrecisionFields & { namedByManager?: true | undefined },
+): boolean {
+  return entry.namedByManager === true || isShownVerdict(entry);
+}
+
+/** Подходит по предмету (R16): ранг 0-3, то есть `same` или `similar`. */
+export function isSubjectByVerdict(entry: PrecisionFields): boolean {
+  return verdictRankOf(entry) <= VERDICT_RANK_CONTRADICTS;
+}
 
 /**
- * Полоса точности (D17, ключ 1): 0 - предмет подтверждён и подтверждены все названные критерии
- * товара (критериев нет - достаточно точной цены или точной категории); 1 - предмет подтверждён,
- * но критерий расходится либо предмет лишь «похожий» (прилагательное, та же основа); 2 -
- * не проверенное: карточка по группе или случайному слову, товары не проверены, критерий
- * неизвестен. Город и вид полосу не меняют (город - ключ 2, вид - ключ 3).
+ * Полоса точности (D17, ключ 1) по рангу вердикта: 0 - тот же, признаки подтверждены; 1 - тот
+ * же с неуказанным признаком или похожий; 3 - противоречие названному признаку; 4 - модель не
+ * смогла определить. Город и вид полосу не меняют (город - ключ 2, вид - ключ 3).
  */
 export function precisionBandOf(entry: PrecisionFields): number {
-  const own = ownPrecisionBandOf(entry);
-  // Проверка сайта (D22) только повышает: «товар есть на сайте» - полоса 0, «похожий» - 1.
-  if (entry.siteProof === 'exact') return PRECISION_BANDS.exact;
-  if (entry.siteProof === 'similar') return Math.min(own, PRECISION_BANDS.similar);
-  return own;
-}
-
-function ownPrecisionBandOf(entry: PrecisionFields): number {
-  const sources = entry.sources;
-  if (sources === undefined) return PRECISION_BANDS.exact;
-  if (entry.goodsUnchecked === true) return PRECISION_BANDS.unchecked;
-  const tier = shortlistTierOf({ ...entry, sources });
-  const rank = entry.accuracyByGoods ?? entry.accuracy;
-  const subjectExact =
-    tier === SHORTLIST_TIERS.baseExact ||
-    tier === SHORTLIST_TIERS.webExact ||
-    tier === SHORTLIST_TIERS.categoryOnly;
-  // Цена с пометкой «похожий товар» (оценка модели `analog`) ярус «точной» даёт, но предмет
-  // не подтверждает: если точных цен нет, строка в полосе «похожее», а не «точное».
-  const onlyAnalogPrices =
-    (tier === SHORTLIST_TIERS.baseExact || tier === SHORTLIST_TIERS.webExact) &&
-    ![...(isWebOnlyEntry({ sources }) ? [] : (entry.prices ?? [])), ...webPricesOf(entry)].some(
-      (price) => price.approximate !== true && price.similar !== true,
-    );
-  const subjectSimilar =
-    tier === SHORTLIST_TIERS.approximate ||
-    tier === SHORTLIST_TIERS.weakSubject ||
-    onlyAnalogPrices;
-  // Сайт, который делает именно это (интернет-строка без цен, категория подтверждена).
-  const webCategory = isWebOnlyEntry({ sources }) && entry.categoryConfirmed === true;
-  if (!subjectExact && !subjectSimilar && !webCategory) return PRECISION_BANDS.unchecked;
-  if (rank !== undefined && rank >= ACCURACY_CONFLICT_RANK) return PRECISION_BANDS.conflict;
-  if (rank === ACCURACY_UNKNOWN_RANK) return PRECISION_BANDS.unchecked;
-  return subjectSimilar ? PRECISION_BANDS.similar : PRECISION_BANDS.exact;
+  const rank = verdictRankOf(entry);
+  if (rank === VERDICT_RANK_CONFIRMED) return PRECISION_BANDS.exact;
+  if (rank === VERDICT_RANK_SAME_UNSURE || rank === VERDICT_RANK_SIMILAR) {
+    return PRECISION_BANDS.similar;
+  }
+  return rank === VERDICT_RANK_CONTRADICTS ? PRECISION_BANDS.conflict : PRECISION_BANDS.unknown;
 }
 
 /**
- * Первый ключ порядка шорт-листа (D5, 19.12; D17, 20.12): полоса точности, внутри неё - точность
- * по критериям запроса. Меньше - точнее. Конфликт объёма делится на полосы по расхождению:
- * ближайший объём выше дальнего. Находки без оценки (критериев в запросе нет) равны между собой.
+ * Первый ключ порядка шорт-листа (D5, 19.12; D17, 20.12; .83, E1): полоса по вердикту, внутри
+ * неё «тот же» выше «похожего». Меньше - точнее.
  */
-export function accuracyKeyOf(
-  entry: PrecisionFields & {
-    accuracyGap?: number | undefined;
-    definitionConfirmed?: boolean | undefined;
-  },
-): number {
-  return precisionBandOf(entry) * PRECISION_BAND_STEP + fineAccuracyKeyOf(entry);
+export function accuracyKeyOf(entry: PrecisionFields): number {
+  const fine = verdictRankOf(entry) === VERDICT_RANK_SIMILAR ? 1 : 0;
+  return precisionBandOf(entry) * PRECISION_BAND_STEP + fine;
 }
 
 /** Минимальная полоса точности ключа: вид не тот не даёт полосы выше `band` (D17). */
 export function capPrecisionKey(key: number, band: number): number {
   // Поднятый в более низкую полосу встаёт в её конец: тонкий ключ родной полосы к нему не относится.
   return key < band * PRECISION_BAND_STEP ? (band + 1) * PRECISION_BAND_STEP - 1 : key;
-}
-
-/** Тонкий ключ точности внутри полосы: ранг по критериям и расхождение объёма. */
-function fineAccuracyKeyOf(entry: {
-  accuracy?: number | undefined;
-  accuracyGap?: number | undefined;
-  accuracyByGoods?: number | undefined;
-  definitionConfirmed?: boolean | undefined;
-}): number {
-  // Город в порядок отбора не входит: он сортирует внутри полосы пригодности (D2).
-  const rank = entry.accuracyByGoods ?? entry.accuracy ?? ACCURACY_UNKNOWN_RANK;
-  // Подтверждены предмет и редкое определение позиции (D12): место сразу после «точно по всем
-  // критериям» (ключ 0) и перед «неизвестно». Строка с ценой, где критерии подтверждены точно,
-  // остаётся выше; конфликт и прежний порядок без этого признака не меняются.
-  if (entry.definitionConfirmed === true && rank === ACCURACY_UNKNOWN_RANK) {
-    return ACCURACY_UNKNOWN_RANK * (ACCURACY_GAP_BANDS + 1) - 1;
-  }
-  const band =
-    rank >= ACCURACY_CONFLICT_RANK && entry.accuracyGap !== undefined
-      ? Math.min(Math.floor(entry.accuracyGap / ACCURACY_GAP_STEP), ACCURACY_GAP_BANDS)
-      : 0;
-  return rank * (ACCURACY_GAP_BANDS + 1) + band;
 }
 
 /** Ключи точности строк по возрастанию, без повторов. */
@@ -486,46 +439,22 @@ export function shortlistTierOf(
   const web = webPricesOf(entry);
   if (!isWebOnlyEntry(entry) && base.some(isTierExact)) return SHORTLIST_TIERS.baseExact;
   if (web.some(isTierExact)) return SHORTLIST_TIERS.webExact;
-  // Точной цены нет, но категория поставщика называет предмет: выше случайного слова в строке.
-  if (entry.categoryConfirmed === true && !isWebOnlyEntry(entry)) return SHORTLIST_TIERS.categoryOnly;
-  const all = [...(isWebOnlyEntry(entry) ? [] : base), ...web];
-  if (all.length > 0 && all.every((price) => price.gradeReason?.includes(ADJECTIVE_SUBJECT_MARK))) {
-    return SHORTLIST_TIERS.weakSubject;
-  }
+  // .83: предмет решает вердикт модели (ранг), ярус - только про цену. Категория карточки и
+  // слова цены («только прилагательное») «подтвердить предмет» больше не могут.
   return base.length + web.length > 0 ? SHORTLIST_TIERS.approximate : SHORTLIST_TIERS.none;
 }
 
 /**
- * Полосы пригодности товара (меньше - выше): точный товар с ценой, точная категория карточки,
- * похожее, карточка только по товарной группе, цены лишь по прилагательному вместо предмета.
- * Полоса - главный ключ отбора и показа: вид и город сортируют внутри неё, а не поверх
- * (приёмка .82, D2).
+ * Полосы пригодности товара. С .83 предмет решает вердикт модели (ключ `accuracyKeyOf`), поэтому
+ * полоса одна: категория карточки, находка по группе и слова цены порядок по предмету не задают.
+ * Цена и ярус идут после города, вида и источника (E1, ключ 5).
  */
-export const FIT_BANDS = {
-  exactPrice: 0,
-  exactCategory: 1,
-  similar: 2,
-  groupOnly: 3,
-  weakSubject: 4,
-} as const;
+export const FIT_BANDS = { exactPrice: 0 } as const;
 export const FIT_BAND_ORDER: readonly number[] = Object.values(FIT_BANDS);
 
-/** Полоса пригодности кандидата по его ценам, категории и находке по группе. */
-export function fitBandOf(
-  entry: Pick<
-    ShortlistEntry,
-    'sources' | 'prices' | 'webPrice' | 'webPrices' | 'categoryConfirmed' | 'cardGroup'
-  >,
-): number {
-  const tier = shortlistTierOf(entry);
-  if (tier === SHORTLIST_TIERS.baseExact || tier === SHORTLIST_TIERS.webExact) {
-    return FIT_BANDS.exactPrice;
-  }
-  if (tier === SHORTLIST_TIERS.categoryOnly) return FIT_BANDS.exactCategory;
-  if (tier === SHORTLIST_TIERS.weakSubject) return FIT_BANDS.weakSubject;
-  return entry.cardGroup !== undefined && tier === SHORTLIST_TIERS.none
-    ? FIT_BANDS.groupOnly
-    : FIT_BANDS.similar;
+/** Полоса пригодности кандидата: единственная (см. `FIT_BANDS`). */
+export function fitBandOf(_entry?: unknown): number {
+  return FIT_BANDS.exactPrice;
 }
 
 /**
@@ -711,6 +640,8 @@ export function planShortlist(
   supplyKind?: RequestSupplyKind | undefined,
 ): ShortlistPlan {
   const checked = byRule.filter((entry) => entry.goodsUnchecked !== true);
+  // `unknown` (ключ полосы 4000) идёт в последней корзине и занимает только места, которых не
+  // хватило рангам 0-3 (E1); `foreign` в план не входит (`orderShortlistByRule`).
   const keys = accuracyKeysOf(checked);
   if (keys.length <= 1) return planOneAccuracy(byRule, limit, locations, poolSize, supplyKind);
   // Подозрительные «цены от» судятся по всему пулу, а не по корзине.
@@ -892,7 +823,8 @@ export function orderShortlistByRule(
   poolSize: number = SHORTLIST_COMPARE_POOL,
   supplyKind?: RequestSupplyKind | undefined,
 ): ShortlistEntry[] {
-  const byRule = compareByCriteria(pool);
+  // `foreign` не показывается и не считается (E1): отсев до плана, как и в слиянии пула.
+  const byRule = compareByCriteria(pool.filter(isShownByVerdict));
   const plan = planShortlist(byRule, limit, locations, poolSize, supplyKind);
   return arrangeShortlist(plan, byRule, limit, locations);
 }

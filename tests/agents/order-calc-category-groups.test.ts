@@ -70,12 +70,14 @@ describe('поиск по базе: позиция - товарная групп
     expect(laser?.cardGroup).toBe('«персонализация»: гравировка');
     expect(logo?.cardGroup).toBeUndefined();
     if (laser === undefined || logo === undefined) throw new Error('нет строк шорт-листа');
-    expect(shortlistReasonText(laser, true)).toContain(
-      'Найден в базе по товарной группе «персонализация»: гравировка.',
-    );
-    expect(shortlistReasonText(logo, true)).toContain(
-      'Найден в базе по категории товара, цены нет - уточните цену.',
-    );
+    // .83: причина не называет группу или категорию (флаги правил): откуда найден и что
+    // сказала модель. Вердикта в этом сценарии нет - «не определено».
+    for (const row of [laser, logo]) {
+      const text = shortlistReasonText(row, true);
+      expect(text).toContain('Найден в базе, цены нет - уточните цену.');
+      expect(text).not.toContain('группе');
+      expect(text.toLowerCase()).toContain('модель не смогла определить');
+    }
   });
 
   test('«Персонализация обуви» не расширяется: гравёр не находится', async () => {
