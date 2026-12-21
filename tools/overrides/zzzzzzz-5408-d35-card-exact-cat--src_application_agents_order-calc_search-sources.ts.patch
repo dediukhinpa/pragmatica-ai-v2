@@ -1,0 +1,14 @@
+--- src/application/agents/order-calc/search-sources.ts
++++ src/application/agents/order-calc/search-sources.ts
+@@ -2093,7 +2093,10 @@
+             ...(unverifiedIds.has(supplierId) ||
+             // D35: слово узкой группы («подвесы») многозначно, а категории группу не называют:
+             // это не подтверждение предмета и не «найден по товару заявки».
+-            (group === undefined && cardDomainDoubtful(queries, card.supplies.categories))
++            // Категория, названная предметом позиции («обвесы»), - прежняя точная категория.
++            (group === undefined &&
++              !categoryConfirmedEverywhere(supplierId) &&
++              cardDomainDoubtful(queries, card.supplies.categories))
+               ? { goodsUnchecked: true as const }
+               : {}),
+           });

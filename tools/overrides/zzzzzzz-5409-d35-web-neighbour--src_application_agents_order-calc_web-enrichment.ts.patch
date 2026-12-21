@@ -1,0 +1,19 @@
+--- src/application/agents/order-calc/web-enrichment.ts
++++ src/application/agents/order-calc/web-enrichment.ts
+@@ -208,10 +208,14 @@
+     // сувенира или нанесения - омоним («подвесное кашпо», «подвески» из фурнитуры). Это не
+     // «похожий», а чужой товар: ни цены, ни строки. Окружающий текст страницы признаком служит,
+     // только когда предмет назван точно: у близкого слова он общий для всего сайта.
+-    // Название вообще без слова предмета («Амулет») омонимом не бывает: оно остаётся похожим.
++    // Название вообще без слова предмета ни одной позиции («Амулет») омонимом не бывает: оно
++    // остаётся похожим.
++    const wordOfSomePosition =
++      offer !== undefined &&
++      positions.some((position) => rowSubjectOf(position, offer).kind !== 'unrelated');
+     if (
+       offer !== undefined &&
+-      own?.kind !== 'unrelated' &&
++      wordOfSomePosition &&
+       domainEvidenceMissing(item, offer, own?.kind === 'same' ? pageTexts.join(' ') : '')
+     ) {
+       domainDropped = true;

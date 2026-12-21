@@ -110,9 +110,9 @@ describe('B: первая строка, когда в городе только 
   test('в городе только найденное по группе - строка есть', () => {
     expect(header([entry({ cardGroup: 'брелоки' })])).toContain(SIMILAR_LINE);
   });
-  test('данных о товаре нет - бот не называет запись похожей: строки нет', () => {
-    expect(header([entry({})])).not.toContain('подходящих не нашли');
-    expect(header([entry({ cardGroup: 'брелоки' }), entry({})])).not.toContain('проверьте товар');
+  test('товар не подтверждён (R16, D35): подходящих по предмету нет - строка есть', () => {
+    expect(header([entry({})])).toContain(SIMILAR_LINE);
+    expect(header([entry({ cardGroup: 'брелоки' }), entry({})])).toContain(SIMILAR_LINE);
   });
   test('точный товар в городе есть - строки нет', () => {
     const text = header([entry({ categoryConfirmed: true })]);

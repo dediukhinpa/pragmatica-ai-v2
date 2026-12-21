@@ -70,6 +70,7 @@ import {
   noPlaceMatchText,
   otherPlacesLine,
   placeVerdictLine,
+  suitableBySubject,
 } from '../../shortlist-place';
 
 /**
@@ -332,15 +333,21 @@ export function noMakerInPlaceLines(proposal: ShortlistProposal): string[] {
     return [];
   }
   if (decision.basis !== 'rule' && decision.basis !== 'form') return [];
+  // Только подходящие по предмету строки города: у «товар не проверен» вид ничего не значит; если
+  // подходящих нет, об этом говорит первая строка R16 («подходящих не нашли»).
   const local = proposal.entries.filter(
-    (entry) => entry.locationGroup !== undefined && entry.namedByManager !== true,
+    (entry) =>
+      entry.locationGroup !== undefined &&
+      entry.namedByManager !== true &&
+      suitableBySubject(entry),
   );
   // Вид неизвестен хоть у одной - утверждать нечего: «не нашли» было бы догадкой.
   if (local.length === 0 || local.some((entry) => (entry.kinds ?? []).length === 0)) return [];
   const makes = (entry: Entry): boolean =>
     (entry.kinds ?? []).some((kind) => kind !== 'stock');
   if (local.some(makes)) return [];
-  return [`Изготовителей в ${where} не нашли: из подтверждённых в городе только склады.`];
+  // `where` уже с предлогом («в Екатеринбурге»).
+  return [`Изготовителей ${where} не нашли: из подтверждённых в городе только склады.`];
 }
 
 function noPlaceMatchLines(proposal: ShortlistProposal): string[] {

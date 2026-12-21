@@ -206,6 +206,7 @@ export function webPricesFields(
 ): Pick<SupplierCandidate, 'webPrice' | 'webPrices'> {
   const byKey = new Map(positions.map((name) => [itemKey(name), name]));
   const taken = new Set<string>();
+  let domainDropped = false;
   const prices = (facts.prices ?? []).flatMap((price) => {
     const item =
       (price.item === undefined ? undefined : byKey.get(itemKey(price.item))) ??
@@ -219,6 +220,23 @@ export function webPricesFields(
     // без предмета тем же товаром не делает.
     const offer = price.offer;
     const own = offer === undefined ? undefined : rowSubjectOf(item, offer);
+    // D35: узкая группа («подвесы», «обвесы»), а в названии нет ни члена группы, ни слова
+    // сувенира или нанесения - омоним («подвесное кашпо», «подвески» из фурнитуры). Это не
+    // «похожий», а чужой товар: ни цены, ни строки. Окружающий текст страницы признаком служит,
+    // только когда предмет назван точно: у близкого слова он общий для всего сайта.
+    // Название вообще без слова предмета ни одной позиции («Амулет») омонимом не бывает: оно
+    // остаётся похожим.
+    const wordOfSomePosition =
+      offer !== undefined &&
+      positions.some((position) => rowSubjectOf(position, offer).kind !== 'unrelated');
+    if (
+      offer !== undefined &&
+      wordOfSomePosition &&
+      domainEvidenceMissing(item, offer, own?.kind === 'same' ? pageTexts.join(' ') : '')
+    ) {
+      domainDropped = true;
+      return [];
+    }
     taken.add(item);
     // Позиция без предмета для сверки (общее слово) назвать «не названным» нечем: цена как была.
     // Модель уже назвала цену неточной (`approximate`): подпись «похожий» уже есть.
@@ -235,16 +253,6 @@ export function webPricesFields(
       (!positionHasSubject(item) ||
         price.approximate === true ||
         modelExact.has(exactOfferKey(price.item, offer)));
-    // R9: многозначное слово предмета («обвес» автомобиля, «подвес» для гипсокартона): без
-    // признаков области позиции в названии и на странице строка - не «тот же товар».
-    if (
-      offer !== undefined &&
-      own?.kind === 'same' &&
-      domainEvidenceMissing(item, offer, pageTexts.join(' '))
-    ) {
-      const gradeReason = 'область товара не подтверждена: признаков сувенира или нанесения нет';
-      return [{ ...price, item, approximate: true as const, similar: true as const, gradeReason }];
-    }
     if (offer !== undefined && own?.kind !== 'same' && !unnamed) {
       const other = positions
         .map((position) => rowSubjectOf(position, offer))
@@ -270,6 +278,8 @@ export function webPricesFields(
     return { ...rest, qualifier: 'from' as const, note };
   });
   if (checked.length > 0) return { webPrices: checked };
+  // Все цены списка сняты как омонимы (D35): одиночная цена без названия их не заменяет.
+  if (domainDropped) return {};
   return facts.price === undefined ? {} : { webPrice: facts.price };
 }
 

@@ -11,8 +11,6 @@ import {
   fitBandOf,
   PRECISION_BANDS,
   precisionBandOf,
-  SHORTLIST_TIERS,
-  shortlistTierOf,
 } from './kit/domain/shortlist-compare';
 import {
   supplierKindGroupOf,
@@ -333,7 +331,7 @@ function placeBandOf(entry: PlaceEntry, wish?: PlaceKindWish | undefined): numbe
  * прилагательному или случайному слову. Вид поставщика не в счёт: «склад» при просьбе найти
  * изготовителя снижает полосу точности (D17), но предмет у него тот же.
  */
-function suitableBySubject(entry: PlaceEntry): boolean {
+export function suitableBySubject(entry: PlaceEntry): boolean {
   if (entry.sources === undefined) return false;
   if (goodsBandOf(entry) === FIT_BANDS.weakSubject) return false;
   return precisionBandOf(entry) === PRECISION_BANDS.exact;
@@ -601,28 +599,22 @@ function localEntry(entry: NotedEntry): boolean {
 }
 
 /**
- * Известно ли, что товар строки только похожий: есть цены без точного совпадения, цены лишь по
- * прилагательному или находка по товарной группе. Записи без данных о товаре (нет цен, категория
- * не подтверждена, группы нет) - неизвестно: бот не вправе называть их «похожими».
- */
-function knownSimilar(entry: NotedEntry): boolean {
-  if (entry.sources === undefined) return false;
-  const tier = shortlistTierOf({ ...entry, sources: entry.sources });
-  if (tier === SHORTLIST_TIERS.approximate || tier === SHORTLIST_TIERS.weakSubject) return true;
-  return tier === SHORTLIST_TIERS.none && entry.cardGroup !== undefined;
-}
-
-/**
- * Что сказать первой строкой о городе: `none` - подтверждённых в городе нет, `similar` - есть, и
- * про все из них известно, что товар похожий, `exact` - иначе (точный товар есть или данных о
- * товаре нет: прежнее поведение, строки нет).
+ * Что сказать первой строкой о городе: `none` - подтверждённых в городе нет, `similar` - есть, но
+ * ни одного подходящего по предмету (похожее или товар не проверен), `exact` - подходящий есть
+ * или данных о товаре нет (прежнее поведение, строки нет).
  */
 export function placeVerdictLine(
   entries: readonly NotedEntry[],
 ): 'none' | 'similar' | 'exact' {
   const local = entries.filter(localEntry);
   if (local.length === 0) return 'none';
-  return local.every(knownSimilar) ? 'similar' : 'exact';
+  // R16: подходящий по предмету из города есть - строки нет. Записи без данных о товаре
+  // (старые, без источников) - прежнее поведение, строки нет.
+  if (local.some((entry) => entry.sources === undefined || suitableBySubject(entry))) {
+    return 'exact';
+  }
+  // Подходящих по предмету в городе нет: и «похожее», и «товар не проверен» - не подходящее.
+  return 'similar';
 }
 
 /** Отказ сотрудника от готового складского (критерий `madeToOrderOnly`) хотя бы у одной позиции. */

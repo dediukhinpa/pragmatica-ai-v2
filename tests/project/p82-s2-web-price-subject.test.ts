@@ -62,7 +62,7 @@ describe('webPricesFields: предмет не назван или назван 
   for (const [host, rows] of Object.entries(SITES)) {
     test(`${host}: ни одна цена не «тот же товар»`, () => {
       const { webPrices } = webPricesFields(facts(...rows), POSITIONS);
-      expect(webPrices).toHaveLength(2);
+      // D35: строки с близким словом без признака области («Подвеска») сняты совсем.
       for (const sample of webPrices ?? []) {
         expect(sample.similar).toBe(true);
         expect(sample.approximate).toBe(true);
@@ -71,11 +71,11 @@ describe('webPricesFields: предмет не назван или назван 
     });
   }
 
-  test('контроль: «Брелок-обвес» - тот же товар, «Подвеска» для подвесов - похожий', () => {
+  test('контроль: «Брелок-обвес» - тот же товар, «Подвеска» без признака области снята', () => {
     const { webPrices } = webPricesFields(facts(...CONTROL), POSITIONS);
     const byItem = new Map((webPrices ?? []).map((sample) => [sample.item, sample]));
     expect(byItem.get('обвесы')?.similar).toBeUndefined();
-    expect(byItem.get('подвесы')?.similar).toBe(true);
+    expect(byItem.has('подвесы')).toBe(false);
   });
 
   test('синоним не пропадает: «Худи» при «толстовки» остаётся в списке как похожий', () => {
@@ -86,12 +86,12 @@ describe('webPricesFields: предмет не назван или назван 
     expect(webPrices?.[0]?.similar).toBe(true);
   });
 
-  test('«Подвеска» близка одной позиции: «тот же» запрещён и по другой', () => {
+  test('«Подвеска» близка одной позиции и без признака области: снята и по другой', () => {
     const { webPrices } = webPricesFields(
       facts(price('обвесы', 'Подвеска «клык белый»', 59.85)),
       POSITIONS,
     );
-    expect(webPrices?.[0]?.similar).toBe(true);
+    expect(webPrices).toBeUndefined();
   });
 });
 
@@ -200,16 +200,16 @@ describe('вердикт модели по строке, когда предме
     );
   });
 
-  test('«Подвеска в авто» при exact:true остаётся похожим (близкое слово)', () => {
+  test('«Подвеска в авто» при exact:true без признака области снята (близкое слово)', () => {
     const row = price('подвесы', 'Подвеска в авто 2-х стороняя волк дерево с кисточкой', 193);
     const exact = verdicts([{ ...row, exact: true }]);
-    expect(webPricesFields(facts(row), POSITIONS, exact).webPrices?.[0]?.similar).toBe(true);
+    expect(webPricesFields(facts(row), POSITIONS, exact).webPrices).toBeUndefined();
   });
 
-  test('«Подвеска» при exact:true для соседней позиции - тоже похожий', () => {
+  test('«Подвеска» при exact:true для соседней позиции - тоже снята', () => {
     const row = price('обвесы', 'Подвеска «клык белый» металл 12 шт/упаковка', 59.85);
     const exact = verdicts([{ ...row, exact: true }]);
-    expect(webPricesFields(facts(row), POSITIONS, exact).webPrices?.[0]?.similar).toBe(true);
+    expect(webPricesFields(facts(row), POSITIONS, exact).webPrices).toBeUndefined();
   });
 });
 

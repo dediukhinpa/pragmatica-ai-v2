@@ -84,6 +84,7 @@ import { keepRelatedRows, kindVerdict, sharesProductWord } from '../../kit/domai
 import { runTelegramSource } from './telegram-source';
 import {
   RARE_DEFINITION_MAX_CARDS,
+  cardDomainDoubtful,
   cardFit,
   definitionProbes,
   itemSubjects,
@@ -2130,7 +2131,15 @@ export const knowledgeSearch = {
             ...(group === undefined ? {} : { cardGroup: cardGroupText(group, card) }),
             // Найден по карточке, а строки его прайса модель не проверила (patch-142, приёмка
             // строк п.9): без пометки строка говорила бы «подходящих строк в прайсе нет».
-            ...(unverifiedIds.has(supplierId) ? { goodsUnchecked: true as const } : {}),
+            ...(unverifiedIds.has(supplierId) ||
+            // D35: слово узкой группы («подвесы») многозначно, а категории группу не называют:
+            // это не подтверждение предмета и не «найден по товару заявки».
+            // Категория, названная предметом позиции («обвесы»), - прежняя точная категория.
+            (group === undefined &&
+              !categoryConfirmedEverywhere(supplierId) &&
+              cardDomainDoubtful(queries, card.supplies.categories))
+              ? { goodsUnchecked: true as const }
+              : {}),
           });
           added.add(supplierId);
         }

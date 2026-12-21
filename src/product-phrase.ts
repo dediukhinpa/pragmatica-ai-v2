@@ -1089,3 +1089,18 @@ export function categoriesNameGroup(position: string, categories: readonly strin
   const members = groupMemberStems(position);
   return members !== undefined && startsWithAny(wordsIn(categories.join(' ')), members);
 }
+
+/**
+ * Карточку нашли по слову узкой группы («подвесы»), а её категории группу не называют ни одной
+ * позиции: слово многозначно («подвесное кашпо», «подвески из камня»), и это не подтверждение
+ * предмета заявки, а значит, не «найден по товару заявки» (D35). Позиций узкой группы нет -
+ * `false`: область не известна, решает прежнее правило.
+ */
+export function cardDomainDoubtful(
+  positions: readonly string[],
+  categories: readonly string[],
+): boolean {
+  const narrow = positions.filter((position) => groupMemberStems(position) !== undefined);
+  if (narrow.length === 0) return false;
+  return !narrow.some((position) => categoriesNameGroup(position, categories));
+}

@@ -56,11 +56,8 @@ describe('интернет: webPricesFields', () => {
     return webPricesFields(facts(offer), [POSITION], exact, pages).webPrices?.[0];
   };
 
-  test('автомобильный обвес - похожий, с причиной', () => {
-    const price = run('Аэродинамический обвес BMW X5', ['Тюнинг авто, обвесы']);
-    expect(price?.similar).toBe(true);
-    expect(price?.approximate).toBe(true);
-    expect(price?.gradeReason).toContain('область товара не подтверждена');
+  test('автомобильный обвес без признака области - снят: ни «похожий», ни цены (D35)', () => {
+    expect(run('Аэродинамический обвес BMW X5', ['Тюнинг авто, обвесы'])).toBeUndefined();
   });
 
   test('брелок-обвес и название со словом области на странице - как было', () => {

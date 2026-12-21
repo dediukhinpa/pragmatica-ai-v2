@@ -109,7 +109,7 @@ describe('шапка: строка порядка и пометка об изг�
   });
 
   const decision = { kind: 'contract', basis: 'rule', markers: [] } as never;
-  const local = (id: string, kinds: string[]) =>
+  const local = (id: string, kinds: string[], suitable = true) =>
     ({
       supplierId: id,
       name: id,
@@ -118,15 +118,26 @@ describe('шапка: строка порядка и пометка об изг�
       references: [],
       locationGroup: 'Екатеринбург',
       kinds,
+      ...(suitable ? { categoryConfirmed: true } : {}),
     }) as never;
 
-  test('в городе только склады - строка «изготовителей не нашли»', () => {
+  test('в городе только склады - строка «изготовителей не нашли», без двойного предлога', () => {
     const lines = noMakerInPlaceLines({
       entries: [local('a', ['stock']), local('b', ['stock'])],
-      placeWhere: 'Екатеринбург',
+      placeWhere: 'в Екатеринбурге',
       supplyKind: decision,
     } as never);
-    expect(lines[0]).toContain('Изготовителей в Екатеринбург');
+    expect(lines[0]).toContain('Изготовителей в Екатеринбурге не нашли');
+    expect(lines[0]).not.toContain('в в');
+  });
+
+  test('склады города, но товар у них не подтверждён - строки нет (говорит R16)', () => {
+    const lines = noMakerInPlaceLines({
+      entries: [local('a', ['stock'], false), local('b', ['stock'], false)],
+      placeWhere: 'в Екатеринбурге',
+      supplyKind: decision,
+    } as never);
+    expect(lines).toEqual([]);
   });
 
   test('есть изготовитель или вид неизвестен - строки нет', () => {
