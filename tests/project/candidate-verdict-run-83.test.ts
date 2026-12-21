@@ -170,3 +170,31 @@ describe('пачечная оценка (E1, Q2)', () => {
     expect(run.overflow[0]?.has(`k${VERDICT_POSITION_MAX}`)).toBe(true);
   });
 });
+
+describe('ключ памяти и слияние (G6, G7)', () => {
+  test('та же фраза - попадание; другая фраза с тем же предметом - новый вызов', async () => {
+    const checker = new RecordedChecker();
+    const { deps } = setup(checker);
+    const base = { subject: 'лампа', traits: ['белый цвет'], texts: texts(2) };
+    await evaluateCandidates(deps, [{ ...base, request: 'нужны лампы белые для офиса' }]);
+    expect(checker.calls.length).toBe(1);
+    expect(checker.calls[0]?.positions[0]?.request).toBe('нужны лампы белые для офиса');
+    await evaluateCandidates(deps, [{ ...base, request: 'Нужны лампы  белые для офиса' }]);
+    expect(checker.calls.length).toBe(1);
+    await evaluateCandidates(deps, [{ ...base, request: 'ищем лампы для подарков' }]);
+    expect(checker.calls.length).toBe(2);
+  });
+
+  test('запись памяти сливается: параллельный вердикт не затирается', async () => {
+    const checker = new RecordedChecker();
+    const { deps } = setup(checker);
+    const position = { subject: 'лампа', traits: [], request: 'фраза' };
+    await evaluateCandidates(deps, [{ ...position, texts: ['Лампа первая модель'] }]);
+    await evaluateCandidates(deps, [{ ...position, texts: ['Лампа вторая модель'] }]);
+    const again = await evaluateCandidates(deps, [
+      { ...position, texts: ['Лампа первая модель', 'Лампа вторая модель'] },
+    ]);
+    expect(again.summary.memoryHits).toBe(2);
+    expect(checker.calls.length).toBe(2);
+  });
+});
