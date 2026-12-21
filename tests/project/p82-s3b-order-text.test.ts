@@ -6,7 +6,11 @@ import {
   orderRuleLines,
   shortlistHeaderLines,
 } from '../../src/agents/order-calc/shortlist-message';
-import type { ShortlistEntry, ShortlistProposal, ShortlistVerdict } from '../../src/kit/domain/shortlist';
+import type {
+  ShortlistEntry,
+  ShortlistProposal,
+  ShortlistVerdict,
+} from '../../src/kit/domain/shortlist';
 import { shortlistProposalSchema } from '../../src/kit/domain/shortlist';
 import { withShortlistReasons } from '../../src/kit/domain/shortlist-reason';
 
@@ -71,7 +75,11 @@ describe('R33: правило порядка в шапке', () => {
 
   test('причина называет, почему строка ниже: расходится или не проверено', () => {
     const verdictWith = (state: 'confirmed' | 'contradicts' | 'absent') =>
-      ({ verdict: 'same', source: 'batch', traits: [{ trait: 'цвет', state }] }) as ShortlistVerdict;
+      ({
+        verdict: 'same',
+        source: 'batch',
+        traits: [{ trait: 'цвет', state }],
+      }) as ShortlistVerdict;
     const exact = entry('exact', { prices: [sample()], verdict: verdictWith('confirmed') });
     const conflict = entry('conflict', { prices: [sample()], verdict: verdictWith('contradicts') });
     const unknown = entry('unknown', { prices: [sample()], verdict: verdictWith('absent') });
