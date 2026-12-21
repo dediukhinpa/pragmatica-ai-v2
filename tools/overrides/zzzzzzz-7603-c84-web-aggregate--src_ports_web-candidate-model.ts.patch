@@ -1,0 +1,50 @@
+--- src/ports/web-candidate-model.ts
++++ src/ports/web-candidate-model.ts
+@@ -93,6 +93,47 @@
+   classify(input: WebHitClassifyInput, options: WebModelOptions): Promise<unknown>;
+ }
+ 
++/** Результат выдачи для сводки сильной модели: заголовок, ссылка, фрагмент. */
++export interface WebAggregateHit {
++  title: string;
++  url: string;
++  snippet: string;
++}
++
++/** Все хиты одного сайта (домен) по плановым запросам. */
++export interface WebAggregateDomain {
++  domain: string;
++  hits: WebAggregateHit[];
++}
++
++/** Вход сводки (.84, F22): одна позиция заявки и вся выдача по плановым запросам. */
++export interface WebAggregateInput {
++  item: WebPlanItem;
++  domains: WebAggregateDomain[];
++}
++
++/** Кандидат-поставщик из сводки: вердикт по сниппетам, признаки и цитата. */
++export interface WebAggregateCandidate {
++  domain: string;
++  name?: string | null | undefined;
++  url: string;
++  verdict: 'same' | 'similar' | 'foreign';
++  type: 'производитель' | 'оптовик' | 'магазин' | 'тара' | 'прочее';
++  traits: Array<{ trait: string; state: 'confirmed' | 'contradicts' }>;
++  quote: string;
++}
++
++/**
++ * Сводка выдачи сильной моделью (.84, F22): один вызов на позицию, кандидаты по доменам с
++ * вердиктом. `null` - настройки модели нет (прежний отбор хитов); сбой и таймаут - исключение.
++ */
++export interface WebAggregator {
++  aggregate(
++    input: WebAggregateInput,
++    options: WebModelOptions,
++  ): Promise<WebAggregateCandidate[] | null>;
++}
++
+ /** Вход выбора страниц сайта: что не нашлось на прочитанных и ссылки главной. */
+ export interface SitePagesChoiceInput {
+   site: string;

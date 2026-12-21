@@ -1,0 +1,49 @@
+--- src/adapters/litellm/web-candidate-model.ts
++++ src/adapters/litellm/web-candidate-model.ts
+@@ -618,6 +618,26 @@
+   '"quote":"..."}]}, без пояснений.',
+ ].join('\n');
+ 
++/** Типы сайта в ответе сводки; незнакомое значение читается как «прочее». */
++const AGGREGATE_TYPES = ['производитель', 'оптовик', 'магазин', 'тара', 'прочее'] as const;
++const aggregateTypeSchema = z.preprocess(
++  (value) => (AGGREGATE_TYPES.some((type) => type === value) ? value : 'прочее'),
++  z.enum(AGGREGATE_TYPES),
++);
++const aggregateTraitsSchema = z.preprocess(
++  (value) => (Array.isArray(value) ? value : []),
++  z.array(
++    z.object({
++      trait: z.string().min(1),
++      state: z.enum(['confirmed', 'contradicts']),
++    }),
++  ),
++);
++const aggregateQuoteSchema = z.preprocess(
++  (value) => (typeof value === 'string' ? value : ''),
++  z.string(),
++);
++
+ const aggregateAnswerSchema = z.object({
+   candidates: z.array(
+     z.object({
+@@ -625,16 +645,9 @@
+       name: z.string().nullish(),
+       url: z.string().min(1),
+       verdict: z.enum(['same', 'similar', 'foreign']),
+-      type: z.enum(['производитель', 'оптовик', 'магазин', 'тара', 'прочее']).catch('прочее'),
+-      traits: z
+-        .array(
+-          z.object({
+-            trait: z.string().min(1),
+-            state: z.enum(['confirmed', 'contradicts']),
+-          }),
+-        )
+-        .catch([]),
+-      quote: z.string().catch(''),
++      type: aggregateTypeSchema,
++      traits: aggregateTraitsSchema,
++      quote: aggregateQuoteSchema,
+     }),
+   ),
+ });
