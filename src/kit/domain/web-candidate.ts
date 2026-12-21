@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+import { pageVerdictsSchema } from './candidate-verdict-answer';
 import type { MarketPriceSample } from './market-price';
 import type { PriceVat } from './models';
 import { splitUnitText } from './units';
@@ -23,8 +25,17 @@ export interface WebPrice {
   vat?: PriceVat | undefined;
 }
 
+/**
+ * Ответ модели о позиции заявки по странице (.83, E1): вердикт и цитата. Здесь только форма
+ * (общая схема `pageVerdictsSchema`); допустимость вердикта и цитату в текстах страницы
+ * проверяет `checkVerdictItem`.
+ */
+export type WebItemVerdict = z.infer<typeof pageVerdictsSchema>[number];
+
 /** Проверенные сведения со страницы кандидата; любое поле может отсутствовать. */
 export interface WebPageFacts {
+  /** Вердикты по позициям; нет поля - модель вердикты не вернула (ответ прежней формы). */
+  verdicts?: WebItemVerdict[] | undefined;
   city?: string | undefined;
   phone?: string | undefined;
   email?: string | undefined;
@@ -200,6 +211,24 @@ function parseItemPrices(value: unknown): MarketPriceSample[] {
   return out;
 }
 
+/** Сколько вердиктов берётся из ответа (позиций заявки до десяти, с запасом). */
+export const WEB_VERDICTS_MAX = 20;
+
+/**
+ * Вердикты по позициям (общая схема `pageVerdictsSchema`). Не массив - `undefined` (модель
+ * вердикты не вернула). Запись неверной формы отбрасывается по одной: для неё вердикт - «нет
+ * ответа» (`unknown`), его ставит проверка кода, остальные записи не страдают.
+ */
+function parseVerdicts(value: unknown): WebItemVerdict[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: WebItemVerdict[] = [];
+  for (const raw of value.slice(0, WEB_VERDICTS_MAX)) {
+    const parsed = pageVerdictsSchema.element.safeParse(raw);
+    if (parsed.success) out.push(parsed.data);
+  }
+  return out;
+}
+
 /** Срок: короткая фраза без адресов и почты (цифры и слова про дни/недели допускаются). */
 function parseLeadTime(value: unknown): string | undefined {
   const text = cleanFreeText(value, WEB_LEAD_TIME_MAX_CHARS);
@@ -220,7 +249,9 @@ export function parseWebPageFacts(raw: unknown): WebPageFacts {
   const price = parsePrice(raw.price);
   const prices = parseItemPrices(raw.prices);
   const leadTime = parseLeadTime(raw.leadTime);
+  const verdicts = parseVerdicts(raw.verdicts);
   return {
+    ...(verdicts === undefined ? {} : { verdicts }),
     ...(city === undefined ? {} : { city }),
     ...(phone === undefined ? {} : { phone }),
     ...(email === undefined ? {} : { email }),

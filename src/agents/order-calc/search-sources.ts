@@ -62,6 +62,7 @@ import {
   type PriceProposal,
 } from '../prices/price-proposals';
 import { rateSupplierCards, type CardRating } from './supplier-rating';
+import { traitsOfItem } from '../../candidate-verdict-apply';
 import {
   markWebFields,
   planRetryWebQueries,
@@ -105,7 +106,6 @@ import {
   rowCriteriaVerdict,
   type RequestCriteria,
 } from '../../request-criteria';
-import { withConfirmedOffers, withQualifierCheck, withTitleProofs } from '../../web-offer-fit';
 import { wordInLastReply } from '../../reply-grounding';
 import { rejectedCards } from '../../card-fit-check';
 import { confirmCardsOnSite } from '../../card-site-proof';
@@ -2381,22 +2381,15 @@ export const searchWeb = defineTool<SearchInput, SearchOutput, OrderCalcDeps>({
           context,
           refined.primary,
           request.items.map((item) => item.name),
-          request.items.flatMap((item) => {
-            const requirements = requirementsForModel(item.requirements);
-            return requirements === undefined ? [] : [{ name: item.name, requirements }];
-          }),
+          request.items.map((item) => ({
+            name: item.name,
+            requirements: requirementsForModel(item.requirements) ?? '',
+            traits: traitsOfItem(item),
+          })),
         );
-        // D30: заголовок найденной страницы называет товар заявки с цветом и объёмом - точный товар
-        // (цена не нужна); цена, где название подтверждает все критерии, перестаёт быть «похожей».
-        const candidates = withTitleProofs(
-          // R31: название без единого определения позиции - «похожий», а не «тот же товар».
-          withQualifierCheck(
-            withConfirmedOffers([...enriched.candidates, ...refined.extras], request.items),
-            request.items,
-          ),
-          found.map((entry) => entry.hit),
-          request.items,
-        ).map(markWebFields);
+        // .83: «тот же / похожий / чужой» по странице даёт вердикт извлечения (`siteVerdict`), а
+        // не заголовок, название или определения позиции: код этих вердиктов не выносит.
+        const candidates = [...enriched.candidates, ...refined.extras].map(markWebFields);
         // Время вышло раньше, чем прочитаны все сайты: менеджер увидит это под списком.
         // Признаки взаимоисключающие; сбой проверки сильнее (сайты не видны, а не отвергнуты).
         const rejectedMark = checkFailed

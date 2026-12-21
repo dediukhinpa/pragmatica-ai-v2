@@ -6,12 +6,13 @@ import {
 } from '../../kit/domain/telegram-source';
 import { dropPriceOutliers, type MarketPriceSample } from '../../kit/domain/market-price';
 import {
+  CANDIDATE_OFFER_TEXT_MAX_CHARS,
   telegramFieldsOfCandidate,
   type SourceResult,
   type SupplierCandidate,
 } from '../../kit/domain/shortlist';
 import { webContactsLine } from '../../kit/domain/web-candidate';
-import { type PriceItem, type PurchaseRequest } from '../../kit/domain/models';
+import { type PurchaseRequest } from '../../kit/domain/models';
 import {
   TELEGRAM_QUERIES_PER_POSITION_MAX,
   channelKeywords,
@@ -27,9 +28,8 @@ import type {
 } from '../../kit/ports/telegram-channel-source';
 import { BoundedCache, compositeKey, sha256HexSync } from '@business-ai/core';
 import type { ToolContext } from '@business-ai/core';
-import { externalQueryProblem, mapPool, requirementsForModel } from '@business-ai/core';
+import { externalQueryProblem, mapPool } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
-import { filterRelevantPrices, type PriceRowsOfItem } from './price-relevance';
 import { saveSourceResult } from './state';
 import { withAccuracy } from './request-criteria-update';
 import { linkChannelCards } from '../../channel-cards';
@@ -362,6 +362,7 @@ async function candidateOfPost(
         name,
         reference: telegramReference(post.channel, post.messageId),
         score: rankScore(rank.index, rank.total),
+        offerText: text.slice(0, CANDIDATE_OFFER_TEXT_MAX_CHARS),
         ...details,
         ...(telegramFields.length === 0 ? {} : { telegramFields }),
       },
@@ -378,92 +379,15 @@ function failureReason(error: unknown): string {
   return isDomainError(error) ? error.code : UNEXPECTED_REASON;
 }
 
-/** Решение по цене канала после проверки соответствия товара. */
-interface PriceDecision {
-  grade: 'exact' | 'analog';
-  /** Модель проверки действительно оценила название (а не «проверять нечем»). */
-  checked: boolean;
-  reason: string | undefined;
-}
-
 /**
- * Проверить цены кандидатов канала: соответствие товара позиции заявки (модель проверки цен, та
- * же, что у прайсов базы) и выбросы по медиане. Цена «не тот товар» убирается; «похожий» и
- * непроверенная цена (проверяющего нет, сбой, модель пропустила название) остаются как
- * приблизительные: в ярус «база с подходящей ценой» они не входят. Кандидат без
- * цен остаётся (название, город, контакты).
+ * Выбросы по медиане среди цен кандидатов канала. «Тот ли это товар» код здесь не решает (.83,
+ * Q1): текст поста (`offerText`) уходит в общую оценку кандидатов, её вердикт ложится на строку.
+ * Кандидат без цен остаётся (название, город, контакты).
  */
-async function verifyChannelPrices(
-  deps: OrderCalcDeps,
-  context: ToolContext,
-  request: PurchaseRequest,
+function withoutChannelOutliers(
   found: ReadonlyArray<{ candidate: SupplierCandidate; postDate: string }>,
-): Promise<SupplierCandidate[]> {
-  const positions = request.items.map((item) => item.name);
-  const rowsOf = positions.map((): PriceItem[] => []);
-  const refOf = new Map<PriceItem, string>();
-  const keyOf = (index: number, priceIndex: number): string => `${index}:${priceIndex}`;
-  for (const [index, { candidate, postDate }] of found.entries()) {
-    for (const [priceIndex, price] of (candidate.prices ?? []).entries()) {
-      // Цена без позиции (прежняя одна цена) относится к единственной позиции заявки.
-      const group = Math.max(0, positions.indexOf(price.item ?? ''));
-      const row: PriceItem = {
-        supplierId: candidate.reference ?? String(index),
-        productName: price.offer ?? price.item ?? positions[group] ?? '',
-        price: price.amount,
-        currency: price.currency,
-        date: postDate,
-      };
-      if (row.productName === '') continue;
-      rowsOf[group]?.push(row);
-      refOf.set(row, keyOf(index, priceIndex));
-    }
-  }
-  const groups: PriceRowsOfItem[] = positions.map((position, index) => {
-    const requirements = requirementsForModel(
-      request.items.find((item) => item.name === position)?.requirements,
-    );
-    return {
-      position,
-      ...(requirements === undefined ? {} : { requirements }),
-      rows: rowsOf[index] ?? [],
-    };
-  });
-  const decisions = new Map<string, PriceDecision>();
-  const graded = await filterRelevantPrices(deps, context, groups).catch(() => null);
-  for (const row of (graded ?? []).flat()) {
-    const key = refOf.get(row.row);
-    if (key !== undefined) {
-      decisions.set(key, {
-        grade: row.grade,
-        checked: row.checked === true,
-        reason: row.reason,
-      });
-    }
-  }
-  // Сбой самой проверки: цены остаются, но непроверенными.
-  if (graded === null) {
-    for (const key of refOf.values()) {
-      decisions.set(key, { grade: 'exact', checked: false, reason: undefined });
-    }
-  }
-  const settled = found.map(({ candidate }, index) =>
-    (candidate.prices ?? []).flatMap((price, priceIndex): MarketPriceSample[] => {
-      const decision = decisions.get(keyOf(index, priceIndex));
-      if (decision === undefined) return [];
-      const verified = decision.checked && decision.grade === 'exact';
-      return [
-        {
-          ...price,
-          ...(verified ? {} : { approximate: true as const }),
-          ...(decision.grade === 'analog' ? { similar: true as const } : {}),
-          ...(decision.reason === undefined || price.gradeReason !== undefined
-            ? {}
-            : { gradeReason: decision.reason }),
-        },
-      ];
-    }),
-  );
+): SupplierCandidate[] {
+  const settled = found.map(({ candidate }) => candidate.prices ?? []);
   const kept = new Set(dropPriceOutliers(settled.flat()));
   return found.map(({ candidate }, index) => {
     const { prices: _prices, telegramFields: _fields, ...rest } = candidate;
@@ -520,9 +444,9 @@ async function candidatesOfPosts(
       ? [{ candidate: outcome.candidate, postDate: outcome.postDate, text: outcome.text }]
       : [],
   );
-  // Цены канала проходят ту же проверку соответствия товара и отсев выбросов, что и прайсы
-  // базы, прежде чем попасть в шорт-лист (ревью 216, п.2): «exact» ставит не разбор поста.
-  const verified = await verifyChannelPrices(deps, context, request, found);
+  // Цены канала проходят отсев выбросов; «тот ли товар» решает общая оценка кандидатов по
+  // тексту поста (`offerText`), а не разбор поста и не слова.
+  const verified = withoutChannelOutliers(found);
   // Карточка базы того же поставщика (по названию и домену сайта из поста).
   const candidates = await linkChannelCards(
     deps,
