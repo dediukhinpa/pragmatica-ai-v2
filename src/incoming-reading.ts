@@ -283,10 +283,28 @@ export function numbersIn(text: string): Set<number> {
 
 /** Город из цитаты по справочнику ru-places (сокращения и падежи - тем же распознавателем). */
 function cityLabel(quote: unknown, text: string): string | null {
+  const labelOf = (value: string): string | null => {
+    const parsed = parsePlaceRequest(value);
+    return parsed.kind === 'target' && parsed.target.cities.length > 0
+      ? parsed.target.label
+      : null;
+  };
   const quoted = quotedIn(quote, text);
-  if (quoted === null) return null;
-  const parsed = parsePlaceRequest(quoted);
-  return parsed.kind === 'target' && parsed.target.cities.length > 0 ? parsed.target.label : null;
+  if (quoted !== null) return labelOf(quoted);
+  // Падеж у короткого названия мог не совпасть с репликой («Уфе» при «из Уфы», «Уфа» при
+  // «в Уфе»): значение модели сверяется по справочнику - в реплике должен стоять тот же город.
+  if (typeof quote !== 'string' || quote.trim() === '' || quote.length > QUOTE_MAX_CHARS) {
+    return null;
+  }
+  const wanted = labelOf(quote);
+  if (wanted === null) return null;
+  const words = significantWords(text);
+  for (const size of [2, 1]) {
+    for (let at = 0; at + size <= words.length; at += 1) {
+      if (labelOf(words.slice(at, at + size).join(' ')) === wanted) return wanted;
+    }
+  }
+  return null;
 }
 
 function settingOf(value: unknown): ReadingSetting {
