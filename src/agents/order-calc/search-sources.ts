@@ -66,6 +66,7 @@ import {
 } from '../prices/price-proposals';
 import { rateSupplierCards, type CardRating } from './supplier-rating';
 import { traitsOfItem } from '../../candidate-verdict-apply';
+import { VERDICT_POSITION_MAX } from '../../candidate-verdict';
 import {
   markWebFields,
   planRetryWebQueries,
@@ -2155,7 +2156,10 @@ export const searchKnowledgeSuppliers = defineTool<
     'категории: спроси «вы имели в виду …?», сам по ним не ищи.',
   inputSchema: knowledgeSearchInputSchema,
   outputSchema: searchOutputSchema,
-  execute: (input, deps, context) => knowledgeSearch.run(input, deps, context),
+  // .83 (E23): первая выдача берёт из базы до N поставщиков (как пачка оценки), показ остаётся
+  // прежним: чужой по вердикту заменяется следующим. Поиск в интернете этим не затрагивается.
+  execute: (input, deps, context) =>
+    knowledgeSearch.run(input, deps, context, { resultLimit: VERDICT_POSITION_MAX }),
 });
 
 /** Веб-поиск: один сайт = один кандидат (название компании), адреса страниц — ссылки. */

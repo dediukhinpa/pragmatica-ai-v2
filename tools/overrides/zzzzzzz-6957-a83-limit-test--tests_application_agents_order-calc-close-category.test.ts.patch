@@ -1,0 +1,12 @@
+--- tests/application/agents/order-calc-close-category.test.ts
++++ tests/application/agents/order-calc-close-category.test.ts
+@@ -116,7 +116,8 @@
+   });
+ 
+   test("уже найденное по слову не вытесняется: места по пределу заняты", async () => {
+-    const exact = Array.from({ length: 10 }, (_, index) => ({
++    // Предел поиска по базе для первой выдачи - 40 поставщиков (E23): места заняты все.
++    const exact = Array.from({ length: 40 }, (_, index) => ({
+       id: `e${index}`,
+       name: `Точный ${index}`,
+       categories: ["термокружки"],

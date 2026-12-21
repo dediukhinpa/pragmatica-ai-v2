@@ -108,3 +108,40 @@ describe('карточка товара с сайта идёт в оценку',
     expect(out[0]?.webDetails?.length).toBe(1);
   });
 });
+
+describe('E23: поиск по базе берёт больше поставщиков, чем показ', () => {
+  test('15 подходящих, 3 из первых 10 - чужие: показано 10, среди них 11-13-й', async () => {
+    const request: PurchaseRequest = {
+      ...ORDER_REQUEST,
+      items: [{ name: 'лампа настольная', unit: 'не указана' }],
+    };
+    const deps = await buildOrderDeps({ request });
+    // Чужие: самые дешёвые (первые в выдаче по цене) - номера 1-3.
+    const alien = new Set(['s01', 's02', 's03']);
+    const checker = new StubCandidateVerdictChecker((text) =>
+      /чужая/iu.test(text) ? 'foreign' : 'same');
+    deps.candidateVerdict = checker;
+    for (let at = 1; at <= 15; at += 1) {
+      const id = `s${String(at).padStart(2, '0')}`;
+      await deps.suppliers.saveCard(card(id, `Поставщик ${id}`, ['лампы настольные']));
+      await deps.prices.saveImport(
+        id,
+        [{
+          supplierId: id,
+          productName: alien.has(id) ? 'Лампа настольная чужая' : 'Лампа настольная белая',
+          price: 100 + at,
+          currency: 'RUB',
+          date: DATE,
+        }] as never,
+        `seed-${id}`,
+      );
+    }
+    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const ids = ((await loadProposal(deps, REQUEST_ID))?.entries ?? []).map((e) => e.supplierId);
+    expect(ids.length).toBe(10);
+    for (const id of alien) expect(ids).not.toContain(id);
+    for (const id of ['s11', 's12', 's13']) expect(ids).toContain(id);
+    expect(checker.inputs.length).toBe(1);
+  });
+});

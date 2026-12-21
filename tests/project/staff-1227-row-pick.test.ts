@@ -1,11 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { MemoryPriceRelevanceChecker } from '../../src/kit/adapters/memory/price-relevance';
+import { StubCandidateVerdictChecker } from './candidate-verdict-stub';
 import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { loadProposal } from '../../src/agents/order-calc/state';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
 import type { PurchaseRequest } from '../../src/kit/domain/models';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
-import type { PriceRelevanceInput } from '../../src/kit/ports/price-relevance';
 import { CTX } from '../agents/support';
 import { ORDER_REQUEST, REQUEST_ID, buildOrderDeps } from '../agents/order-support';
 
@@ -29,40 +28,20 @@ function card(id: string, name: string, categories: string[]): SupplierCard {
   };
 }
 
-/** Двойник проверки строк: `exact` всем (худший случай). */
-const allExact = (input: PriceRelevanceInput): unknown => ({
-  results: input.items.map((item) => ({
-    item: item.item,
-    grades: item.names.map(({ key }) => ({ key, grade: 'exact', reason: 'тест' })),
-  })),
-});
-
-/** Двойник «строгий»: `exact`, если все значимые слова позиции есть в названии строки. */
-const strict = (input: PriceRelevanceInput): unknown => ({
-  results: input.items.map((item) => {
-    const words = item.position
-      .toLowerCase()
-      .split(/[^\p{L}]+/u)
-      .filter((word) => word.length >= 4)
-      .map((word) => word.slice(0, 5));
-    return {
-      item: item.item,
-      grades: item.names.map(({ key, name }) => ({
-        key,
-        grade: words.every((word) => name.toLowerCase().includes(word)) ? 'exact' : 'analog',
-        reason: 'тест',
-      })),
-    };
-  }),
-});
+/**
+ * Запись ответа модели оценки: строка с «флуор» в названии - тот же товар, общая строка
+ * («Брелок») - чужой. Вердикты ставит заглушка, а не слова кода.
+ */
+const strict = 'модель: строки без «флуор» - чужие';
 
 async function setup(
   request: PurchaseRequest,
-  checker: (input: PriceRelevanceInput) => unknown,
+  _recorded: string,
   rows: Array<{ id: string; name: string; categories: string[]; products: unknown[] }>,
 ) {
   const deps = await buildOrderDeps({ request });
-  deps.priceRelevance = new MemoryPriceRelevanceChecker(checker);
+  deps.candidateVerdict = new StubCandidateVerdictChecker((text) =>
+    /флуор/iu.test(text) ? 'same' : 'foreign');
   for (const row of rows) {
     await deps.suppliers.saveCard(card(row.id, row.name, row.categories));
     await deps.prices.saveImport(row.id, row.products as never, `seed-${row.id}`);
@@ -118,18 +97,13 @@ const target = (
 });
 
 describe('отбор поставщиков по пределу: название выше цены', () => {
-  for (const [mode, checker] of [
-    ['exact', allExact],
-    ['strict', strict],
-  ] as const) {
-    test(`режим ${mode}: дословная строка дороже штучных остаётся в списке с ценой`, async () => {
-      const entries = await setup(request(300), checker, [...cheapRows(37), target(725)]);
-      const found = entries.find((item) => item.supplierId === 'target');
-      expect(found).toBeDefined();
-      expect(found?.reason ?? '').not.toContain('цены нет');
-      expect(found?.prices?.[0]?.amount).toBe(725);
-    });
-  }
+  test('дословная строка дороже штучных: чужие ушли по вердикту, она в списке', async () => {
+    const entries = await setup(request(300), strict, [...cheapRows(37), target(725)]);
+    const found = entries.find((item) => item.supplierId === 'target');
+    expect(found).toBeDefined();
+    expect(found?.reason ?? '').not.toContain('цены нет');
+    expect(found?.prices?.[0]?.amount).toBe(725);
+  });
 });
 
 // .83: тест «строка отрезана пределом, но карточка поднята категорией (кодовый вердикт вида)»
