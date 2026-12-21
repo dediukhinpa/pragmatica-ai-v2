@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { confirmRowKinds } from '../../src/agents/order-calc/row-kind-confirm';
-import { webPricesFields } from '../../src/agents/order-calc/web-enrichment';
 import { domainEvidenceMissing } from '../../src/product-phrase';
 
 /**
@@ -45,27 +44,6 @@ describe('domainEvidenceMissing', () => {
   test('позиция вне узкой группы - правило молчит', () => {
     expect(domainEvidenceMissing('ленты', 'Лента светодиодная')).toBe(false);
     expect(domainEvidenceMissing('кружки', 'Кружка Х')).toBe(false);
-  });
-});
-
-describe('интернет: webPricesFields', () => {
-  const facts = (offer: string): never =>
-    ({ prices: [{ item: POSITION, offer, amount: 700, currency: 'RUB' }] }) as never;
-  const run = (offer: string, pages: string[] = []) => {
-    const exact = new Set([`${POSITION}|${offer.toLowerCase()}`]);
-    return webPricesFields(facts(offer), [POSITION], exact, pages).webPrices?.[0];
-  };
-
-  test('автомобильный обвес - похожий, с причиной', () => {
-    const price = run('Аэродинамический обвес BMW X5', ['Тюнинг авто, обвесы']);
-    expect(price?.similar).toBe(true);
-    expect(price?.approximate).toBe(true);
-    expect(price?.gradeReason).toContain('область товара не подтверждена');
-  });
-
-  test('брелок-обвес и название со словом области на странице - как было', () => {
-    expect(run('Брелок-обвес «Овечка»')?.similar).toBeUndefined();
-    expect(run('Подвес 1', ['Сувениры с логотипом'])?.similar).toBeUndefined();
   });
 });
 

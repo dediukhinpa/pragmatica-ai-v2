@@ -85,8 +85,8 @@ async function found() {
   await world.deps.requests.save(request);
   const enricher = new MemoryWebCandidateEnricher((page) => {
     const kind = new URL(page.url).hostname.split('.')[0] as Kind;
-    // Телефон добавляет код при разборе страницы (как в боевом адаптере): страница закрывает ключевые
-    // поля, второго вызова извлечения нет.
+    // Телефон добавляет код при разборе страницы (как в боевом адаптере): страница закрывает
+    // ключевые поля, второго вызова извлечения нет.
     return { city: 'Москва', phone: '+7 495 1112233', ...ANSWERS[kind] };
   });
   world.deps.webEnricher = enricher;
@@ -119,7 +119,7 @@ describe('вердикт страницы сайта: тот же вызов и�
     expect(byKind('same')?.siteVerdict?.quote).toBe('Блокнот А5 с логотипом');
   });
 
-  test('foreign: статья и услуга с названием предмета не дают цены и не становятся товаром', async () => {
+  test('foreign: статья и услуга с названием предмета не дают цены, не товар', async () => {
     const { byKind } = await found();
     for (const kind of ['article', 'service'] as const) {
       expect(byKind(kind)?.siteVerdict?.verdict).toBe('foreign');

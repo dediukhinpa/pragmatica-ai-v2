@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+import { pageVerdictsSchema } from './candidate-verdict-answer';
 import type { MarketPriceSample } from './market-price';
 import type { PriceVat } from './models';
 import { splitUnitText } from './units';
@@ -25,16 +27,10 @@ export interface WebPrice {
 
 /**
  * Ответ модели о позиции заявки по странице (.83, E1): вердикт и цитата. Здесь только форма
- * значений; допустимость вердикта и цитату в текстах страницы проверяет `checkVerdictItem`.
+ * (общая схема `pageVerdictsSchema`); допустимость вердикта и цитату в текстах страницы
+ * проверяет `checkVerdictItem`.
  */
-export interface WebItemVerdict {
-  /** Позиция заявки ровно как в `items`. */
-  item: string;
-  verdict: string;
-  differs?: string | undefined;
-  traits?: Array<{ trait: string; state: string }> | undefined;
-  quote?: string | undefined;
-}
+export type WebItemVerdict = z.infer<typeof pageVerdictsSchema>[number];
 
 /** Проверенные сведения со страницы кандидата; любое поле может отсутствовать. */
 export interface WebPageFacts {
@@ -217,46 +213,18 @@ function parseItemPrices(value: unknown): MarketPriceSample[] {
 
 /** Сколько вердиктов берётся из ответа (позиций заявки до десяти, с запасом). */
 export const WEB_VERDICTS_MAX = 20;
-/** Сколько признаков берётся из одного вердикта. */
-const WEB_VERDICT_TRAITS_MAX = 20;
-/** Предел длины цитаты и отличия в ответе (знаки). */
-const WEB_VERDICT_TEXT_MAX_CHARS = 400;
-
-/** Пропущенное через `cleanString` значение или `undefined` (поле необязательное). */
-function optionalText(value: unknown, max: number): string | undefined {
-  return cleanString(value, max) ?? undefined;
-}
 
 /**
- * Вердикты по позициям: `[{item, verdict, differs?, traits?, quote?}]`. Не массив - `undefined`
- * (модель вердикты не вернула). Запись без позиции или без строки вердикта отбрасывается: для
- * неё вердикт - «нет ответа» (`unknown`), его ставит проверка.
+ * Вердикты по позициям (общая схема `pageVerdictsSchema`). Не массив - `undefined` (модель
+ * вердикты не вернула). Запись неверной формы отбрасывается по одной: для неё вердикт - «нет
+ * ответа» (`unknown`), его ставит проверка кода, остальные записи не страдают.
  */
 function parseVerdicts(value: unknown): WebItemVerdict[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out: WebItemVerdict[] = [];
   for (const raw of value.slice(0, WEB_VERDICTS_MAX)) {
-    if (!isRecord(raw)) continue;
-    const item = cleanString(raw.item, WEB_OFFER_MAX_CHARS);
-    const verdict = cleanString(raw.verdict, WEB_CITY_MAX_CHARS);
-    if (item === null || verdict === null) continue;
-    const differs = optionalText(raw.differs, WEB_VERDICT_TEXT_MAX_CHARS);
-    const quote = optionalText(raw.quote, WEB_VERDICT_TEXT_MAX_CHARS);
-    const traits = Array.isArray(raw.traits)
-      ? raw.traits.slice(0, WEB_VERDICT_TRAITS_MAX).flatMap((entry) => {
-          if (!isRecord(entry)) return [];
-          const trait = cleanString(entry.trait, WEB_VERDICT_TEXT_MAX_CHARS);
-          const state = cleanString(entry.state, WEB_CITY_MAX_CHARS);
-          return trait === null || state === null ? [] : [{ trait, state }];
-        })
-      : undefined;
-    out.push({
-      item,
-      verdict,
-      ...(differs === undefined ? {} : { differs }),
-      ...(traits === undefined ? {} : { traits }),
-      ...(quote === undefined ? {} : { quote }),
-    });
+    const parsed = pageVerdictsSchema.element.safeParse(raw);
+    if (parsed.success) out.push(parsed.data);
   }
   return out;
 }
