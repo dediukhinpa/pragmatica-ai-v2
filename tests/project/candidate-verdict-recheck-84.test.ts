@@ -4,6 +4,7 @@ import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { loadProposal } from '../../src/agents/order-calc/state';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
 import { shortlistHeaderLines } from '../../src/agents/order-calc/shortlist-message';
+import { MAIN_STOCK_KEY, MAIN_STOCK_NAMESPACE } from '../../src/main-warehouses';
 import { showMoreSuppliers } from '../../src/shortlist-paging';
 import {
   RECHECK_MAX_CALLS,
@@ -510,5 +511,45 @@ describe('Q1: пределы вызовов', () => {
     const out = await recheckVerdicts({ ...shared, recheck: again }, positions, mainRun);
     expect(again.batches.length).toBe(0);
     expect(out.stats.memoryHits).toBe(5);
+  });
+});
+
+describe('главный склад при пуле больше 40 попадает в оценку', () => {
+  test('пул 60 + главный склад: склад оценён и показан', async () => {
+    const request: PurchaseRequest = {
+      ...ORDER_REQUEST,
+      items: [{ name: 'лампа настольная', unit: 'не указана' }],
+    };
+    const deps = await buildOrderDeps({ request });
+    const events: string[] = [];
+    deps.log = (event) => {
+      events.push(event);
+    };
+    const checker = new StubCandidateVerdictChecker(() => 'same');
+    deps.candidateVerdict = checker;
+    await deps.state.put(MAIN_STOCK_NAMESPACE, MAIN_STOCK_KEY, ['main-own'] as never);
+    await deps.suppliers.saveCard(card('main-own', 'Склад Свой'));
+    const pool = 60;
+    for (let at = 1; at <= pool; at += 1) {
+      const id = idOf(at);
+      await deps.suppliers.saveCard(card(id, `Поставщик ${id}`));
+      await deps.prices.saveImport(
+        id,
+        [{
+          supplierId: id,
+          productName: `Лампа настольная ${id}`,
+          price: 100 + at,
+          currency: 'RUB',
+          date: DATE,
+        }] as never,
+        `seed-${id}`,
+      );
+    }
+    await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
+    await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
+    const ids = ((await loadProposal(deps, REQUEST_ID))?.entries ?? []).map((e) => e.supplierId);
+    expect(checker.texts.some((text) => text.includes('Склад Свой'))).toBe(true);
+    expect(ids).toContain('main-own');
+    expect(events).not.toContain('main_stock_not_evaluated');
   });
 });

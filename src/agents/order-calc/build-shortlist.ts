@@ -202,6 +202,8 @@ interface BuildShortlistOutput {
   webAllRejected?: true | undefined;
   /** Проверка найденных сайтов не сработала: сказать «повторите запрос». */
   webCheckFailed?: true | undefined;
+  /** F12: число «тех же» среди показанных (без названных сотрудником). */
+  sameShown: number;
 }
 
 /** Правка карточки по найденному в интернете (форма входа `prepareSupplierCardEdit`). */
@@ -601,7 +603,9 @@ export const buildShortlist = defineTool<
       // Общий счёт вызовов на подбор: основная пачка и карточки сайта - не больше четырёх.
       budget: { used: 0 },
     };
-    const rawEntries = [...(namedRaw?.entries ?? []), ...(wide.pool ?? []), ...mainEntries];
+    // Порядок входа оценки: названные, главные склады, пул. В оценку идут первые 40 текстов
+    // позиции: главные склады не должны вытесняться пулом за предел (находка D на бою).
+    const rawEntries = [...(namedRaw?.entries ?? []), ...mainEntries, ...(wide.pool ?? [])];
     const recheckPort = deps.candidateVerdictRecheck;
     const recheckBase = { state: deps.state, clock: deps.clock, log: deps.log };
     // .84 (F1): вердикты повтора из памяти (уточнение того же подбора) берутся без вызова модели.
@@ -727,7 +731,11 @@ export const buildShortlist = defineTool<
     const judgedById = new Map(judged.entries.map((entry) => [entry.supplierId, entry]));
     const mainExtra = mainMissing.flatMap((id) => {
       const entry = judgedById.get(id);
-      if (entry === undefined) return [];
+      if (entry === undefined) {
+        // Главный склад без вердикта (сверх предела входа оценки) молча не пропадает.
+        deps.log?.('main_stock_not_evaluated', { supplierId: id });
+        return [];
+      }
       const { namedByManager: _named, namedInactive: _inactive, ...rest } = entry;
       return [rest];
     });
