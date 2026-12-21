@@ -152,4 +152,16 @@ describe('F20: составитель запросов на сильной мо�
     // Подсказка запрещает домысливать признаки, которых во входе нет.
     expect(none.requests[0]?.messages[0]?.content).toContain('ТОЛЬКО из входа');
   });
+
+  test('подсказка требует синонимы класса изделия и признаки в каждом запросе', async () => {
+    const { requests } = await run({ setting: true });
+    const system = (requests[0]?.messages[0]?.content ?? '').replace(/\s+/gu, ' ');
+    expect(system).toContain('не меньше двух запросов из шести');
+    expect(system).toContain('синонимы класса изделия');
+    expect(system).toContain('сохраняй в каждом запросе');
+    // Признаки по-прежнему только из входа.
+    expect(system).toContain('ТОЛЬКО из входа');
+    // Список слов в подсказку не вшит.
+    expect(system).not.toMatch(/термос|термобутылк/iu);
+  });
 });
