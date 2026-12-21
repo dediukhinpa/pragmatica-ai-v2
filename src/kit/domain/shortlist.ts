@@ -737,6 +737,8 @@ export interface ShortlistProposal {
   webAllRejected?: true | undefined;
   /** Проверка найденных сайтов не сработала (D20): строка «повторите запрос». */
   webCheckFailed?: true | undefined;
+  /** F12: «тех же» нет ни одного, показаны ближайшие похожие: шапка «Тех же нет...». */
+  noSame?: true | undefined;
 }
 
 /** Строка исключена отказом сотрудника: по id, а у записей без id отказов - по названию. */
@@ -769,6 +771,7 @@ export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef,
       hiddenReady: z.number().int().nonnegative().optional(),
       webAllRejected: z.literal(true).optional(),
       webCheckFailed: z.literal(true).optional(),
+      noSame: z.literal(true).optional(),
     }),
   );
 

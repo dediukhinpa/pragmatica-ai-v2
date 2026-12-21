@@ -3,6 +3,7 @@ import { FixedClock, MemoryWorkflowStateStore } from '@business-ai/adapters';
 import { buildShortlist } from '../../src/agents/order-calc/build-shortlist';
 import { loadProposal } from '../../src/agents/order-calc/state';
 import { searchKnowledgeSuppliers } from '../../src/agents/order-calc/search-sources';
+import { shortlistHeaderLines } from '../../src/agents/order-calc/shortlist-message';
 import { showMoreSuppliers } from '../../src/shortlist-paging';
 import {
   RECHECK_MAX_CALLS,
@@ -110,6 +111,9 @@ function gatewayStub(
 }
 
 interface Scenario {
+  /** Число same в показанном списке (сигнал для добора из интернета). */
+  sameShown: number;
+  header: string[];
   /** Новые строки после «ещё 10» (если просили). */
   pageTwo: string[] | undefined;
   /** Вызовов сильной модели после первой выдачи. */
@@ -165,7 +169,7 @@ async function runScenario(options: {
     );
   }
   await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, deps, CTX);
-  await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
+  const built = await buildShortlist.execute({ requestId: REQUEST_ID }, deps, CTX);
   const proposal = await loadProposal(deps, REQUEST_ID);
   const entries = proposal?.entries ?? [];
   const firstCalls = gateway.models.length;
@@ -180,6 +184,8 @@ async function runScenario(options: {
       .filter((id) => !first.has(id));
   }
   return {
+    sameShown: built.sameShown,
+    header: proposal === null ? [] : shortlistHeaderLines(proposal),
     pageTwo,
     callsAfterFirst: firstCalls,
     ids: entries.map((entry) => entry.supplierId),
@@ -206,7 +212,9 @@ describe('Q1: условие повтора', () => {
   test('same < 5 и похожих >= 3: один повтор всего набора, модель из настройки', async () => {
     const base = await runScenario({ setting: false });
     expect(base.gateway.models).toEqual([]);
-    expect(base.ids.length).toBe(SHOWN);
+    // F12: похожие не в десятке, они считаются в «ещё N».
+    expect(base.ids.length).toBe(SAME_COUNT);
+    expect(base.truncated).toBe(SUPPLIERS - SAME_COUNT);
     const out = await runScenario({});
     expect(out.gateway.models).toEqual([STRONG_MODEL]);
     // Вход повтора тот же, что у основной: все кандидаты подбора, не отдельные строки.
@@ -218,7 +226,8 @@ describe('Q1: условие повтора', () => {
   test('нет записи настройки - повтора нет, показ как у основной', async () => {
     const out = await runScenario({ setting: false });
     expect(out.gateway.models).toEqual([]);
-    expect(out.ids).toContain('s05');
+    expect(out.ids).not.toContain('s05');
+    expect(out.ids.length + out.truncated).toBe(SUPPLIERS);
     const ev = out.events.find((item) => item.event === 'candidate_verdict_recheck');
     expect(ev?.fields.triggered).toBe(0);
     expect(ev?.fields.reason).toBe('no_setting');
@@ -252,10 +261,10 @@ describe('Q1: приоритет вердикта повтора', () => {
   test('foreign повтора убирает кандидата из показа и «ещё N»', async () => {
     const base = await runScenario({ setting: false });
     const out = await runScenario({});
-    for (const id of ['s05', 's06', 's07']) {
-      expect(base.ids).toContain(id);
-      expect(out.ids).not.toContain(id);
-    }
+    for (const id of ['s05', 's06', 's07']) expect(out.ids).not.toContain(id);
+    // Три чужих убраны и из «ещё N»: всего было 14, стало 11.
+    expect(base.ids.length + base.truncated).toBe(SUPPLIERS);
+    expect(out.ids.length + out.truncated).toBe(SUPPLIERS - 3);
     // F11: после повтора в десятке только same (5), 6 похожих и так считаются в «ещё N».
     expect(out.ids.length).toBe(SAME_COUNT + 1);
     expect(out.truncated).toBe(SUPPLIERS - 3 - out.ids.length);
@@ -316,15 +325,40 @@ describe('F11: similar повтора - в «ещё 10», не в первую �
     expect(out.similarReasons.get('s01')).toBe('другая форма');
   });
 
-  test('без повтора поведение прежнее: похожие в десятке', async () => {
-    const out = await runScenario({ mainOf: MAIN, strongOf: STRONG, suppliers: 8, setting: false });
+  test('F12: без повтора то же правило - в десятке same и unknown, similar в «ещё»', async () => {
+    const out = await runScenario({
+      mainOf: MAIN,
+      suppliers: 8,
+      setting: false,
+      morePage: true,
+    });
     expect(out.gateway.models.length).toBe(0);
-    expect(out.ids.length).toBe(8);
+    expect(out.ids.sort()).toEqual(['s01', 's02', 's03', 's04', 's08']);
+    expect(out.truncated).toBe(3);
+    expect((out.pageTwo ?? []).sort()).toEqual(['s05', 's06', 's07']);
+    expect(out.sameShown).toBe(4);
   });
 
-  test('повтор не удался (сбой): похожие остаются в десятке', async () => {
+  test('F12: same нет ни одного - шапка и похожие с причиной', async () => {
+    const out = await runScenario({
+      mainOf: () => 'similar',
+      suppliers: 4,
+      setting: false,
+    });
+    expect(out.ids.length).toBe(4);
+    expect(out.sameShown).toBe(0);
+    expect(out.header.join('\n')).toContain('Тех же нет, вот ближайшие похожие');
+    expect(out.similarReasons.get('s01')).toBe('тест');
+  });
+
+  test('F12: same есть - шапки «тех же нет» нет', async () => {
+    const out = await runScenario({ mainOf: MAIN, suppliers: 8, setting: false });
+    expect(out.header.join('\n')).not.toContain('Тех же нет');
+  });
+
+  test('повтор не удался (сбой): правило то же, similar в «ещё»', async () => {
     const out = await runScenario({ mainOf: MAIN, strongOf: STRONG, suppliers: 8, mode: 'throw' });
-    expect(out.ids.length).toBe(8);
+    expect(out.ids.sort()).toEqual(['s01', 's02', 's03', 's04', 's08']);
   });
 });
 

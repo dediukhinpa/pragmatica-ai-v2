@@ -365,6 +365,13 @@ export function unknownVerdictLines(proposal: ShortlistProposal): string[] {
   return shown.length === 0 ? [] : [UNKNOWN_VERDICT_HEAD_TEXT];
 }
 
+/** F12: «тех же» нет ни одного, показаны ближайшие похожие (каждая строка - с причиной). */
+export const NO_SAME_HEAD_TEXT = 'Тех же нет, вот ближайшие похожие.';
+
+function noSameLines(proposal: ShortlistProposal): string[] {
+  return proposal.noSame === true ? [NO_SAME_HEAD_TEXT] : [];
+}
+
 function noPlaceMatchLines(proposal: ShortlistProposal): string[] {
   const where = proposal.placeWhere;
   if (where === undefined || proposal.entries.length === 0) return [];
@@ -465,6 +472,7 @@ export function shortlistHeaderLines(
     // .82: место требовали, а подтверждённых в нём нет - говорит код, не модель.
     ...noPlaceMatchLines(proposal),
     ...noMakerInPlaceLines(proposal),
+    ...noSameLines(proposal),
     ...unknownVerdictLines(proposal),
     ...orderRuleLines(proposal),
     // Скрытое по отказам сотрудника и итог поиска в интернете - тоже слова кода (R16, R29).
