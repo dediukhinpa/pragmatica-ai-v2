@@ -1,0 +1,10 @@
+--- src/domain/shortlist.ts
++++ src/domain/shortlist.ts
+@@ -295,7 +295,6 @@
+   webPrices: z.array(marketPriceSampleSchema).optional(),
+   leadTime: z.string().min(1).optional(),
+   website: z.string().min(1).optional(),
+-  offerText: z.string().max(2000).optional(),
+   specialization: z.string().min(1).optional(),
+   cardGroup: z.string().min(1).max(CARD_GROUP_MAX_CHARS).optional(),
+   goodsUnchecked: z.literal(true).optional(),

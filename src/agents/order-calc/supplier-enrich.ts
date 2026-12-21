@@ -34,11 +34,11 @@ import {
   isWebSearchLimited,
   mapPool,
   readState,
-  runAuditedWebSearch,
   runAuditedWebUrlRead,
   stableHash,
   toStoredJson,
 } from '@business-ai/core';
+import { runTurnWebSearch } from '../../web-search-turn';
 import {
   EXTERNAL_SUPPLIER_PREFIX,
   REGISTRY_PERSON_ROLES,
@@ -518,9 +518,10 @@ async function siteFromSearch(
     const first = supplierSiteFromHits(name, hits, excluded);
     if (first !== null) return { url: first, by: 'rule', modelFailed: false };
   }
-  const search = await runAuditedWebSearch(deps, context, query.siteQuery, {
+  const search = await runTurnWebSearch(deps, context, query.siteQuery, {
     limit: SEARCH_HITS_LIMIT,
     charge: false,
+    optional: true,
     ...(query.piiAllowed ? { piiAllowedInQuery: true } : {}),
   });
   const all = [...hits, ...search.hits];
@@ -562,10 +563,11 @@ async function contactsFromSearch(
   const search = enrichmentQuery(siteUrl);
   if (search === null) return {};
   try {
-    const outcome = await runAuditedWebSearch(deps, context, search.query, {
+    const outcome = await runTurnWebSearch(deps, context, search.query, {
       limit: CONTACTS_HITS_LIMIT,
       siteDomain: search.domain,
       charge: false,
+      optional: true,
     });
     // Только страницы этого же сайта: чужой фрагмент даст чужой телефон.
     const texts = outcome.hits
@@ -592,9 +594,10 @@ async function searchRegistries(
 ): Promise<{ hits: readonly WebSearchHit[]; registryUrls: string[] }> {
   // Поиски обогащения не тратят лимит хода и сотрудника (решение владельца 28.10); остаются
   // аудит и суточный предел самого Яндекса (YANDEX_SEARCH_DAILY_MAX).
-  const search = await runAuditedWebSearch(deps, context, query.query, {
+  const search = await runTurnWebSearch(deps, context, query.query, {
     limit: SEARCH_HITS_LIMIT,
     charge: false,
+    optional: true,
     ...(query.piiAllowed ? { piiAllowedInQuery: true } : {}),
   });
   const registryUrls = search.hits

@@ -3,6 +3,7 @@ import { WebSearchLimiter, isWebSearchLimited } from '@business-ai/core';
 
 import {
   WEB_SEARCHES_PER_TURN_MAX,
+  WEB_SEARCHES_RESERVED_FOR_MAIN,
   runTurnWebSearch,
 } from '../../src/web-search-turn';
 import { buildDiscoveryWorld, employeeContext, hit } from './supplier-discovery-support';
@@ -59,5 +60,31 @@ describe('Q4c: поиск на ход', () => {
     }
     expect(isWebSearchLimited(failure)).toBe(true);
     expect(world.searches).toHaveLength(WEB_SEARCHES_PER_TURN_MAX);
+  });
+});
+
+describe('Q4c: второстепенные запросы отсекаются первыми', () => {
+  test('основным остаётся запас, второстепенные упираются в меньший порог', async () => {
+    const world = await buildDiscoveryWorld({ hitsBySearch: [] });
+    world.deps.webSearchLimiter = new WebSearchLimiter({
+      clock: world.deps.clock,
+      maxPerTurn: 100,
+      userMaxPerWindow: 1000,
+    });
+    const context = employeeContext('op-cache-4');
+    const optionalRoom = WEB_SEARCHES_PER_TURN_MAX - WEB_SEARCHES_RESERVED_FOR_MAIN;
+    for (let i = 0; i < optionalRoom; i += 1) {
+      await runTurnWebSearch(world.deps, context, `реквизиты ${i}`, { limit: 5, optional: true });
+    }
+    let failure: unknown;
+    try {
+      await runTurnWebSearch(world.deps, context, 'реквизиты ещё', { limit: 5, optional: true });
+    } catch (error) {
+      failure = error;
+    }
+    expect(isWebSearchLimited(failure)).toBe(true);
+    // Основной запрос проходит: запас за ним.
+    await runTurnWebSearch(world.deps, context, 'основной запрос', { limit: 5 });
+    expect(world.searches).toHaveLength(optionalRoom + 1);
   });
 });

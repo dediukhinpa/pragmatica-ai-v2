@@ -128,9 +128,12 @@ async function harness(
   return result;
 }
 
+/** Каждая сборка - новый ход: кэш поиска (.84, Q4c) живёт в пределах хода, а не между ходами. */
+let buildTurn = 100;
+
 async function build(
   h: Harness,
-  context: ToolContext = CTX,
+  context: ToolContext = { ...CTX, turnNumber: (buildTurn += 1) },
 ): ReturnType<typeof buildShortlist.execute> {
   await searchKnowledgeSuppliers.execute({ requestId: REQUEST_ID }, h.deps, context);
   return buildShortlist.execute({ requestId: REQUEST_ID, limit: 10 }, h.deps, context);
