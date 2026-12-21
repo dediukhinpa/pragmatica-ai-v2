@@ -296,6 +296,8 @@ export const SITE_PROOFS = ['exact', 'similar'] as const;
 const SITE_PROOF_NOTE_MAX_CHARS = 400;
 export type SiteProof = (typeof SITE_PROOFS)[number];
 
+/** Самый длинный текст предложения кандидата для оценки (знаки). */
+export const CANDIDATE_OFFER_TEXT_MAX_CHARS = 2000;
 const supplierDetailsShape = {
   city: z.string().min(1).optional(),
   address: z.string().min(1).optional(),
@@ -314,7 +316,7 @@ const supplierDetailsShape = {
   webPrices: z.array(marketPriceSampleSchema).optional(),
   leadTime: z.string().min(1).optional(),
   website: z.string().min(1).optional(),
-  offerText: z.string().max(2000).optional(),
+  offerText: z.string().max(CANDIDATE_OFFER_TEXT_MAX_CHARS).optional(),
   specialization: z.string().min(1).optional(),
   cardGroup: z.string().min(1).max(CARD_GROUP_MAX_CHARS).optional(),
   goodsUnchecked: z.literal(true).optional(),
@@ -380,8 +382,6 @@ export interface SupplierCandidate extends SupplierDetails {
 }
 /** Какой вердикт страницы берётся при нескольких у одного поставщика: от лучшего к худшему. */
 const SITE_VERDICT_PREFERENCE: readonly string[] = ['same', 'similar', 'unknown', 'foreign'];
-/** Самый длинный текст предложения кандидата для оценки (знаки). */
-export const CANDIDATE_OFFER_TEXT_MAX_CHARS = 2000;
 const supplierCandidateSchema: z.ZodType<SupplierCandidate, z.ZodTypeDef, unknown> =
   z.object({
     name: z.string().min(1),
@@ -395,7 +395,6 @@ const supplierCandidateSchema: z.ZodType<SupplierCandidate, z.ZodTypeDef, unknow
     verdict: z.lazy(() => shortlistVerdictSchema).optional(),
     modelOrder: z.number().int().min(0).optional(),
     modelBatch: z.number().int().min(0).optional(),
-    offerText: z.string().max(CANDIDATE_OFFER_TEXT_MAX_CHARS).optional(),
     ...supplierDetailsShape,
   });
 
@@ -740,6 +739,8 @@ export interface ShortlistProposal {
   webAllRejected?: true | undefined;
   /** Проверка найденных сайтов не сработала (D20): строка «повторите запрос». */
   webCheckFailed?: true | undefined;
+  /** F12: «тех же» нет ни одного, показаны ближайшие похожие: шапка «Тех же нет...». */
+  noSame?: true | undefined;
 }
 
 /** Строка исключена отказом сотрудника: по id, а у записей без id отказов - по названию. */
@@ -772,6 +773,7 @@ export const shortlistProposalSchema: z.ZodType<ShortlistProposal, z.ZodTypeDef,
       hiddenReady: z.number().int().nonnegative().optional(),
       webAllRejected: z.literal(true).optional(),
       webCheckFailed: z.literal(true).optional(),
+      noSame: z.literal(true).optional(),
     }),
   );
 

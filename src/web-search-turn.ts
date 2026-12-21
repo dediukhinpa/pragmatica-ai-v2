@@ -21,7 +21,12 @@ const TURNS_KEPT = 8;
 
 type SearchHost = Parameters<typeof runAuditedWebSearch>[0];
 type SearchContext = Parameters<typeof runAuditedWebSearch>[1];
-type SearchOptions = NonNullable<Parameters<typeof runAuditedWebSearch>[3]>;
+type AuditedOptions = NonNullable<Parameters<typeof runAuditedWebSearch>[3]>;
+/** Опции поиска; `optional` - второстепенный запрос (реквизиты, контакты): отсекается первым. */
+type SearchOptions = AuditedOptions & { optional?: boolean };
+
+/** Сколько поисков хода оставлено основным запросам: второстепенные до этого порога. */
+export const WEB_SEARCHES_RESERVED_FOR_MAIN = 6;
 
 interface Cached {
   limit: number;
@@ -77,14 +82,19 @@ export async function runTurnWebSearch(
     const outcome = await cached.outcome;
     return { ...outcome, hits: outcome.hits.slice(0, Math.min(limit, outcome.hits.length)) };
   }
-  if (state.done >= WEB_SEARCHES_PER_TURN_MAX) {
+  const ceiling =
+    options.optional === true
+      ? WEB_SEARCHES_PER_TURN_MAX - WEB_SEARCHES_RESERVED_FOR_MAIN
+      : WEB_SEARCHES_PER_TURN_MAX;
+  if (state.done >= ceiling) {
     throw new WebSearchRateLimitedError(
       `Лимит поиска в интернете: не более ${WEB_SEARCHES_PER_TURN_MAX} поисков за один ответ.`,
     );
   }
   // Списывается до await: параллельные шаги не превысят предел хода.
   state.done += 1;
-  const outcome = runAuditedWebSearch(host, context, query, options);
+  const { optional: _optional, ...audited } = options;
+  const outcome = runAuditedWebSearch(host, context, query, audited);
   state.cache.set(key, { limit, outcome });
   try {
     return await outcome;
