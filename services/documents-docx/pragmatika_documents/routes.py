@@ -82,6 +82,7 @@ from pragmatika_documents.minpromtorg_index import (
     build_registry_index,
     fetch_registry_file,
 )
+from pragmatika_documents.xls_convert import ERR_MISMATCH, ConversionMismatch, xls_to_xlsx
 from pragmatika_documents.xlsx_column import add_price_column
 
 logger = logging.getLogger(__name__)
@@ -103,6 +104,8 @@ ROUTE_PDF_LAYOUT = "/docx/pdf-layout"
 ROUTE_PDF_CROP = "/docx/pdf-crop"
 # Префикс общий с остальными проектными ручками: по нему их отличают проверки выкатки.
 ROUTE_PRICE_COLUMN = "/docx/xlsx-price-column"
+# Старый .xls сотрудника в .xlsx с фото и оформлением; результат сверен с исходным файлом.
+ROUTE_XLS_TO_XLSX = "/docx/xls-to-xlsx"
 # Забор реестра Минпромторга с источника и разбор в индекс по ИНН (суточная задача).
 ROUTE_MINPROMTORG_FETCH = "/docx/minpromtorg-fetch"
 # Разбор присланного файла реестра в индекс по ИНН (запасной путь: сотрудник прислал XLSX).
@@ -125,6 +128,7 @@ DOCX_ROUTES = (
     ROUTE_PDF_LAYOUT,
     ROUTE_PDF_CROP,
     ROUTE_PRICE_COLUMN,
+    ROUTE_XLS_TO_XLSX,
     ROUTE_MINPROMTORG_FETCH,
     ROUTE_MINPROMTORG_INDEX,
     ROUTE_APPENDIX,
@@ -340,6 +344,18 @@ class PriceColumnParams(BaseModel):
 
 class PriceColumnRequest(PriceColumnParams):
     """Тело запроса новой колонки цены: xlsx в base64."""
+
+    content_base64: str
+
+
+class XlsToXlsxParams(BaseModel):
+    """Параметры /docx/xls-to-xlsx: имя файла нужно лишь для журнала."""
+
+    file_name: str = ""
+
+
+class XlsToXlsxRequest(XlsToXlsxParams):
+    """Тело /docx/xls-to-xlsx: .xls в base64."""
 
     content_base64: str
 
@@ -933,6 +949,34 @@ def register_docx_routes(
 
         return await _guarded(
             file_route(request, PriceColumnRequest, PriceColumnParams, decode_docx, run, gate)
+        )
+
+    @app.post(ROUTE_XLS_TO_XLSX)
+    async def xls_to_xlsx_route(request: Request) -> Response:
+        """Переводит .xls в .xlsx: фото, формулы и оформление остаются.
+
+        Ответ `{cells, pictures, formulas, warnings, content_base64}`. Результат не совпал с
+        исходным файлом - 422 `{"error": "conversion_mismatch", "codes": [...]}`.
+        """
+
+        def run(data: Source, _body: XlsToXlsxParams, _sink: BinaryIO | None) -> dict[str, Any]:
+            try:
+                result = xls_to_xlsx(read_all(data), cfg.limits)
+            except ConversionMismatch as exc:
+                logger.warning("перевод xls: не совпало: %s", ",".join(exc.codes))
+                raise HTTPException(
+                    HTTP_UNPROCESSABLE, {"error": ERR_MISMATCH, "codes": exc.codes}
+                ) from exc
+            return {
+                "cells": result.cells,
+                "pictures": result.pictures,
+                "formulas": result.formulas,
+                "warnings": result.warnings,
+                RESULT_CONTENT_KEY: result.content,
+            }
+
+        return await _guarded(
+            file_route(request, XlsToXlsxRequest, XlsToXlsxParams, decode_docx, run, gate)
         )
 
     @app.post(ROUTE_MINPROMTORG_FETCH)

@@ -18,8 +18,9 @@ FROM ${BAI_DOCUMENTS_BASE}
 USER root
 # Тот же минимальный набор и та же закреплённая версия, что в платформенном documents.Dockerfile
 # при WITH_LIBREOFFICE=1: Writer (договоры .doc и RTF) и Impress (старый .ppt в правке цен через
-# pptx; без него `DOCUMENTS_PPT_CONVERT` отвечает unsupported_format) без интерфейса и без
-# рекомендованных пакетов (Java, Base, Calc, справка); шрифты с кириллицей (Liberation - метрики
+# pptx; без него `DOCUMENTS_PPT_CONVERT` отвечает unsupported_format), плюс Calc (старый .xls
+# прайса в .xlsx, `/docx/xls-to-xlsx`) без интерфейса и без рекомендованных пакетов (Java, Base,
+# справка); шрифты с кириллицей (Liberation - метрики
 # Times New Roman и Arial) нужны,
 # чтобы вёрстка после конвертации не разваливалась. Если зеркало Debian убрало эту версию, сборка
 # падает на этом шаге: проверьте `apt-cache policy libreoffice-writer-nogui` и обновите версию
@@ -29,6 +30,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         "libreoffice-writer-nogui=${LIBREOFFICE_VERSION}" \
         "libreoffice-impress-nogui=${LIBREOFFICE_VERSION}" \
+        "libreoffice-calc-nogui=${LIBREOFFICE_VERSION}" \
         fonts-dejavu-core fonts-liberation2 \
     && rm -rf /var/lib/apt/lists/*
 # httpx нужен проектному модулю minpromtorg_index (запрос в реестр Минпромторга по цепочке

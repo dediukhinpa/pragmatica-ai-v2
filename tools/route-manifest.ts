@@ -211,6 +211,7 @@ export const SERVICE_TABLE: Readonly<Record<string, FileRule>> = z
     'project:docx-pages-client.ts': { default: DOCUMENTS },
     'project:minpromtorg-client.ts': { default: DOCUMENTS },
     'project:price-column-client.ts': { default: DOCUMENTS },
+    'project:xls-convert-client.ts': { default: DOCUMENTS },
     'project:price-spots-client.ts': { default: DOCUMENTS },
     'project:kit/adapters/http/http-contract-amender.ts': { default: DOCUMENTS },
     'project:kit/adapters/http/http-price-file-editor.ts': { default: DOCUMENTS },

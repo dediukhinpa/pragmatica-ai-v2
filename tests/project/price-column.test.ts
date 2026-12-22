@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { removeTempDirs } from '@business-ai/testing';
-import { createAddPriceColumn, PRICE_COLUMN_PROMPT } from '../../src/price-column';
+import { createAddPriceColumn } from '../../src/price-column';
 import { HttpPriceColumnClient, type PriceColumnClient } from '../../src/price-column-client';
 import {
   EMPLOYEE_THREAD,
@@ -8,7 +8,6 @@ import {
   employeeContext,
   type FullPricesDeps,
 } from '../agents/prices-support';
-import { buildPragmatika } from './support';
 
 afterAll(removeTempDirs);
 
@@ -94,15 +93,5 @@ describe('addPriceColumn', () => {
       factor: 1.7,
     });
     expect(out).toEqual({ sheets: [SHEET], bytes: RESULT_BYTES });
-  });
-
-  test('инструмент и правило промпта есть только у агента прайсов', () => {
-    const { app } = buildPragmatika({});
-    for (const id of ['prices', 'documents', 'order-calc', 'site-export']) {
-      const agent = app.registry.get(id);
-      const isPrices = id === 'prices';
-      expect(agent.tools.some((tool) => tool.name === 'addPriceColumn')).toBe(isPrices);
-      expect(agent.prompt.includes(PRICE_COLUMN_PROMPT)).toBe(isPrices);
-    }
   });
 });

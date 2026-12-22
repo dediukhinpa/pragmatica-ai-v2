@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { DomainError, defineTool, requirePort, validateTableSheets } from '@business-ai/core';
+import {
+  DomainError, defineTool, extensionOf, requirePort, validateTableSheets,
+} from '@business-ai/core';
 import type { TableCell, TableSheet } from '@business-ai/core';
 import { chatThreadOf, turnPredecessor } from '@business-ai/core';
 import { stableHash } from '@business-ai/core';
@@ -44,7 +46,12 @@ const PRICE_HEADER = /(?:цен|стоим|price|опт|розн|руб)/iu;
 const COPY_FORMAT = 'xlsx';
 /** Окончание имени файла-копии. */
 const COPY_SUFFIX = ' (копия)';
-const STATUSES = ['sent', 'unknown_column', 'too_large', 'nothing_to_copy'] as const;
+const STATUSES = [
+  'sent', 'unknown_column', 'too_large', 'nothing_to_copy', 'use_price_sheet',
+] as const;
+/** Книга Excel: столбцы в ней считаются на месте, без потери фото. */
+const XLSX_EXTENSION = '.xlsx';
+const XLS_EXTENSION = '.xls';
 
 interface CopyInput {
   path: string;
@@ -52,6 +59,8 @@ interface CopyInput {
   percent?: number | undefined;
   priceColumns?: string[] | undefined;
   decimals?: number | undefined;
+  /** Сотрудник согласился получить таблицу без фото и оформления. */
+  withoutPictures?: boolean | undefined;
 }
 
 const skippedSchema = z.object({ place: z.string(), reason: z.string() });
@@ -231,7 +240,11 @@ function priceColumnsOf(
     const titles = (header.titles[index] ?? []).map((text) => normalizeHeader(text));
     if (wanted !== undefined) {
       // Названные столбцы: совпадение с любой строкой шапки; одинаковые названия - все
-      const hits = titles.filter((title) => wanted.has(title));
+      const own = (header.ownTitles[index] ?? []).map((text) => normalizeHeader(text));
+      // Столбец совсем без подписи в многострочной шапке название соседа не получает: так
+      // «РРЦ с НДС» захватывала «цену за штуку» правее (жалоба 21.12)
+      const untitled = header.dataStart > 1 && own.length === 0;
+      const hits = (untitled ? [] : titles).filter((title) => wanted.has(title));
       if (hits.length > 0) found.add(index);
       for (const hit of hits) resolved.add(hit);
       continue;
@@ -251,6 +264,11 @@ function factorOf(input: CopyInput): number {
   }
   if (input.multiplier !== undefined) return input.multiplier;
   return input.percent === undefined ? 1 : 1 + input.percent / PERCENT;
+}
+
+/** Файл правится на месте с фото и оформлением, копия вместо него не нужна. */
+function inPlace(extension: string, requested: boolean): boolean {
+  return extension === XLS_EXTENSION || (requested && extension === XLSX_EXTENSION);
 }
 
 /** Ключ операции: один и тот же запрос на одном файле отправляется один раз. */
@@ -280,9 +298,10 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
   sideEffect: true,
   description:
     'Собрать XLSX-КОПИЮ прайса из файла сотрудника (docx, doc, pdf с текстовым слоем, pptx, ' +
-    'xls, xlsx, csv) и отправить её сотруднику: каждая таблица файла - отдельный лист, цены ' +
+    'csv; xlsx и xls правит updatePriceSheet) и отправить её сотруднику: каждая таблица ' +
+    'файла - отдельный лист, цены ' +
     'меняет КОД, а не вы. Используйте вместо createFile и runDataScript, когда сотрудник ' +
-    'согласился на xlsx-копию с новыми ценами (для xls согласие не нужно: делайте сразу; ' +
+    'согласился на xlsx-копию с новыми ценами (' +
     'наценка, «умножь на 2,074», «плюс 10%») или ' +
     'просто попросил прайс в xlsx: большую таблицу через ваш ответ не передать, она не ' +
     'поместится. path - идентификатор файла (listIntakeFiles или fileRef). Наценка: ' +
@@ -295,13 +314,16 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
     'без него как в ячейке. Картинки и оформление в копию не переносятся (только таблицы): ' +
     'скажите об этом сотруднику. status=unknown_column - спросите сотрудника одним вопросом ' +
     'со списком столбцов из message. status=too_large - таблица не помещается в xlsx, ' +
-    'передайте причину из message. Сообщите сотруднику числа и message дословно.',
+    'передайте причину из message. status=use_price_sheet - вызовите updatePriceSheet. ' +
+    'withoutPictures=true - только если сотрудник согласился на таблицу без фото. Сообщите ' +
+    'сотруднику числа и message дословно.',
   inputSchema: z.object({
     path: z.string().min(1),
     multiplier: z.number().positive().max(MAX_MULTIPLIER).optional(),
     percent: z.number().gt(-MAX_DECREASE_PERCENT).max(MAX_INCREASE_PERCENT).optional(),
     priceColumns: z.array(z.string().min(1)).max(MAX_PRICE_COLUMNS).optional(),
     decimals: z.number().int().min(0).max(SCALE_MAX_DECIMALS).optional(),
+    withoutPictures: z.boolean().optional(),
   }),
   outputSchema: z.object({
     status: z.enum(STATUSES),
@@ -327,6 +349,14 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
     const requested = input.multiplier !== undefined || input.percent !== undefined;
     const exporter = requirePort(deps.tableExporter, 'выгрузка таблиц');
     const source = await openPriceSource(deps, input.path, context);
+    if (input.withoutPictures !== true && inPlace(extensionOf(source.name), requested)) {
+      return emptyOutput(
+        'Файл не отправлен: копия потеряла бы фото и оформление. Сам файл (xlsx и xls) правит ' +
+          'updatePriceSheet: source и target - столбец цены ("*" - все столбцы цен), factors - ' +
+          'множитель; xls без расчёта он просто переведёт в xlsx. Вызови его.',
+        'use_price_sheet',
+      );
+    }
     const parsed = await parseSource(deps.parser, source, deps.turnScope);
     const tables = parsed.tables.filter((table) => table.length > 0);
     if (parsed.needsOcr || tables.length === 0) {
@@ -377,6 +407,11 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
                 });
               }
             }
+            cells.push(raw);
+            continue;
+          }
+          // Сотрудник назвал столбцы - остальные не трогаем, даже если в них знак валюты
+          if (wanted !== undefined && !priced.has(col)) {
             cells.push(raw);
             continue;
           }

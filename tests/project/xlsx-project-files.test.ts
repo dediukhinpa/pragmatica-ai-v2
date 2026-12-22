@@ -448,6 +448,8 @@ describe('сборка и места выгрузки', () => {
       'src/agents/suppliers/export-suppliers.ts',
       'src/agents/suppliers/supplier-template.ts',
       'src/assembly/price-file-copy.ts',
+      // patch-225: прайс из текста сотрудника, порт из зависимостей агента прайсов.
+      'src/price-sheet-tool.ts',
       'src/scan-price-copy.ts',
       'src/supplier-dossier.ts',
     ]);
