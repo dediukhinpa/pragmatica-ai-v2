@@ -1,4 +1,4 @@
-import type { SupplierCard } from '../../kit/domain/supplier-card';
+import { hasUnclearName, type SupplierCard } from '../../kit/domain/supplier-card';
 
 /**
  * Подозрительная карточка поставщика, заведённая из файла (задача 207, бой 16.12: в шорт-лист
@@ -63,4 +63,14 @@ export function isSuspiciousFileCard(
   if (card.source !== 'file') return false;
   if (hasCompanyEvidence(card)) return false;
   return fileNameSigns(card.name).length > 0;
+}
+
+/**
+ * Название карточки надо уточнить (пакет 86): действующая пометка или прежний признак обрывка
+ * из файла. Такая карточка в подбор не идёт.
+ */
+export function needsNameClarification(
+  card: Parameters<typeof isSuspiciousFileCard>[0] & { unclearName?: string | undefined },
+): boolean {
+  return hasUnclearName(card) || isSuspiciousFileCard(card);
 }

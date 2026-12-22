@@ -105,6 +105,11 @@ export interface SaveCardOptions {
   createOnly?: boolean | undefined;
   /** `updatedAt` карточки, на которой построена запись (оптимистичная проверка версии). */
   expectedUpdatedAt?: string | undefined;
+  /**
+   * Сотрудник подтвердил название: пометка `unclearName` снимается. Без опции обновление
+   * существующей карточки пометку не трогает, при создании пишется `card.unclearName`.
+   */
+  nameConfirmed?: boolean | undefined;
 }
 /** Режим поиска поставщиков по товару (см. `PriceRepository.searchSuppliersByProduct`). */
 export interface SupplierProductSearchOptions {

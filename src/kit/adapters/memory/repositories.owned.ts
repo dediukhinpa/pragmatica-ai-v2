@@ -216,8 +216,10 @@ export class MemorySupplierRepository implements SupplierRepository {
 
   async upsert(input: Supplier): Promise<void> {
     // Те же правила записи реквизитов, что в Postgres-адаптере.
-    const prepared = prepareSupplierForWrite(input);
+    const { unclearName: _ignored, ...prepared } = prepareSupplierForWrite(input);
     const existing = this.items.get(prepared.id);
+    // Как в базе: upsert столбец пометки не пишет, прежнее значение остаётся.
+    const mark = existing?.supplier.unclearName;
     if (existing === undefined) {
       this.items.set(prepared.id, { supplier: prepared, parts: emptyParts(this.now()) });
       return;
@@ -241,7 +243,10 @@ export class MemorySupplierRepository implements SupplierRepository {
         ...(primary.fullName === undefined ? {} : { contactName: primary.fullName }),
       };
     }
-    this.items.set(prepared.id, { supplier, parts });
+    this.items.set(prepared.id, {
+      supplier: { ...supplier, ...(mark === undefined ? {} : { unclearName: mark }) },
+      parts,
+    });
   }
 
   async get(id: string): Promise<Supplier | null> {
@@ -353,7 +358,14 @@ export class MemorySupplierRepository implements SupplierRepository {
         ? {}
         : { bitrixCompanyId: card.bitrixCompanyId ?? existing?.parts.bitrixCompanyId }),
     };
-    const record = { supplier, parts: cloneParts(parts) };
+    // Пометка: новая запись берёт её из карточки, обновление не трогает.
+    const { unclearName: given, ...rest } = supplier;
+    const mark = existing === undefined ? given : existing.supplier.unclearName;
+    const stored =
+      options.nameConfirmed === true || mark === undefined
+        ? rest
+        : { ...rest, unclearName: mark };
+    const record = { supplier: stored, parts: cloneParts(parts) };
     this.items.set(card.id, record);
     return this.cardOf(record);
   }
