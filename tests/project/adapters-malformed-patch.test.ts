@@ -113,6 +113,33 @@ describe('терпимый разбор нажатия кнопки', () => {
     expect(map(commandData({ chat: null, user: { id: 42, bot: '0' } })).reason).toBe('malformed');
   });
 
+  // .84e: форма боевого нажатия 22.12 (раскладка ключей из bitrix24_event_malformed_shape,
+  // значения синтетические): chat пришёл массивом, у message и user - полные наборы полей.
+  test('боевая форма: chat массивом -> кнопка из личного чата нажавшего', () => {
+    const message = {
+      id: 10, chatId: 3, chat_id: 3, authorId: 42, author_id: 42, date: 'd', text: 'SECRET-TEXT',
+      isSystem: false, uuid: 'u', forward: null, params: [], viewedByOthers: false, block: false,
+    };
+    const user = {
+      id: 42, active: true, name: 'Иван Секретов', firstName: 'Иван', lastName: 'С', bot: false,
+      type: 'employee', extranet: false, connector: false, departments: [1], phones: [],
+    };
+    const real = commandData({ chat: [], message, user });
+    const result = map(real);
+    expect(isButton(result)).toBe(true);
+    expect(result.userId).toBe('42');
+    // массив с объектом диалога - берётся он, чужой диалог по-прежнему group
+    expect(isButton(map(commandData({ chat: [{ dialogId: '42', type: 'private' }] })))).toBe(true);
+    expect(map(commandData({ chat: [{ dialogId: 'chat7', type: 'chat' }] })).reason).toBe('group');
+    // бот, чужая кнопка и чужая команда при chat массивом - как раньше
+    expect(map(commandData({ chat: [], user: { id: 42, bot: true } })).reason).toBe('bot');
+    const other = { command: 'other', params: BUTTON, context: 'keyboard' };
+    expect(map(commandData({ chat: [], command: other })).reason).toBe('malformed');
+    const shape = mapping.describeEventShape('order', 'ONIMBOTV2COMMANDADD', real);
+    expect(shape.chatKeys).toBe('<array:0>');
+    for (const marker of SECRET_MARKERS) expect(JSON.stringify(shape)).not.toContain(marker);
+  });
+
   test('сообщения (MESSAGEADD) терпимым разбором не затронуты', () => {
     const data = { chat: { dialogId: '42' }, user: { id: 42, bot: '0' }, message: { text: 'q' } };
     expect(mapping.mapEvent(ROUTE, 1, 'ONIMBOTV2MESSAGEADD', data).reason).toBe('malformed');
