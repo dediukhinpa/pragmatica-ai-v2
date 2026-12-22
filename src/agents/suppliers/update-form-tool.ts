@@ -68,6 +68,7 @@ import {
   type FormRecordCells,
   type FormRecordSheet,
 } from './update-form-layout';
+import { UNCLEAR_COLUMN_HEADER, unclearCell } from './card-cells';
 import { resolveSupplierField } from './supplier-template';
 import {
   FORM_GUIDE_SHEET,
@@ -287,7 +288,9 @@ async function pickCards(
       if (source === null) continue;
       if (source === 'category') picked.categoryHits += 1;
       if (input.kind !== undefined && card.supplierKinds?.includes(input.kind) !== true) continue;
-      if (input.onlyIncomplete === true && !isIncomplete(card, plan)) continue;
+      // Карточка с неуточнённым названием тоже незаполненная: из анкеты она не выпадает.
+      const complete = !isIncomplete(card, plan) && unclearCell(card) === '';
+      if (input.onlyIncomplete === true && complete) continue;
       picked.cards.push(card);
       if (source === 'category') picked.byCategory += 1;
       else picked.byPrice += 1;
@@ -337,21 +340,28 @@ const editable = (text: string, optional: boolean): FormCell => ({
 
 function cardsSheet(cards: readonly SupplierCard[], plan: FormPlan): FormSheet {
   const keys = plan.columns.map((column) => column.key);
+  // Пакет 86: колонка отметки (только для чтения) есть, когда в файле есть помеченные.
+  const marked = cards.some((card) => unclearCell(card) !== '');
   return {
     name: FORM_CARDS_SHEET,
     frozenColumns: FROZEN_COLUMNS,
     columns: [
       { width: ID_WIDTH },
       ...keys.map((key) => ({ width: key === 'name' ? NAME_WIDTH : CARD_WIDTH })),
+      ...(marked ? [{ width: CARD_WIDTH }] : []),
       { width: CODE_WIDTH, hidden: true },
     ],
     rows: [
-      [FORM_ID_HEADER, ...plan.columns.map((item) => item.header), FORM_CONTROL_HEADER].map(
-        header,
-      ),
+      [
+        FORM_ID_HEADER,
+        ...plan.columns.map((item) => item.header),
+        ...(marked ? [UNCLEAR_COLUMN_HEADER] : []),
+        FORM_CONTROL_HEADER,
+      ].map(header),
       ...cards.map((card) => [
         service(card.id),
         ...keys.map((key) => editable(formCardText(card, key), key === 'note')),
+        ...(marked ? [service(unclearCell(card))] : []),
         service(encodeFormControl(card, keys)),
       ]),
     ],
