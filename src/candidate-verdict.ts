@@ -95,6 +95,9 @@ export function unknownVerdict(source: VerdictSource = 'failure'): CandidateVerd
   return { verdict: 'unknown', source };
 }
 
+/** Состояние признака от модели: «следует из вида товара»; в вердикте хранится как confirmed. */
+export const TRAIT_STATE_IMPLIED = 'implied';
+
 const isVerdictValue = (value: string): value is VerdictValue =>
   (SHORTLIST_VERDICTS as readonly string[]).includes(value);
 const isTraitState = (value: string): value is TraitState =>
@@ -279,10 +282,17 @@ function traitStates(
     );
     const matches = exact.length === 1 ? exact : near;
     const only = matches.length === 1 ? matches[0] : undefined;
-    result.push({
-      trait,
-      state: only !== undefined && isTraitState(only.state) ? only.state : 'absent',
-    });
+    let state: TraitState = 'absent';
+    if (only?.state === TRAIT_STATE_IMPLIED) {
+      // implied («следует из вида товара») засчитывается как подтверждение, кроме цвета и
+      // объёма: это особенность исполнения, там нужно прямое подтверждение (иначе absent).
+      const group = groupOf(trait);
+      const strict = group === COLOR_TRAIT_SUFFIX || group === VOLUME_TRAIT_SUFFIX;
+      state = strict ? 'absent' : 'confirmed';
+    } else if (only !== undefined && isTraitState(only.state)) {
+      state = only.state;
+    }
+    result.push({ trait, state });
   }
   return result;
 }
@@ -323,9 +333,11 @@ const MS_PER_DAY = 86_400_000;
 /**
  * Пространство имён памяти в `workflow_state`; ключ записи -
  * `candidate-verdict:<хэш модели>:<posHash>`. v2 (.84): модель входит в ключ, вердикты v1 не
- * читаются, смена модели не тянет старые вердикты.
+ * читаются, смена модели не тянет старые вердикты. v3 (пакет 224): в ключ входит только модель,
+ * не подсказка; подсказка получила состояние признака `implied`, и записи v2 с `absent` по
+ * признаку, следующему из вида товара, не должны жить - версия поднята.
  */
-export const VERDICT_MEMORY_NAMESPACE = 'candidate-verdict.v2';
+export const VERDICT_MEMORY_NAMESPACE = 'candidate-verdict.v3';
 const VERDICT_KEY_PREFIX = 'candidate-verdict:';
 /** Знаков хэша модели в ключе памяти. */
 const MEMORY_TAG_CHARS = 12;
