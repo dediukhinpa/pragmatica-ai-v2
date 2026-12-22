@@ -102,7 +102,7 @@ export const TRAIT_STATE_IMPLIED = 'implied';
  * про цвет или объём, либо деталь с предлогом («с объёмными шапками», «без крышки», «из дерева»).
  */
 const EXECUTION_TRAIT =
-  /\d|(?<!\p{L})(?:цвет|объ[её]м(?:ом|а|у)?(?!\p{L}))|^\s*(?:с|со|без|из|под)\s/iu;
+  /\d|(?<!\p{L})(?:цвет|объ[её]м(?:ом|а|у)?(?!\p{L}))|(?:^|\s)(?:с|со|без|из|под)\s/iu;
 
 const isVerdictValue = (value: string): value is VerdictValue =>
   (SHORTLIST_VERDICTS as readonly string[]).includes(value);
