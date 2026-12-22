@@ -19,6 +19,7 @@ import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './deps';
 import { articleSampleOf, candidateOfCard, priceSampleOf, stockArticlesOf } from './search-sources';
 import { rateSupplierCards } from './supplier-rating';
 import { cardsBySimilarName } from '../suppliers/supplier-near-name';
+import { needsNameClarification, unclearNameText } from './suspicious-file-card';
 
 /**
  * Поставщики, которых сотрудник явно назвал в заявке или сообщении («подготовь запрос ТЕСТ
@@ -45,7 +46,9 @@ export interface NamedSupplierOutcome {
    * несколько карточек (см. `candidates`), не угадываем. Карточка «не работаем», названная
    * сотрудником, тоже `added`, но с `inactive: true` (решение владельца, этап 181).
    */
-  status: 'added' | 'not_found' | 'ambiguous';
+  status: 'added' | 'not_found' | 'ambiguous' | 'unclear_name';
+  /** `unclear_name`: что сказать сотруднику - строка в шорт-лист не ставится. */
+  message?: string | undefined;
   /** Карточка названного поставщика со статусом «не работаем»; строка всё равно добавлена. */
   inactive?: true | undefined;
   supplierId?: string | undefined;
@@ -72,6 +75,29 @@ export type CardMatch =
   | { kind: 'card'; card: SupplierCard }
   | { kind: 'none' }
   | { kind: 'ambiguous'; cards: SupplierCard[]; near?: true };
+
+/**
+ * Совпадение для подбора: карточки с неуточнённым названием выбывают. Других нет - `unclear`
+ * (сотруднику объясняют, что исправить); сам `findCard` их отдаёт, чтобы было что исправлять.
+ */
+export function clearMatch(
+  match: CardMatch,
+): CardMatch | { kind: 'unclear'; card: SupplierCard } {
+  if (match.kind === 'none') return match;
+  if (match.kind === 'card') {
+    return needsNameClarification(match.card) ? { kind: 'unclear', card: match.card } : match;
+  }
+  const cards = match.cards.filter((card) => !needsNameClarification(card));
+  if (cards.length === match.cards.length) return match;
+  const [first] = cards;
+  if (first === undefined) {
+    const [hidden] = match.cards;
+    return hidden === undefined ? { kind: 'none' } : { kind: 'unclear', card: hidden };
+  }
+  return cards.length === 1 && match.near !== true
+    ? { kind: 'card', card: first }
+    : { ...match, cards };
+}
 
 /** Карточки по подстроке названия: сначала как написано, затем без формы и кавычек. */
 async function searchByName(
@@ -271,7 +297,13 @@ export async function namedSupplierEntries(
   for (const raw of names) {
     const name = raw.trim();
     if (name === '') continue;
-    const match = await findCard(deps, name);
+    const match = clearMatch(await findCard(deps, name));
+    if (match.kind === 'unclear') {
+      const { card } = match;
+      const message = unclearNameText(card.name);
+      outcomes.push({ name, status: 'unclear_name', supplierId: card.id, message });
+      continue;
+    }
     if (match.kind === 'none') {
       outcomes.push({ name, status: 'not_found' });
       continue;

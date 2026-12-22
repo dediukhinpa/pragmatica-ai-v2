@@ -39,6 +39,7 @@ import {
   textCell,
 } from './agents/order-calc/shortlist-xlsx';
 import { loadProposal } from './agents/order-calc/state';
+import { withoutUnclearRows } from './agents/order-calc/suspicious-file-card';
 
 /**
  * Досье на поставщиков показанного списка собирает КОД (patch-165, .29). Бой 08:06-08:07,
@@ -138,7 +139,7 @@ async function shownProposal(
   const entries = proposal.entries.filter(
     (entry) => !isCardId(entry.supplierId) || granted.has(entry.supplierId),
   );
-  return { ...proposal, entries };
+  return { ...proposal, entries: await withoutUnclearRows(deps.suppliers, entries) };
 }
 
 /** Лист «Состав»: каждый поставщик показанного списка - строка, карточка есть или почему нет. */

@@ -59,7 +59,12 @@ import {
   SEMANTIC_LIST_MAX,
   SEMANTIC_MIN_COSINE,
 } from '../../domain/semantic-suppliers';
-import { SEMANTIC_SUPPLIERS_SQL, regionPattern, semanticHitsOf } from './supplier-semantic';
+import {
+  SEMANTIC_SUPPLIERS_SQL,
+  regionPattern,
+  semanticHitsOf,
+  unclearNameSql,
+} from './supplier-semantic';
 
 /** Параметры смыслового поиска карточек (см. `searchSuppliersSemantic`). */
 export interface SupplierRepositoryOptions {
@@ -611,6 +616,16 @@ export class PostgresSupplierRepository implements SupplierRepository {
     });
   }
 
+  async unclearNameIds(ids: readonly string[]): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db.query(
+      `SELECT s.id FROM suppliers s
+       WHERE s.id = ANY(${ARRAY_OF(1)}) AND ${unclearNameSql('s')}`,
+      [jsonParam(ids)],
+    );
+    return parseRows(z.object({ id: z.string() }), rows).map((row) => row.id);
+  }
+
   async searchCards(query: SupplierCardQuery): Promise<SupplierCard[]> {
     const conditions: string[] = [];
     const params: PgParam[] = [];
@@ -659,6 +674,7 @@ export class PostgresSupplierRepository implements SupplierRepository {
         group === undefined ? plain : `(${plain} OR ${categoryGroupSql(group, bind)})`,
       );
     }
+    if (query.excludeUnclear === true) conditions.push(`NOT ${unclearNameSql('s')}`);
     const limit = Math.min(Math.max(0, Math.trunc(query.limit)), SEARCH_CARDS_MAX_LIMIT);
     const limitPosition = bind(limit);
     const rows = await this.db.query(

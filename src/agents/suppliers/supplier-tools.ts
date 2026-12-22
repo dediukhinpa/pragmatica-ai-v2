@@ -66,6 +66,10 @@ import {
 } from './deps';
 import { extractSupplierFromText, mergeExtracted } from './extract-supplier';
 import { sanitizeSupplierCard } from './card-sanitize';
+import {
+  UNCLEAR_NAME_NOTE,
+  needsNameClarification,
+} from '../order-calc/suspicious-file-card';
 import { cardsBySimilarName, similarSupplyValues } from './supplier-near-name';
 import { enforceSourceProvenance, rejectedNotice } from './source-provenance';
 
@@ -147,6 +151,8 @@ const maskedContactSchema = z.object({
 export const cardViewSchema = z.object({
   id: z.string(),
   name: z.string(),
+  /** «название надо уточнить»: в подбор карточка не идёт, пока не переименована. */
+  nameNote: z.string().optional(),
   status: z.string(),
   hasInn: z.boolean(),
   innLast4: z.string().optional(),
@@ -200,6 +206,7 @@ export function cardViewForModel(card: SupplierCard): CardView {
   return {
     id: card.id,
     name: maskDigitSeries(card.name),
+    ...(needsNameClarification(card) ? { nameNote: UNCLEAR_NAME_NOTE } : {}),
     status: statusesLabel(card),
     hasInn: card.inn !== undefined,
     ...(card.inn === undefined ? {} : { innLast4: innLast4(card.inn) }),
@@ -304,7 +311,11 @@ export const findSupplierCard = defineTool<
     const byName = byInn !== undefined && input.inn === undefined ? undefined : input.query;
     // Общая товарная группа («персонализация») расширяется: иначе подстрока находила единицы.
     const group = input.category === undefined ? undefined : categoryGroupOf(input.category);
-    const cards = await deps.suppliers.searchCards({
+    // Подбор по товару (без названия, ИНН и адреса) помеченные карточки не отдаёт; названную
+    // сотрудником - отдаёт с пометкой, иначе её не исправить.
+    const bySupply = byName === undefined && byInn === undefined && input.email === undefined;
+    const matched = await deps.suppliers.searchCards({
+      ...(bySupply ? { excludeUnclear: true } : {}),
       ...(byName === undefined ? {} : { query: byName }),
       ...(byInn === undefined ? {} : { inn: byInn }),
       ...(input.email === undefined ? {} : { email: input.email }),
@@ -313,6 +324,7 @@ export const findSupplierCard = defineTool<
       ...(group === undefined ? {} : { categoryGroups: true }),
       limit: SUPPLIER_SEARCH_LIMIT,
     });
+    const cards = bySupply ? matched.filter((card) => !needsNameClarification(card)) : matched;
     const found = { count: cards.length, cards: cards.map(cardViewForModel) };
     if (group !== undefined) return { ...found, searchedWords: categoryGroupSentence(group) };
     // patch-173: по одному названию ничего нет - подсказка похожих («вы имели в виду …?»).

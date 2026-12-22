@@ -15,6 +15,7 @@ import {
   type SupplierCard,
   type SupplierCardParts,
   type SupplierNote,
+  hasUnclearName,
 } from '../../domain/supplier-card';
 import { DomainError } from '@business-ai/core';
 import { normalizeSku, priceItemKey } from '../../domain/price-diff';
@@ -158,9 +159,9 @@ export class MemorySupplierRepository implements SupplierRepository {
       }
     }
     const words = semanticStems(query);
-    const records = [...this.items.values()].sort(
-      (a, b) => compareText(a.supplier.id, b.supplier.id),
-    );
+    const records = [...this.items.values()]
+      .filter((record) => !hasUnclearName(record.supplier))
+      .sort((a, b) => compareText(a.supplier.id, b.supplier.id));
     const byVector: Array<{ id: string; sim: number }> = [];
     const byWords: Array<{ id: string; hits: number }> = [];
     const byCategory: Array<{ id: string; hits: number }> = [];
@@ -370,6 +371,13 @@ export class MemorySupplierRepository implements SupplierRepository {
     return this.cardOf(record);
   }
 
+  async unclearNameIds(ids: readonly string[]): Promise<string[]> {
+    return [...new Set(ids)].filter((id) => {
+      const found = this.items.get(id);
+      return found !== undefined && hasUnclearName(found.supplier);
+    });
+  }
+
   async searchCards(query: SupplierCardQuery): Promise<SupplierCard[]> {
     const name = query.query === undefined ? '' : foldText(query.query.trim());
     const category = query.category === undefined ? '' : foldText(query.category.trim());
@@ -384,6 +392,7 @@ export class MemorySupplierRepository implements SupplierRepository {
       .filter((record) => {
         const { supplier, parts } = record;
         const byWord = query.wordStart === true;
+        if (query.excludeUnclear === true && hasUnclearName(supplier)) return false;
         if (name !== '') {
           const nameFits = byWord
             ? wordStartMatches(name, supplier.name)

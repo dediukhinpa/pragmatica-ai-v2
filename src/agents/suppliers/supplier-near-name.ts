@@ -1,4 +1,5 @@
 import type { SupplierCard } from '../../kit/domain/supplier-card';
+import { needsNameClarification } from '../order-calc/suspicious-file-card';
 import { normalizeSupplierName } from '../../kit/domain/shortlist';
 import {
   closestValues,
@@ -93,6 +94,8 @@ export async function similarSupplyValues(
     const last = page[page.length - 1];
     if (last === undefined) break;
     for (const card of await suppliers.getCards(page.map((supplier) => supplier.id))) {
+      // Категории карточек с неуточнённым названием не подсказываются: по ним их не найти.
+      if (needsNameClarification(card)) continue;
       for (const value of card.supplies[field]) {
         const key = normalizeSupplierName(value);
         if (key !== '' && !values.has(key)) values.set(key, value);

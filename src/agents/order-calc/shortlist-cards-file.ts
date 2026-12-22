@@ -55,6 +55,7 @@ import { assertOrderOwner } from './order-access';
 import { requestLabel } from './request-title';
 import { FILE_NAME_FORBIDDEN, textCell } from './shortlist-xlsx';
 import { loadProposal } from './state';
+import { unclearSupplierIds } from './suspicious-file-card';
 
 /**
  * Файл с карточками поставщиков шорт-листа (решение владельца 01.12.2026, ответ 2). Его получает
@@ -922,7 +923,14 @@ async function sendCards(
   const exporter = requirePort(deps.tableExporter, 'выгрузка таблиц');
   let ids: string[] = [];
   try {
-    const allowedRows = source.rows ?? (await allowedCardIds(deps, requestId, context));
+    const granted = source.rows ?? (await allowedCardIds(deps, requestId, context));
+    // Пометка «название надо уточнить» могла появиться после показа: такие строки не идут.
+    const hidden = await unclearSupplierIds(deps.suppliers, granted.ids);
+    const allowedRows: AllowedRows = {
+      ids: granted.ids.filter((id) => !hidden.has(id)),
+      entries: granted.entries.filter((entry) => !hidden.has(entry.supplierId)),
+    };
+    if (allowedRows.ids.length === 0) throw new DomainError('not_found', NO_CARDS_TEXT);
     ids = allowedRows.ids;
     const allowed = new Set(ids.filter(isBaseId));
     // Репозиторий вернёт только запрошенное, но в файл всё равно идут только разрешённые id.
@@ -932,7 +940,7 @@ async function sendCards(
     const ordered = fileRowsOf(ids, cards, allowedRows.entries);
     // Дополнительные сведения - дополнение: их сбой или зависание файл не останавливают.
     const extras =
-      source.extras ??
+      (hidden.size > 0 ? undefined : source.extras) ??
       (await withinFillWait(
         deps,
         shortlistFileExtras(deps, context, requestId, shownRows(allowedRows)),

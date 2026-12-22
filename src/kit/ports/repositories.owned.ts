@@ -67,6 +67,11 @@ export interface SupplierRepository {
    */
   searchCards(query: SupplierCardQuery): Promise<SupplierCard[]>;
   /**
+   * Какие из названных id - у карточек с действующей пометкой `unclearName`: один лёгкий
+   * запрос для отсева подбора. Метод необязателен: без него читаются сами карточки.
+   */
+  unclearNameIds?(ids: readonly string[]): Promise<string[]>;
+  /**
    * Смысловой поиск карточек (.84, Q3): поставщики, найденные по заметкам карточки (вектор и
    * полнотекстовый поиск по базе знаний) и по категориям карточки, слиянием RRF на уровне
    * поставщика. Нужен карточкам без прайса: слов запроса в их названии может не быть. Не больше
@@ -166,6 +171,11 @@ export interface SupplierCardQuery {
    * расширяется, иначе пул кандидатов раздулся бы.
    */
   categoryGroups?: boolean | undefined;
+  /**
+   * Не отдавать карточки с действующей пометкой `unclearName` (подбор): отсев идёт до `limit`,
+   * поэтому мест в выдаче они не занимают.
+   */
+  excludeUnclear?: boolean | undefined;
   limit: number;
 }
 /** Условия записи импорта прайса (см. `PriceRepository.saveImport`). */

@@ -42,7 +42,10 @@ import { pickStockFields } from '../../kit/domain/price-stock';
 import { articleDescription, pickArticles } from '../../kit/domain/shortlist-articles';
 import { articleLinkOnSite, linkInPriceRow } from '../../kit/domain/article-link';
 import type { KnowledgeScope } from '../../kit/ports/knowledge-search.owned';
-import type { SemanticSupplierSearch } from '../../kit/ports/repositories.owned';
+import type {
+  SemanticSupplierSearch,
+  SupplierCardQuery,
+} from '../../kit/ports/repositories.owned';
 import {
   POSITION_POOL_MAX,
   REGION_ONLY_MAX,
@@ -115,7 +118,11 @@ import { runTurnWebSearch } from '../../web-search-turn';
 import { withWebBudget } from '../../web-budget';
 import { wordInLastReply } from '../../reply-grounding';
 import { confirmCardsOnSite } from '../../card-site-proof';
-import { isSuspiciousFileCard } from './suspicious-file-card';
+import {
+  needsNameClarification,
+  unclearSupplierIds,
+  withoutUnclearRows,
+} from './suspicious-file-card';
 import { sectionOfFile } from '../../file-origin-note';
 import { isFolderSectionCard, loadFileSupplier } from '../../price-file-supplier';
 
@@ -538,6 +545,19 @@ async function poolPositions<I extends { supplierId: string }, A extends { row: 
       continue;
     }
     const target = placeTargetOf(request, position.query);
+    // Карточки, которых у позиции ещё нет: смысловые находки и (ниже) прайсовые.
+    const cards = new Map<string, SupplierCard>(
+      [...position.cards].map(([id, match]) => [id, match.card]),
+    );
+    const unloaded = semantic.hits.map((hit) => hit.supplierId).filter((id) => !cards.has(id));
+    if (unloaded.length > 0) {
+      for (const card of await deps.suppliers.getCards(unloaded)) cards.set(card.id, card);
+    }
+    // Обрывки из файлов смысловой поиск отдаёт: снимаются до отбора пула.
+    const hits = semantic.hits.filter((hit) => {
+      const card = cards.get(hit.supplierId);
+      return card === undefined || !needsNameClarification(card);
+    });
     const priceIds = [...new Set(position.items.map((item) => item.supplierId))];
     // Сначала карточки, найденные по товару, затем найденные по группе: порядок поиска карточек.
     const cardIds = [
@@ -545,21 +565,12 @@ async function poolPositions<I extends { supplierId: string }, A extends { row: 
       ...[...position.cards].filter(([, match]) => match.group !== undefined).map(([id]) => id),
       ...position.documents.values(),
     ];
-    const semanticIds = semantic.hits
+    const semanticIds = hits
       .filter((hit) => hit.via.length > 0)
       .map((hit) => hit.supplierId)
       .slice(0, SEMANTIC_POOL_MAX);
     const fused = [...fuseRanked([priceIds, cardIds, semanticIds]).keys()];
-    // Карточки, которых у позиции ещё нет: смысловые находки и (для проверки города) прайсовые.
-    const cards = new Map<string, SupplierCard>(
-      [...position.cards].map(([id, match]) => [id, match.card]),
-    );
-    const wanted = [
-      ...new Set([
-        ...semantic.hits.map((hit) => hit.supplierId),
-        ...(target === undefined ? [] : fused),
-      ]),
-    ].filter((id) => !cards.has(id));
+    const wanted = (target === undefined ? [] : fused).filter((id) => !cards.has(id));
     if (wanted.length > 0) {
       for (const card of await deps.suppliers.getCards(wanted)) cards.set(card.id, card);
     }
@@ -572,12 +583,12 @@ async function poolPositions<I extends { supplierId: string }, A extends { row: 
     // и прежний отбор по товару (`cardMatchesProduct`), а не пополнение пула.
     const legacy = new Set([...priceIds, ...cardIds]);
     const byNotes = new Set(
-      semantic.hits
+      hits
         .filter((hit) => hit.via.some((source) => source !== 'category'))
         .map((hit) => hit.supplierId),
     );
     // Карточки города без совпадения по заметкам: только подтверждённые кодом (малый город).
-    const regionOnly = semantic.hits
+    const regionOnly = hits
       .filter((hit) => hit.region && !legacy.has(hit.supplierId) && !byNotes.has(hit.supplierId))
       .map((hit) => hit.supplierId)
       .filter(local);
@@ -686,6 +697,15 @@ export function closeCategoryStrength(
   return hasStem(all, parts.head) && hasStem(all, parts.tail) ? 1 : 0;
 }
 
+/** Поиск карточек подбора: карточки, чьё название надо уточнить, не отдаются. */
+async function searchClearCards(
+  deps: OrderCalcDeps,
+  query: SupplierCardQuery,
+): Promise<SupplierCard[]> {
+  const cards = await deps.suppliers.searchCards({ ...query, excludeUnclear: true });
+  return cards.filter((card) => !needsNameClarification(card));
+}
+
 /**
  * Карточки с близкой категорией: у товара-составного слова («термокружки») обе основы
  * («термо», «кружк») должны найтись у ОДНОЙ карточки, в категориях, названии или брендах:
@@ -704,7 +724,7 @@ async function closeCategoryCards(
     const parts = compoundParts(token);
     if (parts === undefined) continue;
     const lists = await Promise.all(
-      [parts.head, parts.tail].map((part) => deps.suppliers.searchCards({ category: part, limit })),
+      [parts.head, parts.tail].map((part) => searchClearCards(deps, { category: part, limit })),
     );
     for (const card of lists.flat()) {
       const strength = closeCategoryStrength(
@@ -741,7 +761,7 @@ async function findCards(
   // становятся кандидатами (число выросло, лишних отсекает проверка пригодности), а спорные
   // сверх `CARD_FIT_MAX_PAIRS` остаются непроверенными.
   const limit = Math.max(resultLimit, CARD_SEARCH_LIMIT);
-  const calls: Array<Promise<SupplierCard[]>> = [deps.suppliers.searchCards({ query, limit })];
+  const calls: Array<Promise<SupplierCard[]>> = [searchClearCards(deps, { query, limit })];
   // Определения позиции («объёмные») сверяются с базой на редкость: корень основы ищется в
   // категориях и брендах (корень шире основы, так что счёт - верхний: «шоколадные» считает и
   // «шоколад»), предел на одну больше порога. Счёт, упёршийся в предел, - «не редкое». Только
@@ -750,7 +770,7 @@ async function findCards(
   const probeCalls = probes.map(async (stem) => {
     const lists = await Promise.all(
       (['category', 'brand'] as const).map((field) =>
-        deps.suppliers.searchCards({
+        searchClearCards(deps, {
           [field]: probeRootOf(stem),
           wordStart: true,
           limit: RARE_DEFINITION_MAX_CARDS + 1,
@@ -760,18 +780,18 @@ async function findCards(
     return { stem, cards: lists.flat() };
   });
   for (const token of cardTokens(query)) {
-    calls.push(deps.suppliers.searchCards({ category: token, wordStart: true, limit }));
-    calls.push(deps.suppliers.searchCards({ brand: token, wordStart: true, limit }));
-    calls.push(deps.suppliers.searchCards({ query: token, wordStart: true, limit }));
+    calls.push(searchClearCards(deps, { category: token, wordStart: true, limit }));
+    calls.push(searchClearCards(deps, { brand: token, wordStart: true, limit }));
+    calls.push(searchClearCards(deps, { query: token, wordStart: true, limit }));
   }
   for (const short of shortQueries) {
-    calls.push(deps.suppliers.searchCards({ query: short, limit }));
-    calls.push(deps.suppliers.searchCards({ category: short, limit }));
+    calls.push(searchClearCards(deps, { query: short, limit }));
+    calls.push(searchClearCards(deps, { category: short, limit }));
   }
   const phrases = [query, ...shortQueries];
   const groups = phraseGroups(phrases);
   for (const { phrase } of groups) {
-    calls.push(deps.suppliers.searchCards({ category: phrase, categoryGroups: true, limit }));
+    calls.push(searchClearCards(deps, { category: phrase, categoryGroups: true, limit }));
   }
   const found = new Map<string, CardMatch>();
   const [lists, probed] = await Promise.all([
@@ -1026,6 +1046,8 @@ interface PriceFind {
 const PRICE_ROWS_PER_ITEM = 100;
 /** Сколько строк запрашивается у поиска, чтобы из них отобрать `PRICE_ROWS_PER_ITEM` своих. */
 const PRICE_ROWS_FETCHED_PER_ITEM = 300;
+/** Запас выборки строк прайса: часть поставщиков в подбор не идёт (название уточняется). */
+const UNCLEAR_OVERFETCH = 3;
 /** Строк по пути файла-источника на часть запроса (R27). */
 const PATH_ROWS_PER_ITEM = 40;
 
@@ -1228,7 +1250,10 @@ async function searchPrices(
   for (const part of [...parts, ...shortQueries]) {
     // Берётся шире предела, затем свои по предмету строки идут первыми: чужие («с лентой»,
     // названия коллекций) не съедают предел, а подходящие не вытесняются ими (R15, .82).
-    const wide = await deps.prices.searchRankedProducts(part, PRICE_ROWS_FETCHED_PER_ITEM);
+    const wide = await withoutUnclearRows(
+      deps.suppliers,
+      await deps.prices.searchRankedProducts(part, PRICE_ROWS_FETCHED_PER_ITEM),
+    );
     for (const item of sameRowsFirst(part, wide).slice(0, PRICE_ROWS_PER_ITEM)) {
       const key = priceRowKey(item);
       if (seen.has(key)) continue;
@@ -1266,7 +1291,9 @@ async function rowsByPath(
       tokens.every((token) => wordStartMatches(token, item.productName, item.sku)),
     );
     if (named) continue;
-    found.push(...(await search(part, PATH_ROWS_PER_ITEM).catch(() => [])));
+    // С запасом: строки скрытых карточек не занимают мест в пределе.
+    const rows = await search(part, PATH_ROWS_PER_ITEM * UNCLEAR_OVERFETCH).catch(() => []);
+    found.push(...(await withoutUnclearRows(deps.suppliers, rows)).slice(0, PATH_ROWS_PER_ITEM));
   }
   return found;
 }
@@ -1396,9 +1423,12 @@ async function findPricesByWordStart(
   // Лучшая позиция поставщика в каждой валюте: больше совпавших слов, при равенстве - дешевле.
   const best = new Map<string, { item: PriceItem; share: number }>();
   for (const token of tokens) {
-    const rows = await deps.prices.searchSuppliersByProduct(token, limit, {
-      wordStart: true,
-    });
+    const rows = await withoutUnclearRows(
+      deps.suppliers,
+      await deps.prices.searchSuppliersByProduct(token, limit * UNCLEAR_OVERFETCH, {
+        wordStart: true,
+      }),
+    );
     for (const item of rows) {
       const share = wordStartShare(tokens, item.productName, item.sku);
       const key = `${item.supplierId}\u0000${item.currency}`;
@@ -1927,6 +1957,16 @@ export const knowledgeSearch = {
                 return new Map<string, string>();
               },
             );
+            // Документы и подсказки карточек с неуточнённым названием не идут ни в кандидаты,
+            // ни в ответ модели.
+            const hidden = await unclearSupplierIds(deps.suppliers, documents.values());
+            if (hidden.size > 0) {
+              const shown = hits.filter((hit) => !hidden.has(documents.get(hit.documentId) ?? ''));
+              hintsOf[index] = shown.slice(0, KNOWLEDGE_REFERENCE_LIMIT);
+              for (const [documentId, supplierId] of documents) {
+                if (hidden.has(supplierId)) documents.delete(documentId);
+              }
+            }
             // Смысловой поиск по заметкам и категориям карточек (.84, Q3): для карточек без
             // прайса, у которых слов позиции в названии нет. Сбой - прежний пул и событие.
             const semantic = await semanticSuppliersOf(
@@ -2211,7 +2251,7 @@ export const knowledgeSearch = {
         for (const [supplierId, { queries: matched, documentId }] of documentsOf) {
           if (added.has(supplierId) || documentOnly >= DOCUMENT_ONLY_MAX) continue;
           const card = priceCards.get(supplierId);
-          if (card === undefined) continue;
+          if (card === undefined || needsNameClarification(card)) continue;
           documentOnly += 1;
           rawDrafts.push({
             card,
@@ -2231,7 +2271,11 @@ export const knowledgeSearch = {
           });
           added.add(supplierId);
         }
-        const drafts = mergeDuplicateDrafts(rawDrafts);
+        // Карточки с неуточнённым названием (и обрывки из файлов, задача 207) выбывают до
+        // слияния дублей: мест и вызовов модели не занимают, настоящую карточку не подменяют.
+        const drafts = mergeDuplicateDrafts(
+          rawDrafts.filter((draft) => !needsNameClarification(draft.card)),
+        );
         // Вызовы модели идут сначала самым релевантным (при равенстве - по id): так выбор
         // не зависит от порядка обхода и лимит достаётся тем, кто чаще попадёт в шорт-лист.
         const byPriority = [...drafts].sort(
@@ -2259,9 +2303,6 @@ export const knowledgeSearch = {
           ...(draft.definitionConfirmed === true ? { definitionConfirmed: true as const } : {}),
           // D22: товар подтверждён страницами сайта самой карточки (ссылка - её сайт в причине).
           ...(siteProofs.has(draft.card.id) ? { siteProof: siteProofs.get(draft.card.id) } : {}),
-          // Задача 207: карточка из файла с именем-обрывком и без ИНН, сайта и контактов в подбор
-          // не берётся (как «не работаем»); в базе она остаётся для ручного разбора.
-          ...(isSuspiciousFileCard(draft.card) ? { status: 'inactive' as const } : {}),
         }));
         // R18: карточка-раздел диска К не называется поставщиком; кто он - по записи файла.
         const views = await Promise.all(
