@@ -25,7 +25,6 @@ import {
   type SupplierNote,
   type SupplierStatus,
 } from '../../domain/supplier-card';
-import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
 import { DomainError } from '@business-ai/core';
 import { WORD_START_SEPARATORS, wordStartPattern } from '../../domain/product-search';
 import {
@@ -77,6 +76,7 @@ import {
   readFullColumns,
   replaceFullLists,
 } from './supplier-card-full';
+import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
 
 const supplierRow = z
   .object({

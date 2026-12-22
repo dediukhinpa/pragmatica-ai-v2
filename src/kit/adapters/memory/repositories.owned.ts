@@ -16,7 +16,6 @@ import {
   type SupplierCardParts,
   type SupplierNote,
 } from '../../domain/supplier-card';
-import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
 import { DomainError } from '@business-ai/core';
 import { normalizeSku, priceItemKey } from '../../domain/price-diff';
 import { NewerPriceVersionError, PriceBaseChangedError } from '../../domain/errors.owned';
@@ -63,6 +62,7 @@ import {
   SEMANTIC_MIN_COSINE,
   fuseRanked,
 } from '../../domain/semantic-suppliers';
+import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
 
 /** Запись поставщика в памяти: столбцы `suppliers` и части карточки рядом, как в БД. */
 interface SupplierRecord {

@@ -1,11 +1,13 @@
 --- src/adapters/memory/repositories.owned.ts
 +++ src/adapters/memory/repositories.owned.ts
-@@ -1,4 +1,5 @@
- import { cardFromParts, isWebFillContact, DEFAULT_SUPPLIER_STATUS, duplicateReasons, findDuplicateKeys, normalizeEmail, normalizeInn, parseSupplierNote, prepareCardForWrite, sortDuplicates, SUPPLIER_NOTES_READ_LIMIT, type DuplicateCandidate, type DuplicateMatch, type SupplierCard, type SupplierCardParts, type SupplierNote } from '../../domain/supplier-card';
+@@ -12,6 +12,7 @@
+ import type { IdempotencyKey } from '@business-ai/core';
+ import type { PriceRepository, PriceSourceInfo, PriceSourceStateUpdate, SourceFileHash, PurchaseRequestRepository, SaveCardOptions, SaveImportOptions, SemanticSupplierHit, SemanticSupplierOptions, SemanticSupplierSearch, SupplierCardQuery, SupplierProductSearchOptions, SupplierAddressMatch, SupplierRepository } from '../../ports/repositories.owned';
+ import { REGION_ONLY_MAX, SEMANTIC_LIST_MAX, SEMANTIC_MIN_COSINE, fuseRanked } from '../../domain/semantic-suppliers';
 +import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
- import { DomainError } from '@business-ai/core';
- import { normalizeSku, priceItemKey } from '../../domain/price-diff';
- import { NewerPriceVersionError, PriceBaseChangedError } from '../../domain/errors.owned';
+ 
+ /** Запись поставщика в памяти: столбцы `suppliers` и части карточки рядом, как в БД. */
+ interface SupplierRecord {
 @@ -367,6 +368,7 @@
    async findDuplicates(candidate: DuplicateCandidate): Promise<DuplicateMatch[]> {
      const wanted = findDuplicateKeys(candidate);

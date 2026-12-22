@@ -1,12 +1,13 @@
 --- src/adapters/postgres/supplier-repository.ts
 +++ src/adapters/postgres/supplier-repository.ts
-@@ -1,5 +1,6 @@
- import { z } from 'zod';
- import { cardFromParts, CONTACT_ROLES, duplicateReasons, findDuplicateKeys, normalizeEmail, normalizeInn, parseSupplierNote, prepareCardForWrite, primaryStatus, sortDuplicates, SUPPLIER_CARD_SOURCES, SUPPLIER_NOTES_READ_LIMIT, SUPPLIER_STATUSES, MAX_CONTACT_NAME_LENGTH, WEB_FILL_SOURCE_PREFIX, webMarkSchema, type WebMark, MAX_EMAIL_LENGTH, type DuplicateCandidate, type DuplicateMatch, type SupplierCard, type SupplierContact, type SupplierNote, type SupplierStatus } from '../../domain/supplier-card';
+@@ -21,6 +21,7 @@
+   minCosine?: number | undefined;
+ }
+ import { FULL_SELECT_COLUMNS, FULL_UPDATE_SQL, fullUpdateParams, loadFullLists, readFullColumns, replaceFullLists } from './supplier-card-full';
 +import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
- import { DomainError } from '@business-ai/core';
- import { WORD_START_SEPARATORS, wordStartPattern } from '../../domain/product-search';
- import { categoryGroupConditions, categoryGroupOf, type CategoryGroup } from '../../domain/category-groups';
+ 
+ const supplierRow = z
+   .object({
 @@ -126,6 +127,7 @@
    name: z.string(),
    inn: z.string().nullable(),
