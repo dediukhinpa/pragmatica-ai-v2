@@ -1,0 +1,24 @@
+--- src/domain/supplier-card.ts
++++ src/domain/supplier-card.ts
+@@ -136,6 +136,12 @@
+   createdAt: string;
+ }
+ 
++/**
++ * Подпись поля `categories` всюду, где его видит сотрудник (пакет 86, R8). Прежние названия
++ * («Категории», «Товарные группы») понимаются на входе (`supplier-template`).
++ */
++export const CATEGORIES_FIELD_LABEL = 'Виды товарных групп работы / производства';
++
+ /** Что поставляет: списки коротких строк. */
+ export interface SupplierSupplies {
+   categories: string[];
+@@ -911,7 +917,7 @@
+       pushIssue(issues, 'contact_role_multiple', message);
+     }
+   }
+-  checkList(issues, card.supplies.categories, 'Категории', 'categories');
++  checkList(issues, card.supplies.categories, CATEGORIES_FIELD_LABEL, 'categories');
+   checkList(issues, card.supplies.brands, 'Бренды', 'brands');
+   checkList(issues, card.supplies.regions, 'Регионы', 'regions');
+   for (const key of Object.keys(TERM_LABELS) as Array<keyof SupplierTerms>) {

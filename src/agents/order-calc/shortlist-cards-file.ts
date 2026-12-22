@@ -31,6 +31,7 @@ import {
   type SupplierCard,
   type SupplierContact,
   type WebMarkField,
+  CATEGORIES_FIELD_LABEL,
 } from '../../kit/domain/supplier-card';
 import { LOCATION_KIND_LABELS, OFFERING_KIND_LABELS } from '../../kit/domain/supplier-card-extra';
 import {
@@ -351,7 +352,7 @@ export const SHORTLIST_CARD_FIELDS: readonly CardFileField[] = [
   },
   // Раздел 6. О продукции.
   {
-    title: 'Товарные группы',
+    title: CATEGORIES_FIELD_LABEL,
     paths: ['categories'],
     read: (card) => joined(card.supplies.categories),
   },

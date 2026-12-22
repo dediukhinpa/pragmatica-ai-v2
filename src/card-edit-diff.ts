@@ -1,5 +1,9 @@
 import type { SupplierCardFields } from './agents/suppliers/card-fields';
-import type { SupplierCard, SupplierContact } from './kit/domain/supplier-card';
+import {
+  CATEGORIES_FIELD_LABEL,
+  type SupplierCard,
+  type SupplierContact,
+} from './kit/domain/supplier-card';
 
 /**
  * D28 (R28): что меняет ждущая правка карточки, по-русски: поле, было, стало. Берётся только то,
@@ -103,7 +107,7 @@ export function editChanges(card: SupplierCard, fields: SupplierCardFields): Edi
     if (value !== undefined) add(label, card.terms[key], value);
   }
   if (fields.categories !== undefined && fields.categories.length > 0) {
-    add('Категории', card.supplies.categories.join(', '), [
+    add(CATEGORIES_FIELD_LABEL, card.supplies.categories.join(', '), [
       ...card.supplies.categories,
       ...fields.categories.filter((item) => !card.supplies.categories.includes(item)),
     ].join(', '));

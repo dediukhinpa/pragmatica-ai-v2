@@ -1,0 +1,44 @@
+--- src/application/agents/suppliers/card-sanitize.ts
++++ src/application/agents/suppliers/card-sanitize.ts
+@@ -1,4 +1,27 @@
+-import { CONTACT_ROLE_LABELS, DEFAULT_SUPPLIER_STATUS, MAX_ADDRESS_LENGTH, MAX_ASSESSMENT_LENGTH, MAX_CITY_LENGTH, MAX_CONTACTS, MAX_CONTACT_NAME_LENGTH, MAX_CONTACT_POSITION_LENGTH, MAX_CONTACT_SOURCE_LENGTH, MAX_MESSENGER_LENGTH, MAX_NOTE_LENGTH, MAX_SUPPLIER_NAME_LENGTH, MAX_SUPPLY_ITEMS, MAX_SUPPLY_ITEM_LENGTH, MAX_TERM_LENGTH, SINGLE_CONTACT_ROLES, normalizeSupplierCard, validateSupplierCard, type SupplierCard, type SupplierContact, type SupplierTerms } from '../../../domain/supplier-card';
++import {
++  CONTACT_ROLE_LABELS,
++  DEFAULT_SUPPLIER_STATUS,
++  MAX_ADDRESS_LENGTH,
++  MAX_ASSESSMENT_LENGTH,
++  MAX_CITY_LENGTH,
++  MAX_CONTACTS,
++  MAX_CONTACT_NAME_LENGTH,
++  MAX_CONTACT_POSITION_LENGTH,
++  MAX_CONTACT_SOURCE_LENGTH,
++  MAX_MESSENGER_LENGTH,
++  MAX_NOTE_LENGTH,
++  MAX_SUPPLIER_NAME_LENGTH,
++  MAX_SUPPLY_ITEMS,
++  MAX_SUPPLY_ITEM_LENGTH,
++  MAX_TERM_LENGTH,
++  SINGLE_CONTACT_ROLES,
++  normalizeSupplierCard,
++  validateSupplierCard,
++  type SupplierCard,
++  type SupplierContact,
++  type SupplierTerms,
++  CATEGORIES_FIELD_LABEL,
++} from '../../../domain/supplier-card';
+ import { SUPPLIER_FULL_TEXT_FIELDS } from '../../../domain/supplier-card-full';
+ import { LOCATION_TEXT_FIELDS, LOCATION_TEXT_KEYS, MAX_OFFERING_NAME_LENGTH, MAX_SUPPLIER_LOCATIONS, MAX_SUPPLIER_OFFERINGS, OFFERING_TEXT_FIELDS, OFFERING_TEXT_KEYS } from '../../../domain/supplier-card-extra';
+ 
+@@ -61,7 +84,11 @@
+   discounts: 'Скидки',
+ };
+ 
+-const LIST_LABELS = { categories: 'Категории', brands: 'Бренды', regions: 'Регионы' } as const;
++const LIST_LABELS = {
++  categories: CATEGORIES_FIELD_LABEL,
++  brands: 'Бренды',
++  regions: 'Регионы',
++} as const;
+ 
+ /** Накопитель предупреждений без повторов. */
+ class Warnings {
