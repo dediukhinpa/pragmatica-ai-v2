@@ -60,7 +60,8 @@ describe('пакет 224: признак, следующий из вида то�
     });
   }
 
-  for (const trait of ['синий цвет', '350 мл', 'объем 0,5 л', 'цвет синий', 'формат А5', HEADER, 'корпус из металла']) {
+  const execution = ['объем 0,5 л', 'цвет синий', 'формат А5', HEADER, 'корпус из металла'];
+  for (const trait of ['синий цвет', '350 мл', ...execution]) {
     test(`implied для «${trait}» не засчитывается`, () => {
       const verdict = checkVerdictItem(
         {
