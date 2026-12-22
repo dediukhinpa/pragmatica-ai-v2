@@ -99,6 +99,8 @@ const PRICE_TITLE =
   /(?<!\p{L})(?:цен[аыу]?|опт\p{L}*|розн\p{L}*|ррц|мрц|стоимость)(?!\p{L})|₽|руб/iu;
 /** Столбец тиража: «от 300 шт.», «1000+»; цены под ним те же, что под «Цена». */
 const TIER_TITLE = /(?:^|\/)\s*(?:от|до|свыше)\s*\d[\d\s]*(?:шт|ед|кг|к-т|$)/iu;
+/** Подпись столбца, который сотрудник сам назвал ценой буквой: «С НДС 22%», «Тариф 2026». */
+const LETTER_TITLE = /ндс|тариф|прайс/iu;
 const NOT_PRICE_TITLE = /заказ|сумм|итог|штрих|скидк/iu;
 /** Подпись строки итога целиком; «Итоговый набор» и «Всего 12 шт в коробке» - это товары. */
 const TOTAL_ROW =
@@ -304,13 +306,16 @@ function findColumns(grid: Grid, wanted: string): { cols: number[]; byLetter: bo
 
 /**
  * Шапка столбца, названного буквой. Подпись над ценами главнее чисел выше неё: телефон и год в
- * реквизитах - не цены. Подписи нет вовсе - берём с первой цены столбца.
+ * реквизитах - не цены. Незнакомый текст - подпись только в пределах общей шапки: ниже это
+ * прочерк или «нет» вместо цены. Подписи нет вовсе - берём с первой цены столбца.
  */
 function headerEndByLetter(grid: Grid, col: number): number {
-  const own = headerEndOf(grid, col, (text) => PRICE_TITLE.test(text)) ??
-    headerEndOf(grid, col, (text) => !/\d/.test(text) && !NO_PRICE_TEXT.test(text));
+  const own = headerEndOf(
+    grid, col, (text) => PRICE_TITLE.test(text) || LETTER_TITLE.test(text),
+  );
   if (own !== null) return own;
-  const first = pricedRows(grid, col)[0];
+  const caption = titlesOf(grid, col).at(-1)?.row ?? 0;
+  const first = pricedRows(grid, col).find((row) => row > caption);
   return Math.min(grid.headerEnd, (first ?? grid.headerEnd + 1) - 1);
 }
 

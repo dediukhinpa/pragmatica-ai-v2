@@ -21,6 +21,7 @@ from typing import Any
 import olefile
 import openpyxl
 import xlrd
+from openpyxl.utils.cell import range_boundaries
 from openpyxl.utils.datetime import to_excel
 
 from documents import office_convert
@@ -93,6 +94,10 @@ _REC_FORMULA = (0x0006, 0x0406)
 _REC_CELL = (0x0201, 0x0203, 0x0204, 0x0205, 0x027E, 0x00FD, 0x00D6, *_REC_FORMULA)
 # Записи нескольких ячеек подряд: первый столбец в начале, последний в конце.
 _REC_CELLS = (0x00BD, 0x00BE)
+# Объединения и ссылки: openpyxl заводит объект на каждую ячейку их области.
+_REC_MERGED = 0x00E5
+_REC_LINK = 0x01B8
+_AREA = struct.Struct("<4H")
 # xlrd хранит строку до последнего занятого столбца; больше стольких мест не разворачиваем.
 _MAX_ROW_SLOTS = 5_000_000
 _OBJ_CHART = 5
@@ -112,6 +117,7 @@ _PROP_SIZE = 6
 _CLIENT_ANCHOR = struct.Struct("<9H")
 _XML_PICTURE_RE = re.compile(rb"<(?:\w+:)?pic[ >]")
 _XML_FORMULA_RE = re.compile(rb"<f[ />]")
+_XML_AREA_RE = re.compile(rb'<(?:mergeCell|hyperlink) [^>]*?ref="([A-Z]+\d+:[A-Z]+\d+)"')
 _MAX_ESCHER_DEPTH = 16
 
 
@@ -197,6 +203,12 @@ def _is_visible_picture(drawing: bytes, position: int, end: int) -> bool:
     return picture and visible
 
 
+def _area_cells(body: bytes, offset: int) -> int:
+    """Сколько ячеек в области записи: строки и столбцы с первого по последний."""
+    top, bottom, left, right = _AREA.unpack_from(body, offset)
+    return max(0, bottom - top + 1) * max(0, right - left + 1)
+
+
 def xls_facts(data: bytes) -> XlsFacts:
     """Считает в .xls то, что xlrd не отдаёт: формулы, картинки, диаграммы, макросы."""
     facts = XlsFacts()
@@ -218,6 +230,11 @@ def xls_facts(data: bytes) -> XlsFacts:
             last = struct.unpack_from("<H", body, len(body) - 2)[0] if code in _REC_CELLS else first
             facts.cells += max(1, last - first + 1)
             widths[row] = max(widths.get(row, 0), last + 1)
+        elif code == _REC_MERGED:
+            total = struct.unpack_from("<H", body)[0]
+            facts.cells += sum(_area_cells(body, 2 + i * _AREA.size) for i in range(total))
+        elif code == _REC_LINK:
+            facts.cells += _area_cells(body, 0)
         if code == _REC_BOF:
             facts.row_slots += sum(widths.values())
             widths = {}
@@ -312,6 +329,9 @@ def _package_counts(content: bytes) -> Counter[str]:
                 sheet = package.read(name)
                 counts["formulas"] += len(_XML_FORMULA_RE.findall(sheet))
                 counts["cells"] += sheet.count(b"<c ")
+                for area in _XML_AREA_RE.findall(sheet):
+                    left, top, right, bottom = range_boundaries(area.decode())
+                    counts["cells"] += (right - left + 1) * (bottom - top + 1)
             elif re.fullmatch(r"xl/charts/chart\d+\.xml", name):
                 counts["charts"] += 1
     return counts

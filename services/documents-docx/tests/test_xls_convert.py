@@ -177,6 +177,31 @@ def test_value_in_the_last_cell_costs_no_memory(tmp_path: Path) -> None:
         xls_to_xlsx(data, dataclasses.replace(limits, max_cells=1))
 
 
+@needs_calc
+def test_huge_merged_area_is_refused_before_loading(tmp_path: Path) -> None:
+    book = openpyxl.Workbook()
+    book.active["A1"] = 5
+    book.active["C3"] = "x"
+    book.save(tmp_path / "small.xlsx")
+    # Область дописывается в XML: openpyxl сам развернул бы её в миллионы ячеек
+    with zipfile.ZipFile(tmp_path / "small.xlsx") as old:
+        parts = {item.filename: old.read(item) for item in old.infolist()}
+    name = "xl/worksheets/sheet1.xml"
+    merge = b'</sheetData><mergeCells count="1"><mergeCell ref="C3:IV16000"/></mergeCells>'
+    parts[name] = parts[name].replace(b"</sheetData>", merge)
+    with zipfile.ZipFile(tmp_path / "merged.xlsx", "w") as new:
+        for part, content in parts.items():
+            new.writestr(part, content)
+    data = _soffice(tmp_path / "merged.xlsx", "xls:MS Excel 97", tmp_path / "out", tmp_path / "p")
+    limits = load_settings().limits
+    assert xls_facts(data).cells > limits.max_cells
+    with pytest.raises(DocumentTooLargeError):
+        xls_to_xlsx(data, limits)
+    # То же по готовому xlsx: предел действует и без записей исходного файла
+    with pytest.raises(DocumentTooLargeError):
+        check_xlsx(data, (tmp_path / "merged.xlsx").read_bytes(), limits)
+
+
 LINKED_PICTURE = """<?xml version="1.0"?>
 <office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
  xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"

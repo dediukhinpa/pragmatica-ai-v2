@@ -495,6 +495,17 @@ describe('ревью 1: таблицы другой формы', () => {
         expect([1, 2, 3, 4].map((row) => cell(row, 4))).toEqual([null, 'РРЦ', 200, 400]);
       }
     }
+    // Подпись с цифрой и прочерк в ценах: строки выше прочерка не шапка
+    for (const [title, gap] of [['С НДС 22%', '-'], ['Тариф 2026', 'нет'], ['Столбец 3', '-']]) {
+      const rows = [['№', 'Наименование', title ?? ''], [1, 'A', 100], [2, 'B', 200],
+        [3, 'C', gap ?? ''], [4, 'D', 400]];
+      const { out, cell } = fill(rows, { source: 'C' });
+      expect(out).toMatchObject({ status: 'filled', written: 3 });
+      expect([1, 2, 3, 4, 5].map((row) => cell(row, 4))).toEqual(['РРЦ', 200, 400, null, 800]);
+      const phone = fill([['тел.', null, 89130000000], ...rows], { source: 'C' });
+      expect(phone.out).toMatchObject({ written: 3 });
+      expect([phone.cell(1, 4), phone.cell(2, 4)]).toEqual([null, 'РРЦ']);
+    }
     // Подписи у столбца нет: первая строка таблицы не теряется
     const bare = fill([['A', 1, 100], ['B', 2, 'договорная'], ['C', 3, 300]], { source: 'C' });
     expect(bare.out).toMatchObject({ written: 2, textPriceCount: 1 });
