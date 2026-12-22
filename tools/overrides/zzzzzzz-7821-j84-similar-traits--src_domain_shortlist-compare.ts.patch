@@ -1,0 +1,73 @@
+--- src/domain/shortlist-compare.ts
++++ src/domain/shortlist-compare.ts
+@@ -232,7 +232,7 @@
+     entries,
+     locations.length === 0 ? undefined : (entry) => locationIndexOf(entry, locations),
+   );
+-  return stamped.sort(
++  const sorted = stamped.sort(
+     (a, b) =>
+       fileOriginRank(a) - fileOriginRank(b) ||
+       weak(a) - weak(b) ||
+@@ -245,6 +245,44 @@
+       ascendingKnownFirst(days.get(a.supplierId), days.get(b.supplierId)) ||
+       ascendingKnownFirst(negated(ratingValue(a)), negated(ratingValue(b))),
+   );
++  // Пакет 224: тот же порядок «похожих» и там, где мест модели нет (вердикты из памяти).
++  return similarByConfirmed(sorted, (entry) => [
++    locations.length === 0 ? 0 : locationIndexOf(entry, locations),
++    entry.sources.includes('knowledge') ? 'base' : entry.sources.join('+'),
++  ]);
++}
++
++/** Сколько признаков заявки подтверждено (confirmed, в том числе из implied). */
++function confirmedTraitsOf(entry: PrecisionFields): number {
++  return (entry.verdict?.traits ?? []).filter((item) => item.state === 'confirmed').length;
++}
++
++/**
++ * Пакет 224: среди «похожих» одной группы (город, источник) выше те, у кого подтверждено больше
++ * признаков, при равенстве порядок прежний. Места групп не меняются: переставляются только строки
++ * внутри своих мест, поэтому «те же», прочие полосы и порядок источников не затрагиваются.
++ */
++function similarByConfirmed<T extends PrecisionFields>(
++  entries: readonly T[],
++  groupOf: (entry: T) => ReadonlyArray<string | number>,
++): T[] {
++  const groups = new Map<string, { slots: number[]; items: T[] }>();
++  entries.forEach((entry, at) => {
++    if (verdictRankOf(entry) !== VERDICT_RANK_SIMILAR) return;
++    const key = JSON.stringify(groupOf(entry));
++    const group = groups.get(key) ?? { slots: [], items: [] };
++    group.slots.push(at);
++    group.items.push(entry);
++    groups.set(key, group);
++  });
++  const result = [...entries];
++  for (const { slots, items } of groups.values()) {
++    const ordered = [...items].sort((a, b) => confirmedTraitsOf(b) - confirmedTraitsOf(a));
++    ordered.forEach((item, index) => {
++      result[slots[index] as number] = item;
++    });
++  }
++  return result;
+ }
+ 
+ /** Слов группы в строке «по какой группе найден» (после двоеточия), которые показываются. */
+@@ -468,7 +506,15 @@
+     const item = similarFirst[index];
+     if (item !== undefined) sorted[slot] = item;
+   });
+-  const place = new Map(sorted.map(({ at }, index) => [at, index]));
++  // Пакет 224: порядок модели не должен прятать «похожего» с 2 признаками из 3 ниже 1 и 0 из 3.
++  const byConfirmed = similarByConfirmed(
++    sorted.map(({ entry, at }) => ({ verdict: entry.verdict, entry, at })),
++    ({ entry }) => [
++      groupOf(entry),
++      fromBase({ entry }) ? 'base' : (entry.sources ?? []).join('+'),
++    ],
++  );
++  const place = new Map(byConfirmed.map(({ at }, index) => [at, index]));
+   return clean.map((entry, at) =>
+     place.has(at) ? ({ ...entry, modelPlace: place.get(at) } as T) : entry,
+   );
