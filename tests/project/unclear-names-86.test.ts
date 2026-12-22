@@ -26,6 +26,8 @@ import {
 } from '../agents/order-support';
 import { MANAGER_THREAD } from '../agents/support';
 import { SwitchableAccess, buildSupplierWorld } from '../agents/suppliers-support';
+import { recordManagerChoice } from '../../src/agents/order-calc/ask-manager-to-choose';
+import { clearMatch } from '../../src/agents/order-calc/named-suppliers';
 
 /**
  * Пакет 86, R1: карточка «название надо уточнить» не выводится в подборе. Данные выдуманные:
@@ -282,3 +284,34 @@ function card(id: string, name: string, extra: Partial<SupplierCard> = {}): Supp
     ...extra,
   };
 }
+
+describe('остаток ревью', () => {
+  test('похожие названия только из помеченных - «не найден», помеченные из них убраны', () => {
+    const marked = card('m', 'Болтик', { unclearName: 'Болтик' });
+    const clean = card('c', 'Болтики');
+    expect(clearMatch({ kind: 'ambiguous', cards: [marked], near: true })).toEqual({
+      kind: 'none',
+    });
+    expect(clearMatch({ kind: 'ambiguous', cards: [marked, clean], near: true })).toEqual({
+      kind: 'ambiguous',
+      cards: [clean],
+      near: true,
+    });
+  });
+
+  test('ответ с помеченным и неузнанным пунктом называет оба', async () => {
+    const deps = await world();
+    mark(deps, 's2');
+    await searchKnowledgeSuppliers.execute(INPUT, deps, turn('a'));
+    const built = await buildShortlist.execute(INPUT, deps, turn('a'));
+    await askManagerToChoose.execute({ ...INPUT, version: built.version }, deps, turn('a'));
+    await settleShortlistFills();
+    const out = await recordManagerChoice.execute(
+      { ...INPUT, decision: 'picked', picks: ['Болтик', 'Зюзюкин и партнёры'] },
+      deps,
+      turn('b'),
+    );
+    expect(out.status).toBe('unclear_name');
+    expect(out.unmatched).toEqual(['Зюзюкин и партнёры']);
+  });
+});

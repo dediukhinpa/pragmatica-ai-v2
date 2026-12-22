@@ -199,7 +199,7 @@ export function similarSuppliers(name: string, suppliers: readonly Supplier[]): 
   const words = normalizedNameWords(name);
   const compact = words.join('');
   if (compact.length < MIN_COMPACT_CHARS) return [];
-  const contained = new Set(buildSupplierNameIndex(suppliers).find(name).map((item) => item.id));
+  const contained = new Set(buildSupplierNameIndex(suppliers, { pastNames: true }).find(name).map((item) => item.id));
   const scored: { supplier: Supplier; score: number }[] = [];
   for (const supplier of suppliers) {
     const theirWords = normalizedNameWords(supplier.name);

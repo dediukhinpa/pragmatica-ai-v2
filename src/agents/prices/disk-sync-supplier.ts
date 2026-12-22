@@ -329,7 +329,7 @@ export async function resolveDiskFileSupplier(
     if (byInn.length > 1) return askOf(byInn);
   }
   // 2. Ядро названия: папка и шапка (надёжные), потом имя файла.
-  const index = buildSupplierNameIndex(suppliers);
+  const index = buildSupplierNameIndex(suppliers, { pastNames: true });
   const matched = new Map<string, Supplier>();
   const hitsOf = (name: string): readonly Supplier[] => {
     const wanted = coreOf(name);

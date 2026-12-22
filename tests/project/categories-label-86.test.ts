@@ -18,6 +18,7 @@ import {
   validateSupplierCard,
   type SupplierCard,
 } from '../../src/kit/domain/supplier-card';
+import { findUpdateForm } from '../../src/agents/suppliers/update-form-import';
 
 /** Пакет 86, R8: одна подпись поля categories, прежние названия понимаются на входе. */
 const LABEL = 'Виды товарных групп работы / производства';
@@ -76,4 +77,16 @@ describe('подпись поля категорий', () => {
     expect(text).toContain(LABEL);
     expect(text).not.toContain('>Товарные группы<');
   });
+});
+
+test('анкета обновления, выданная до переименования: столбец категорий читается', () => {
+  for (const header of ['Товарные группы', 'Виды товарных групп работы / производства']) {
+    const form = findUpdateForm([
+      [
+        ['ID карточки', 'Название', header],
+        ['s1', 'Тест', 'пледы'],
+      ],
+    ]);
+    expect(form?.cards?.columns.get('categories')).toBe(2);
+  }
 });

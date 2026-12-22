@@ -91,6 +91,8 @@ export function clearMatch(
   if (cards.length === match.cards.length) return match;
   const [first] = cards;
   if (first === undefined) {
+    // Похожее название сотрудник не называл: про чужую карточку не объясняем (пакет 86).
+    if (match.near === true) return { kind: 'none' };
     const [hidden] = match.cards;
     return hidden === undefined ? { kind: 'none' } : { kind: 'unclear', card: hidden };
   }

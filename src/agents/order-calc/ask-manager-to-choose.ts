@@ -648,7 +648,14 @@ export const recordManagerChoice = defineTool<ChoiceInput, ChoiceOutput, OrderCa
         };
       case 'unmatched': {
         if (outcome.unclear !== undefined) {
-          return { status: 'unclear_name', note: outcome.unclear.map(unclearNameText).join('; ') };
+          // Остальные непринятые пункты того же ответа тоже называются сотруднику.
+          return {
+            status: 'unclear_name',
+            note: outcome.unclear.map(unclearNameText).join('; '),
+            ...(outcome.picks.length > 0 ? { unmatched: outcome.picks } : {}),
+            ...(outcome.ambiguous.length > 0 ? { ambiguous: outcome.ambiguous } : {}),
+            ...(outcome.inactive.length > 0 ? { inactive: outcome.inactive } : {}),
+          };
         }
         // Неоднозначное важнее неизвестного: сотруднику сначала нужно выбрать из кандидатов.
         const status =

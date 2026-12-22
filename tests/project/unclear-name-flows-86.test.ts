@@ -141,8 +141,10 @@ describe('R5: псевдоним в поиске дублей и по имени
     expect(exactNameMatches('Бакалея', [alias]).map((item) => item.id)).toEqual(['a']);
     const real = { id: 'r', name: 'Бакалея' };
     expect(exactNameMatches('Бакалея', [alias, real]).map((item) => item.id)).toEqual(['r']);
-    const index = buildSupplierNameIndex([alias]);
+    const index = buildSupplierNameIndex([alias], { pastNames: true });
     expect(index.find(`прайс ${OLD}`).map((item) => item.id)).toEqual(['a']);
+    // В свободном тексте (письма, реплики) прежнее название псевдонимом не служит.
+    expect(buildSupplierNameIndex([alias]).find(`нужна ${OLD} срочно`)).toEqual([]);
   });
 
   test('портфолио: папка с прежним названием ведёт к той же карточке', () => {
