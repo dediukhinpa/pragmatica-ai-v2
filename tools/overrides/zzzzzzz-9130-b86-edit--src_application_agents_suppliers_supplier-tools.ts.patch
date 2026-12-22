@@ -1,34 +1,15 @@
 --- src/application/agents/suppliers/supplier-tools.ts
 +++ src/application/agents/suppliers/supplier-tools.ts
-@@ -5,13 +5,26 @@
- import { isWebFillContact, WEB_FILL_NOTE, CONTACT_ROLE_LABELS, DUPLICATE_REASON_LABELS, MAX_EMAIL_LENGTH, MAX_NOTE_LENGTH, MAX_SUPPLY_ITEM_LENGTH, contactNameForUse, normalizeInn, normalizeSupplierCard, primaryContact, statusesLabel, validateSupplierCard, webMarkOf, type DuplicateMatch, type SupplierCard, type SupplierContact } from '../../../domain/supplier-card';
- import { defineTool } from '@business-ai/core';
- import { chatThreadOf, requireEmployee, requirePort, stableHash, toStoredJson } from '@business-ai/core';
--import { MAX_INN_INPUT_LENGTH, applyFieldsToCard, innWouldChange, cardFromFields, hasAnyField, newCardId, supplierCardFieldsSchema, toolSourceSchema, type CardBuildContext, type SupplierCardFields } from './card-fields';
-+import {
-+  MAX_INN_INPUT_LENGTH,
-+  applyFieldsToCard,
-+  innWouldChange,
-+  cardFromFields,
-+  hasAnyField,
-+  newCardId,
-+  supplierCardFieldsSchema,
-+  toolSourceSchema,
-+  type CardBuildContext,
-+  type SupplierCardFields,
-+  confirmsUnclearName,
-+} from './card-fields';
- import { describeCardForModel, describeDuplicates, describeSupplierCard, innLast4, maskDigitSeries, maskEmail, maskPhone } from './card-view';
- import { SUPPLIER_DECISION_HINTS, YES_NO_HINTS, decisionHintLine, notePendingSupplierRequest, type SupplierCardAction, type SupplierCardRequest } from './card-request';
- import { SUPPLIER_CARD_REQUEST_NAMESPACE, SUPPLIER_SEARCH_LIMIT, type SupplierCardsDeps, type SupplierCardsHost } from './deps';
- import { extractSupplierFromText, mergeExtracted } from './extract-supplier';
+@@ -13,6 +13,8 @@
  import { sanitizeSupplierCard } from './card-sanitize';
  import { cardsBySimilarName, similarSupplyValues } from './supplier-near-name';
-+import { UNCLEAR_MARK_TEXT } from './card-cells';
  import { enforceSourceProvenance, rejectedNotice } from './source-provenance';
++import { confirmsUnclearName } from './card-fields';
++import { UNCLEAR_MARK_TEXT } from './card-cells';
  
  /**
-@@ -678,7 +691,8 @@
+  * Инструменты подготовки карточек. Ни один из них не пишет в базу: «подготовить» только создаёт
+@@ -678,7 +680,8 @@
        duplicates: [],
      };
    }
@@ -38,7 +19,7 @@
      return {
        status: 'no_changes',
        message: 'Переданные значения совпадают с карточкой: менять нечего.',
-@@ -708,6 +722,9 @@
+@@ -708,6 +711,9 @@
            `Карточка «${existing.name}» после правки (как будет сохранена):`,
          ),
          ...(matches.length > 0 ? ['', describeDuplicates(matches)] : []),

@@ -40,7 +40,6 @@ import {
   toolSourceSchema,
   type CardBuildContext,
   type SupplierCardFields,
-  confirmsUnclearName,
 } from './card-fields';
 import {
   describeCardForModel,
@@ -68,8 +67,9 @@ import {
 import { extractSupplierFromText, mergeExtracted } from './extract-supplier';
 import { sanitizeSupplierCard } from './card-sanitize';
 import { cardsBySimilarName, similarSupplyValues } from './supplier-near-name';
-import { UNCLEAR_MARK_TEXT } from './card-cells';
 import { enforceSourceProvenance, rejectedNotice } from './source-provenance';
+import { confirmsUnclearName } from './card-fields';
+import { UNCLEAR_MARK_TEXT } from './card-cells';
 
 /**
  * Инструменты подготовки карточек. Ни один из них не пишет в базу: «подготовить» только создаёт
