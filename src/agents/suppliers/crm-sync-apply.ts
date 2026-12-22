@@ -10,6 +10,7 @@ import {
   type SupplierCard,
   type SupplierStatus,
   type SupplierTerms,
+  hasUnclearName,
 } from '../../kit/domain/supplier-card';
 import {
   MAX_SUPPLIER_LOCATIONS,
@@ -399,6 +400,15 @@ export function crmTypeChange(
 }
 
 /**
+ * Название из CRM для связанной карточки с действующей пометкой: применяется без вопроса
+ * (пакет 86). Нет пометки, нет названия или оно то же - `null`.
+ */
+function crmRename(card: SupplierCard, name: string | undefined): string | null {
+  if (name === undefined || !hasUnclearName(card)) return null;
+  return normalizeSupplierName(name) === normalizeSupplierName(card.name) ? null : name;
+}
+
+/**
  * Записать тип из CRM и юрлицо компании отдельной записью: общее обогащение тип не переносит
  * (его называет только сотрудник или файл), а список юрлиц дополняет лишь пустым. Карточка
  * перечитывается перед записью, при конфликте версий - ещё раз: тип, который за это время назвал
@@ -409,13 +419,16 @@ async function writeCrmDirect(
   supplierId: string,
   statuses: readonly SupplierStatus[] | undefined,
   entityOf?: CrmTargetQuery,
+  rename?: string | undefined,
 ): Promise<{ fields: string[]; card: SupplierCard | null }> {
   for (let attempt = 1; ; attempt += 1) {
     const card = await deps.suppliers.getCard(supplierId);
     if (card === null) return { fields: [], card: null };
     const change = crmTypeChange(card, statuses);
     const entity = entityOf === undefined ? null : legalEntityToAdd(card, entityOf);
+    const name = crmRename(card, rename);
     const update: SupplierCardFields = {
+      ...(name === null ? {} : { name }),
       ...(change === null || statuses === undefined ? {} : { statuses: [...statuses] }),
       ...(entity === null ? {} : { legalEntities: [...(card.legalEntities ?? []), entity] }),
     };
@@ -424,6 +437,7 @@ async function writeCrmDirect(
         ? []
         : [change === 'fill' ? STATUSES_FIELD : STATUSES_FROM_OTHER_FIELD]),
       ...(update.legalEntities === undefined ? [] : [LEGAL_ENTITIES_FIELD]),
+      ...(update.name === undefined ? [] : [NAME_FIELD]),
     ];
     if (fields.length === 0) return { fields, card };
     const next = applyFieldsToCard(card, update, {
@@ -549,6 +563,8 @@ export async function applyCrmCompany(
       prepared: via !== undefined || asEntity ? fieldsForEntity(prepared, card) : prepared,
       statuses: prepared.statuses,
       entityOf: via === undefined ? undefined : query,
+      // Название меняется только у уже связанной с этой компанией карточки.
+      rename: linked === card.id ? prepared.name : undefined,
     });
     return via === undefined ? applied : { ...applied, via };
   }
@@ -566,6 +582,8 @@ interface FillPlan {
   statuses: readonly SupplierStatus[] | undefined;
   /** Юрлицо компании дописать в карточку (привязка по юрлицу или файлу слитых). */
   entityOf: CrmTargetQuery | undefined;
+  /** Название из CRM для связанной карточки (применяется, только если она помечена). */
+  rename: string | undefined;
 }
 
 /** Заполнить пустые поля найденной карточки, затем тип и юрлицо (отдельной записью). */
@@ -575,15 +593,19 @@ async function fillCard(
   plan: FillPlan,
 ): Promise<CompanyApplied> {
   const { prepared } = plan;
-  const differences = crmDifferences(card, prepared);
+  const overLimit = isOverLimit(card);
+  const renamed = !overLimit && crmRename(card, plan.rename) !== null;
+  const differences = crmDifferences(card, prepared).filter(
+    (difference) => !renamed || difference.field !== NAME_FIELD,
+  );
   const fill = emptyFieldsOnly(card, prepared);
   const fillKeys = Object.keys(fill);
   const clarify = crmCardClarify(card);
   const base = { supplierId: card.id, candidateIds: [], differences, clarify };
-  const overLimit = isOverLimit(card);
   const direct =
     !overLimit &&
-    (crmTypeChange(card, plan.statuses) !== null ||
+    (renamed ||
+      crmTypeChange(card, plan.statuses) !== null ||
       (plan.entityOf !== undefined && legalEntityToAdd(card, plan.entityOf) !== null));
   // Новые люди из CRM, которым не хватило места в карточке, считаются (patch-139).
   const overflow =
@@ -624,7 +646,13 @@ async function fillCard(
   outcome.fields = [...outcome.fields, ...overflow];
   if (outcome.kind === 'enriched' || outcome.kind === 'unchanged') {
     // Тип и юрлицо - отдельной записью и по свежей карточке (решения владельца 08.12).
-    const extra = await writeCrmDirect(deps, card.id, plan.statuses, plan.entityOf);
+    const extra = await writeCrmDirect(
+      deps,
+      card.id,
+      plan.statuses,
+      plan.entityOf,
+      plan.rename,
+    );
     after = extra.card ?? after;
     if (extra.fields.length > 0) {
       outcome = {
