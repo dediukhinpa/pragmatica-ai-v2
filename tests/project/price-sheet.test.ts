@@ -472,6 +472,43 @@ describe('ревью 1: таблицы другой формы', () => {
       written: 1, priceRows: 1, textPriceRows: [3, 4, 5], textPriceCount: 3, totalRows: [6],
     });
   });
+
+  test('ревью 2: буква в русской раскладке не ложится на названия и артикулы', () => {
+    const rows = [['Наименование', 'Артикул', 'Опт'], ['A', 'AB-1', 100]];
+    const far = fill(rows, { source: 'С', target: 'Е' });
+    expect(far.out).toMatchObject({ status: 'filled', source: 'C', target: 'E', replaced: 0 });
+    expect([far.cell(2, 1), far.cell(2, 2), far.cell(2, 5)]).toEqual(['A', 'AB-1', 200]);
+    const code = fill([['Наименование', 'Код товара', 'Цена'], ['A', 'AB-1', 100]], {
+      target: 'Код',
+    });
+    expect(code.out.status).toBe('ambiguous_column');
+    expect(code.cell(2, 2)).toBe('AB-1');
+  });
+
+  test('ревью 2: телефон и год над шапкой не цены и при букве столбца', () => {
+    for (const above of [['тел.', null, 89130000000], ['Прайс', null, 2026]]) {
+      for (const title of ['Цена', 'Прайсовая']) {
+        const { out, cell } = fill(
+          [above, ['№', 'Наименование', title], [1, 'A', 100], [2, 'B', 200]], { source: 'C' },
+        );
+        expect(out).toMatchObject({ status: 'filled', written: 2, target: 'D' });
+        expect([1, 2, 3, 4].map((row) => cell(row, 4))).toEqual([null, 'РРЦ', 200, 400]);
+      }
+    }
+    // Подписи у столбца нет: первая строка таблицы не теряется
+    const bare = fill([['A', 1, 100], ['B', 2, 'договорная'], ['C', 3, 300]], { source: 'C' });
+    expect(bare.out).toMatchObject({ written: 2, textPriceCount: 1 });
+  });
+
+  test('ревью 2: «столбец H» и кириллица, как и буква, считаются на одном листе', () => {
+    for (const source of ['H', 'столбец H', 'Н']) {
+      const book = new PriceWorkbook(pricelist());
+      const out = fillSheet(book, 'Лист1', { ...base, source, target: 'столбец J' });
+      expect(out).toMatchObject({ source: 'H', target: 'J', byLetter: true });
+    }
+    const book = new PriceWorkbook(pricelist());
+    expect(fillSheet(book, 'Лист1', { ...base, target: 'Новая' }).byLetter).toBe(false);
+  });
 });
 
 describe('ревью 1: два вызова в одном ходе и листы без расчёта', () => {

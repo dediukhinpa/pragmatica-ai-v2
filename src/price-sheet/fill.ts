@@ -45,6 +45,8 @@ export interface FillOutcome {
   source: string;
   target: string;
   targetIsNew: boolean;
+  /** Столбец найден по букве Excel: на другом листе под ней другие данные. */
+  byLetter: boolean;
   /** Строк с ценой и сколько из них посчитано. */
   priceRows: number;
   written: number;
@@ -231,6 +233,14 @@ function pricesIn(grid: Grid, col: number): number {
   return count;
 }
 
+/** Под шапкой столбца есть хоть что-то, кроме нулей. */
+function isOccupied(grid: Grid, col: number): boolean {
+  return grid.rows.some((row) => {
+    const value = grid.byRow.get(row)?.get(col)?.value ?? null;
+    return row > grid.headerEnd && value !== null && value !== 0;
+  });
+}
+
 function columnsOf(grid: Grid): ColumnInfo[] {
   const out: ColumnInfo[] = [];
   for (let col = 1; col <= grid.lastColumn; col += 1) {
@@ -263,7 +273,8 @@ function letterOf(grid: Grid, wanted: string): number | null {
   const letters = [...raw.toUpperCase()].map((char) => LOOKALIKES[char] ?? char).join('');
   if (!/^[A-Z]+$/.test(letters)) return null;
   const col = columnNumber(letters);
-  return col <= grid.lastColumn + 1 ? col : null;
+  // Одна буква - всегда буква столбца, хотя бы и правее таблицы
+  return letters.length === 1 || col <= grid.lastColumn + 1 ? col : null;
 }
 
 /** Столбцы, чья подпись в шапке совпала с названием целиком или содержит его. */
@@ -275,24 +286,42 @@ function titleMatches(grid: Grid, wanted: string): { exact: number[]; partial: n
   for (let col = 1; col <= grid.lastColumn; col += 1) {
     const titles = titlesOf(grid, col).map(({ text }) => normalize(text));
     if (titles.includes(name) || titles.join(' ') === name) exact.push(col);
-    else if (titles.some((title) => title.includes(name))) partial.push(col);
+    // Одиночная буква есть почти в любой подписи: частью подписи она не считается
+    else if (name.length > 1 && titles.some((title) => title.includes(name))) partial.push(col);
   }
   return { exact, partial };
 }
 
 /** Найти столбец: точная подпись, буква, часть подписи. Несколько - выбирает сотрудник. */
-function findColumns(grid: Grid, wanted: string): number[] {
+function findColumns(grid: Grid, wanted: string): { cols: number[]; byLetter: boolean } {
   const { exact, partial } = titleMatches(grid, wanted);
-  if (exact.length > 0) return exact;
+  if (exact.length > 0) return { cols: exact, byLetter: false };
   const letter = letterOf(grid, wanted);
-  return letter === null ? partial : [letter];
+  return letter === null
+    ? { cols: partial, byLetter: false }
+    : { cols: [letter], byLetter: true };
+}
+
+/**
+ * Шапка столбца, названного буквой. Подпись над ценами главнее чисел выше неё: телефон и год в
+ * реквизитах - не цены. Подписи нет вовсе - берём с первой цены столбца.
+ */
+function headerEndByLetter(grid: Grid, col: number): number {
+  const own = headerEndOf(grid, col, (text) => PRICE_TITLE.test(text)) ??
+    headerEndOf(grid, col, (text) => !/\d/.test(text) && !NO_PRICE_TEXT.test(text));
+  if (own !== null) return own;
+  const first = pricedRows(grid, col)[0];
+  return Math.min(grid.headerEnd, (first ?? grid.headerEnd + 1) - 1);
 }
 
 /**
  * Столбец исходной цены и шапка по нему. Подпись ищется во всех верхних строках, а не только в
  * общей шапке: столбец без подписи «цена» или таблица без номеров иначе теряли первые строки.
  */
-function findSource(grid: Grid, wanted: string): { cols: number[]; grid: Grid } {
+function findSource(
+  grid: Grid,
+  wanted: string,
+): { cols: number[]; byLetter: boolean; grid: Grid } {
   const name = normalize(wanted);
   const byTitle = (match: (title: string) => boolean): Map<number, number> => {
     const ends = new Map<number, number>();
@@ -305,15 +334,14 @@ function findSource(grid: Grid, wanted: string): { cols: number[]; grid: Grid } 
   const letter = letterOf(grid, wanted);
   let found = name === '' ? new Map<number, number>() : byTitle((title) => title === name);
   if (found.size === 0 && letter !== null) {
-    const end = headerEndOf(grid, letter, (text) => PRICE_TITLE.test(text)) ?? grid.headerEnd;
-    // Столбец начался раньше общей шапки и подписи не имеет: берём с первой его цены
-    const first = pricedRows(grid, letter)[0];
-    return { cols: [letter], grid: { ...grid, headerEnd: Math.min(end, (first ?? end + 1) - 1) } };
+    const headerEnd = headerEndByLetter(grid, letter);
+    return { cols: [letter], byLetter: true, grid: { ...grid, headerEnd } };
   }
-  if (found.size === 0 && name !== '') found = byTitle((title) => title.includes(name));
+  if (found.size === 0 && name.length > 1) found = byTitle((title) => title.includes(name));
   const cols = [...found.keys()];
-  if (cols.length === 0) return { cols: findColumns(grid, wanted), grid };
-  return { cols, grid: { ...grid, headerEnd: found.get(cols[0] ?? 0) ?? grid.headerEnd } };
+  if (cols.length === 0) return { ...findColumns(grid, wanted), grid };
+  const headerEnd = found.get(cols[0] ?? 0) ?? grid.headerEnd;
+  return { cols, byLetter: false, grid: { ...grid, headerEnd } };
 }
 
 /** Результат до копейки (или целых) без хвоста двоичной дроби; половина - вверх. */
@@ -369,8 +397,8 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
   const located = findSource(gridOf(book, sheet), spec.source);
   const { grid } = located;
   const outcome: FillOutcome = {
-    sheet, status: 'no_column', source: '', target: '', targetIsNew: false, priceRows: 0,
-    written: 0, noRuleRows: [], noRuleCount: 0, textPriceRows: [], textPriceCount: 0,
+    sheet, status: 'no_column', source: '', target: '', targetIsNew: false,
+    byLetter: located.byLetter, priceRows: 0, written: 0, noRuleRows: [], noRuleCount: 0, textPriceRows: [], textPriceCount: 0,
     totalRows: [], replaced: 0,
     replacedFormulas: 0, samples: [], problem: '',
     columns: columnsOf(grid),
@@ -389,10 +417,10 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
   if (typeof source !== 'number') return source;
   let condition: number | undefined;
   if (spec.conditionColumn !== undefined) {
-    const picked = pick(
-      spec.conditionColumn, 'условие', findColumns(grid, spec.conditionColumn),
-    );
+    const { cols, byLetter } = findColumns(grid, spec.conditionColumn);
+    const picked = pick(spec.conditionColumn, 'условие', cols);
     if (typeof picked !== 'number') return picked;
+    outcome.byLetter ||= byLetter;
     condition = picked;
   }
   // Тот же столбец назван так же, как исходный: пересчёт на месте
@@ -400,15 +428,19 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
   const { exact, partial } = titleMatches(grid, spec.target);
   const letter = letterOf(grid, spec.target);
   let targets = same ? [source] : exact;
-  if (targets.length === 0 && letter !== null) targets = [letter];
+  if (targets.length === 0 && letter !== null) {
+    targets = [letter];
+    outcome.byLetter = true;
+  }
   if (targets.length === 0) {
-    // Часть подписи: пустой столбец сотрудника заполняем, столбец с числами молча не затираем
-    const filled = partial.filter((col) => pricesIn(grid, col) > 0);
+    // Часть подписи: пустой столбец сотрудника заполняем, занятый (числа, названия, артикулы)
+    // молча не затираем
+    const filled = partial.filter((col) => isOccupied(grid, col));
     if (filled.length > 0) {
       const list = filled.map((col) => `${columnLetters(col)}`).join(', ');
       return fail(
         'ambiguous_column',
-        `результат: «${spec.target}» похоже на столбец ${list}, в нём уже есть числа. Нужна его ` +
+        `результат: «${spec.target}» похоже на столбец ${list}, в нём уже есть данные. Нужна его ` +
           'буква (перезаписать) или другое название (новый столбец)',
       );
     }

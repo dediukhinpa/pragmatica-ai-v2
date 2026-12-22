@@ -291,12 +291,11 @@ function runFill(
   if (fill.sheet !== undefined) {
     return { done: [fillSheet(book, fill.sheet, spec)], skipped: [] };
   }
-  const byLetter = [fill.source, fill.target].some((name) => /^[A-Za-z]{1,3}$/.test(name));
   const outcomes: FillOutcome[] = [];
   for (const sheet of book.sheets) {
     const outcome = fillSheet(book, sheet, spec);
     outcomes.push(outcome);
-    if (byLetter && outcome.status === 'filled') break;
+    if (outcome.byLetter && outcome.status === 'filled') break;
   }
   const filled = outcomes.filter(({ status }) => status === 'filled');
   if (filled.length === 0) return { done: outcomes, skipped: [] };

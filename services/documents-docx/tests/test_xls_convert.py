@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import io
 import shutil
 import struct
 import subprocess
 import threading
+import tracemalloc
 import zipfile
 import zlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -20,6 +22,7 @@ from openpyxl.drawing.image import Image
 from openpyxl.styles import Font, PatternFill
 
 from documents.config import load_settings
+from documents.models import DocumentTooLargeError
 from documents.office_convert import ConversionError
 from pragmatika_documents import xls_convert
 from pragmatika_documents.app import create_app
@@ -34,6 +37,8 @@ from pragmatika_documents.xls_convert import (
 URL = "/docx/xls-to-xlsx"
 ROWS = 60
 PICTURES = 40
+# Одна ячейка в конце листа не должна разворачивать весь лист: замер до правки - 3,7 ГБ.
+FAR_CELL_PEAK_BYTES = 100_000_000
 CALC_FILTERS = Path("/usr/lib/libreoffice/program/libscfiltlo.so")
 
 needs_calc = pytest.mark.skipif(
@@ -129,7 +134,7 @@ def _without(content: bytes, change: str) -> bytes:
 def test_any_loss_is_a_refusal(old_xls: bytes, change: str) -> None:
     good = xls_to_xlsx(old_xls, load_settings().limits).content
     with pytest.raises(ConversionMismatch) as caught:
-        check_xlsx(old_xls, _without(good, change))
+        check_xlsx(old_xls, _without(good, change), load_settings().limits)
     assert caught.value.codes == [change]
 
 
@@ -151,6 +156,25 @@ def test_route_returns_file_and_refuses_loss(
     refused = client.post(URL, json=body)
     assert refused.status_code == 422
     assert refused.json()["detail"] == {"error": "conversion_mismatch", "codes": ["pictures"]}
+
+
+@needs_calc
+def test_value_in_the_last_cell_costs_no_memory(tmp_path: Path) -> None:
+    book = openpyxl.Workbook()
+    book.active["A1"] = 5
+    book.active["IV65536"] = 7
+    book.save(tmp_path / "far.xlsx")
+    data = _soffice(tmp_path / "far.xlsx", "xls:MS Excel 97", tmp_path / "out", tmp_path / "p")
+    limits = load_settings().limits
+    tracemalloc.start()
+    result = xls_to_xlsx(data, limits)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert result.cells == 2
+    assert peak < FAR_CELL_PEAK_BYTES
+    # Лист крупнее предела сервиса отклоняется до перевода
+    with pytest.raises(DocumentTooLargeError):
+        xls_to_xlsx(data, dataclasses.replace(limits, max_cells=1))
 
 
 LINKED_PICTURE = """<?xml version="1.0"?>

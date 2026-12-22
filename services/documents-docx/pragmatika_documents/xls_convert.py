@@ -26,7 +26,8 @@ from openpyxl.utils.datetime import to_excel
 from documents import office_convert
 from documents.convert_cache import convert_cached
 from documents.format_sniff import KIND_OLE, actual_extension, sniff_kind
-from documents.limits import DocumentLimits, check_archive
+from documents.limits import REASON_CELLS, DocumentLimits, check_archive
+from documents.models import DocumentTooLargeError
 from documents.office_convert import (
     ERR_CONVERSION_FAILED,
     ERR_UNSUPPORTED,
@@ -88,6 +89,12 @@ _REC_OBJ = 0x005D
 _REC_DRAWING = 0x00EC
 _REC_TXO = 0x01B6
 _REC_FORMULA = (0x0006, 0x0406)
+# Записи одной ячейки: пустая с оформлением, число, текст, ошибка, RK, строка, формула.
+_REC_CELL = (0x0201, 0x0203, 0x0204, 0x0205, 0x027E, 0x00FD, 0x00D6, *_REC_FORMULA)
+# Записи нескольких ячеек подряд: первый столбец в начале, последний в конце.
+_REC_CELLS = (0x00BD, 0x00BE)
+# xlrd хранит строку до последнего занятого столбца; больше стольких мест не разворачиваем.
+_MAX_ROW_SLOTS = 5_000_000
 _OBJ_CHART = 5
 _TXO_LENGTH_OFFSET = 10
 # После TXO с текстом идут два продолжения: текст и его оформление.
@@ -110,12 +117,14 @@ _MAX_ESCHER_DEPTH = 16
 
 @dataclass
 class XlsFacts:
-    """Что посчитано в исходном .xls: формулы, видимые картинки, диаграммы, макросы."""
+    """Что посчитано в исходном .xls: ячейки, формулы, видимые картинки, диаграммы, макросы."""
 
     formulas: int = 0
     pictures: int = 0
     charts: int = 0
     macros: bool = False
+    cells: int = 0
+    row_slots: int = 0
 
 
 @dataclass
@@ -202,8 +211,16 @@ def xls_facts(data: bytes) -> XlsFacts:
     opened: list[bytearray] = []
     # Сколько ближайших CONTINUE относятся не к рисунку; None - продолжать нечего.
     skip: int | None = None
+    widths: dict[int, int] = {}
     for code, body in _records(stream):
+        if code in _REC_CELL or code in _REC_CELLS:
+            row, first = struct.unpack_from("<HH", body)
+            last = struct.unpack_from("<H", body, len(body) - 2)[0] if code in _REC_CELLS else first
+            facts.cells += max(1, last - first + 1)
+            widths[row] = max(widths.get(row, 0), last + 1)
         if code == _REC_BOF:
+            facts.row_slots += sum(widths.values())
+            widths = {}
             opened.append(bytearray())
             drawings.append(opened[-1])
             skip = None
@@ -233,6 +250,7 @@ def xls_facts(data: bytes) -> XlsFacts:
                 opened[-1] += body
         else:
             skip = None
+    facts.row_slots += sum(widths.values())
     facts.pictures = sum(_visible_pictures(bytes(item)) for item in drawings)
     return facts
 
@@ -267,23 +285,19 @@ def _compare_cells(old: xlrd.book.Book, new: openpyxl.Workbook) -> tuple[int, in
     for sheet in old.sheets():
         if sheet.name not in new.sheetnames:
             continue
-        cells: dict[tuple[int, int], Any] = {}
         target = new[sheet.name]
-        if not hasattr(target, "iter_rows"):
+        if not hasattr(target, "cell"):
             continue
-        for row in target.iter_rows():
-            for cell in row:
-                if cell.value is not None:
-                    cells[(cell.row - 1, cell.column - 1)] = cell.value
         for row_index in range(sheet.nrows):
             for col_index in range(sheet.row_len(row_index)):
                 cell = sheet.cell(row_index, col_index)
                 if cell.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK) or cell.value == "":
                     continue
                 checked += 1
-                if not _same(
-                    cell.ctype, cell.value, cells.get((row_index, col_index)), new.epoch
-                ):
+                # По одной занятой ячейке: iter_rows создал бы весь прямоугольник листа, и одно
+                # значение в последней ячейке стоило бы гигабайты памяти сервиса
+                other = target.cell(row_index + 1, col_index + 1).value
+                if not _same(cell.ctype, cell.value, other, new.epoch):
                     different += 1
     return checked, different
 
@@ -295,18 +309,32 @@ def _package_counts(content: bytes) -> Counter[str]:
             if name.startswith("xl/drawings/") and name.endswith(".xml"):
                 counts["pictures"] += len(_XML_PICTURE_RE.findall(package.read(name)))
             elif re.fullmatch(r"xl/worksheets/sheet\d+\.xml", name):
-                counts["formulas"] += len(_XML_FORMULA_RE.findall(package.read(name)))
+                sheet = package.read(name)
+                counts["formulas"] += len(_XML_FORMULA_RE.findall(sheet))
+                counts["cells"] += sheet.count(b"<c ")
             elif re.fullmatch(r"xl/charts/chart\d+\.xml", name):
                 counts["charts"] += 1
     return counts
 
 
-def check_xlsx(data: bytes, content: bytes) -> tuple[int, Counter[str], XlsFacts]:
+def _check_size(facts: XlsFacts, limits: DocumentLimits) -> None:
+    """Отказ до перевода: лист, который не поместится в память сервиса."""
+    if facts.cells > limits.max_cells or facts.row_slots > _MAX_ROW_SLOTS:
+        raise DocumentTooLargeError(REASON_CELLS)
+
+
+def check_xlsx(
+    data: bytes, content: bytes, limits: DocumentLimits
+) -> tuple[int, Counter[str], XlsFacts]:
     """Сверяет xlsx с исходным .xls; расхождение - `ConversionMismatch` с кодами."""
     facts = xls_facts(data)
     counts = _package_counts(content)
+    if counts["cells"] > limits.max_cells:
+        raise DocumentTooLargeError(REASON_CELLS)
     codes: list[str] = []
-    old = xlrd.open_workbook(file_contents=data, on_demand=False, logfile=io.StringIO())
+    old = xlrd.open_workbook(
+        file_contents=data, on_demand=False, logfile=io.StringIO(), ragged_rows=True
+    )
     new = openpyxl.load_workbook(io.BytesIO(content), data_only=True)
     try:
         if old.sheet_names() != [name for name in new.sheetnames if name in old.sheet_names()]:
@@ -347,13 +375,17 @@ def xls_to_xlsx(data: bytes, limits: DocumentLimits) -> XlsxResult:
     if sniff_kind(data) != KIND_OLE or actual_extension(data, ".bin", limits) != XLS_EXTENSION:
         raise ConversionError(ERR_UNSUPPORTED)
     _check_convert_input(data, limits)
+    try:
+        _check_size(xls_facts(data), limits)
+    except (struct.error, IndexError, ValueError) as exc:
+        raise ConversionError(ERR_CONVERSION_FAILED) from exc
     content = convert_cached(
         data, XLS_EXTENSION, limits, _to_xlsx, _cacheable_failure, _cached_failure,
         XLSX_TARGET.extension,
     )
     check_archive(io.BytesIO(content), limits)
     try:
-        cells, counts, facts = check_xlsx(data, content)
+        cells, counts, facts = check_xlsx(data, content, limits)
     except (xlrd.XLRDError, struct.error, KeyError, IndexError, ValueError, AssertionError) as exc:
         # Исходный файл не прочитан независимо: сверить нечем, значит и отдавать нельзя.
         raise ConversionError(ERR_CONVERSION_FAILED) from exc
