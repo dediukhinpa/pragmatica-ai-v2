@@ -197,12 +197,13 @@ function looseButton(route: BotRoute, eventId: number, data: unknown): MappedEve
   const userNumber =
     typeof rawUser === 'string' || typeof rawUser === 'number' ? positiveInt(rawUser) : null;
   if (userNumber === null) return malformed;
-  // .84e: chat без диалога (бой 22.12: Битрикс24 прислал chat пустым массивом) - нажатие
-  // считается из личного чата нажавшего; тред всё равно личный тред нажавшего.
-  const rawDialog = chat.dialogId ?? userNumber;
+  // .84e: chat массивом без диалога (бой 22.12: Битрикс24 прислал chat массивом) - нажатие
+  // из личного чата нажавшего; объект chat без dialogId - по-прежнему malformed.
+  const arrayChat = Array.isArray(data.chat) && chat.dialogId === undefined;
+  const rawDialog = arrayChat ? userNumber : chat.dialogId;
   if (typeof rawDialog !== 'string' && typeof rawDialog !== 'number') return malformed;
   const dialogId = String(rawDialog).trim();
-  const rawType = chat.dialogId === undefined ? PRIVATE_CHAT_TYPE : chat.type;
+  const rawType = arrayChat ? PRIVATE_CHAT_TYPE : chat.type;
   if (rawType !== undefined && rawType !== null && typeof rawType !== 'string') return malformed;
   const isBot = looseFlag(user.bot);
   if (dialogId === '' || isBot === null) return malformed;

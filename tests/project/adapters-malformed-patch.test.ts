@@ -131,6 +131,11 @@ describe('терпимый разбор нажатия кнопки', () => {
     // массив с объектом диалога - берётся он, чужой диалог по-прежнему group
     expect(isButton(map(commandData({ chat: [{ dialogId: '42', type: 'private' }] })))).toBe(true);
     expect(map(commandData({ chat: [{ dialogId: 'chat7', type: 'chat' }] })).reason).toBe('group');
+    // объект chat без dialogId - не личный запасной вариант, а malformed
+    for (const chat of [{ type: 'chat' }, { type: 'open', id: 5 }, { id: 3 }]) {
+      expect(map(commandData({ chat })).reason).toBe('malformed');
+    }
+    for (const chat of [[{}], [1], [null]]) expect(isButton(map(commandData({ chat })))).toBe(true);
     // бот, чужая кнопка и чужая команда при chat массивом - как раньше
     expect(map(commandData({ chat: [], user: { id: 42, bot: true } })).reason).toBe('bot');
     const other = { command: 'other', params: BUTTON, context: 'keyboard' };
