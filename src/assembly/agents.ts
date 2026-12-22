@@ -134,6 +134,7 @@ import { withBaseSearchMemory } from '../shortlist-base';
 import { loadProposal } from '../agents/order-calc/state';
 import { directConfirmPlan, withThreadCardConfirm } from './direct-confirm-plan';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
+import { HttpXlsConverter } from '../xls-convert-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
 import { PRICE_SHEET_PROMPT } from '../price-sheet-tool';
 import { configureTurnRuntimeWrap, installSiteFilesWrap } from './turn-runtime-wrap';
@@ -1469,6 +1470,11 @@ function declarationsOf(
   // Сканы прайсов (этап 9v): инструмент правки по скану и охрана reportToManager.
   const scanFlow = project.PRICES_SCAN_FLOW_ENABLED === 'true';
   const priceEditFirst = project.PRICE_EDIT_FIRST_ENABLED === 'true';
+  // Срок тот же, что у разбора файла: запрос ждёт очереди сервиса документов.
+  const xlsConverter = new HttpXlsConverter({
+    baseUrl: config.documents.baseUrl,
+    timeoutMs: config.documents.parseTimeoutMs,
+  });
   // Этап 9v: предупреждения о картинках по слайдам; false (VISION_TEXT_FIRST) - прежний промпт.
   const imageWarnings = config.vision.textFirst;
   const finalOnly = project.REPLY_REASONING_GUARD_ENABLED === 'true';
@@ -1532,6 +1538,7 @@ function declarationsOf(
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {
       copy: project.PRICE_EDIT_FIRST_ENABLED === 'true',
       sheet: true,
+      xls: xlsConverter,
       // Этап 9u: повторная отправка последнего файла правки («вышли файл»)
       resend: onceFile,
     }),

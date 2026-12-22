@@ -33,6 +33,7 @@ const DOCX_ROUTES = [
   '/docx/remove-seal',
   '/docx/replace-signatory',
   '/docx/spec-refill',
+  '/docx/xls-to-xlsx',
   '/docx/xlsx-price-column',
 ];
 

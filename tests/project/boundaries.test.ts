@@ -83,6 +83,9 @@ const OWNED_ROOT_FILES = [
   'egrul-client.ts',
   'price-column.ts',
   'price-disk-schedule.ts',
+  // Пакет 225: расчёт столбца и шапка на месте, перевод старого xls.
+  'price-sheet-tool.ts',
+  'xls-convert-client.ts',
   'price-column-client.ts',
   'price-edit-db-write.ts',
   'price-edit-direct.ts',
@@ -310,7 +313,9 @@ describe('границы проекта и платформы', () => {
     const files = entries.filter((name) => statSync(join(SRC_ROOT, name)).isFile());
     expect(files).toEqual([...OWNED_ROOT_FILES].sort());
     const dirs = entries.filter((name) => statSync(join(SRC_ROOT, name)).isDirectory());
-    expect(dirs).toEqual(['adapters', 'agents', 'assembly', 'chat-attachments', 'kit']);
+    expect(dirs).toEqual([
+      'adapters', 'agents', 'assembly', 'chat-attachments', 'kit', 'price-sheet',
+    ]);
   });
 
   test('копий платформенных файлов в src нет', () => {

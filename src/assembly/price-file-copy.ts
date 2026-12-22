@@ -51,6 +51,7 @@ const STATUSES = [
 ] as const;
 /** Книга Excel: столбцы в ней считаются на месте, без потери фото. */
 const XLSX_EXTENSION = '.xlsx';
+const XLS_EXTENSION = '.xls';
 
 interface CopyInput {
   path: string;
@@ -58,6 +59,8 @@ interface CopyInput {
   percent?: number | undefined;
   priceColumns?: string[] | undefined;
   decimals?: number | undefined;
+  /** Сотрудник согласился получить таблицу без фото и оформления. */
+  withoutPictures?: boolean | undefined;
 }
 
 const skippedSchema = z.object({ place: z.string(), reason: z.string() });
@@ -263,6 +266,11 @@ function factorOf(input: CopyInput): number {
   return input.percent === undefined ? 1 : 1 + input.percent / PERCENT;
 }
 
+/** Файл правится на месте с фото и оформлением, копия вместо него не нужна. */
+function inPlace(extension: string, requested: boolean): boolean {
+  return extension === XLS_EXTENSION || (requested && extension === XLSX_EXTENSION);
+}
+
 /** Ключ операции: один и тот же запрос на одном файле отправляется один раз. */
 function copyKey(input: CopyInput): string {
   return `prices-source-copy:${stableHash(input).slice(0, KEY_HASH_CHARS)}`;
@@ -290,9 +298,10 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
   sideEffect: true,
   description:
     'Собрать XLSX-КОПИЮ прайса из файла сотрудника (docx, doc, pdf с текстовым слоем, pptx, ' +
-    'xls, xlsx, csv) и отправить её сотруднику: каждая таблица файла - отдельный лист, цены ' +
+    'csv; xlsx и xls правит updatePriceSheet) и отправить её сотруднику: каждая таблица ' +
+    'файла - отдельный лист, цены ' +
     'меняет КОД, а не вы. Используйте вместо createFile и runDataScript, когда сотрудник ' +
-    'согласился на xlsx-копию с новыми ценами (для xls согласие не нужно: делайте сразу; ' +
+    'согласился на xlsx-копию с новыми ценами (' +
     'наценка, «умножь на 2,074», «плюс 10%») или ' +
     'просто попросил прайс в xlsx: большую таблицу через ваш ответ не передать, она не ' +
     'поместится. path - идентификатор файла (listIntakeFiles или fileRef). Наценка: ' +
@@ -305,13 +314,16 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
     'без него как в ячейке. Картинки и оформление в копию не переносятся (только таблицы): ' +
     'скажите об этом сотруднику. status=unknown_column - спросите сотрудника одним вопросом ' +
     'со списком столбцов из message. status=too_large - таблица не помещается в xlsx, ' +
-    'передайте причину из message. status=use_price_sheet - вызовите updatePriceSheet. Сообщите сотруднику числа и message дословно.',
+    'передайте причину из message. status=use_price_sheet - вызовите updatePriceSheet. ' +
+    'withoutPictures=true - только если сотрудник согласился на таблицу без фото. Сообщите ' +
+    'сотруднику числа и message дословно.',
   inputSchema: z.object({
     path: z.string().min(1),
     multiplier: z.number().positive().max(MAX_MULTIPLIER).optional(),
     percent: z.number().gt(-MAX_DECREASE_PERCENT).max(MAX_INCREASE_PERCENT).optional(),
     priceColumns: z.array(z.string().min(1)).max(MAX_PRICE_COLUMNS).optional(),
     decimals: z.number().int().min(0).max(SCALE_MAX_DECIMALS).optional(),
+    withoutPictures: z.boolean().optional(),
   }),
   outputSchema: z.object({
     status: z.enum(STATUSES),
@@ -337,12 +349,11 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
     const requested = input.multiplier !== undefined || input.percent !== undefined;
     const exporter = requirePort(deps.tableExporter, 'выгрузка таблиц');
     const source = await openPriceSource(deps, input.path, context);
-    if (
-      requested && input.priceColumns !== undefined && extensionOf(source.name) === XLSX_EXTENSION
-    ) {
+    if (input.withoutPictures !== true && inPlace(extensionOf(source.name), requested)) {
       return emptyOutput(
-        'Файл не отправлен: копия потеряла бы фото и оформление. Столбцы в xlsx считает ' +
-          'updatePriceSheet (source и target - столбец цены, factors - множитель): вызови его.',
+        'Файл не отправлен: копия потеряла бы фото и оформление. Сам файл (xlsx и xls) правит ' +
+          'updatePriceSheet: source и target - столбец цены ("*" - все столбцы цен), factors - ' +
+          'множитель; xls без расчёта он просто переведёт в xlsx. Вызови его.',
         'use_price_sheet',
       );
     }

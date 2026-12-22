@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import { z } from 'zod';
 import {
   chatThreadOf,
@@ -13,10 +14,13 @@ import type { PricesDeps } from './agents/prices/deps';
 import { openPriceSource } from './agents/prices/price-sources';
 import { parsePriceCell } from './agents/prices/table-rows';
 import { XLSX_MIME } from './adapters/xlsx-core';
-import { fillSheet, type FillOutcome, type FillSpec } from './price-sheet/fill';
+import {
+  fillSheet, priceColumnLetters, type FillOutcome, type FillSpec,
+} from './price-sheet/fill';
 import { headerLines, insertHeader, type PriceHeader } from './price-sheet/header';
 import { PriceWorkbook } from './price-sheet/workbook';
-import { lastTurnFileOf } from './turn-file-buffer';
+import { currentTurnFiles, lastTurnFileOf, type TurnFileStore } from './turn-file-buffer';
+import type { XlsConverter } from './xls-convert-client';
 
 /**
  * Пересчёт и шапка прайса прямо в xlsx сотрудника (жалоба 21.12). Раньше бот не умел «множитель
@@ -31,7 +35,11 @@ export const PRICE_TABLE_TOOL = 'createPriceTable';
 /** Вместо пути: последний файл, который бот отправил в этот чат. */
 const LAST_FILE = 'last';
 
+/** Вместо столбца: все столбцы с ценами. */
+const ALL_PRICES = '*';
+
 const XLSX_EXTENSION = '.xlsx';
+const XLS_EXTENSION = '.xls';
 const MAX_FACTOR = 100;
 const MAX_FACTORS = 10;
 const MAX_RULES = 20;
@@ -45,16 +53,25 @@ const MAX_VAT = 99;
 const MAX_DECIMALS = 2;
 const KEY_HASH_CHARS = 16;
 const PRICE_TITLE = /цен|стоим|ррц|руб|₽/iu;
+const PLAIN_PRICE = /^[\d\s.,]+(?:₽|руб(?:\.|лей)?|р\.?)?\s*$/iu;
 
 /** Абзац промпта: какой инструмент брать и чего не требовать от сотрудника. */
 export const PRICE_SHEET_PROMPT = `
 
 Расчёт столбца и шапка прайса в xlsx (сильнее правил выше о структуре файла, createFile и
-xlsx-копии). Просьба «заполни столбец», «посчитай РРЦ», «в случае НДС 10% умножь на 1,92, при 22%
-на 1,71», «добавь колонку», «добавь в шапку описание и условия» - это ${PRICE_SHEET_TOOL}. Он
-правит сам файл сотрудника: фото, оформление и остальные ячейки остаются.
+xlsx-копии, в том числе для xls). Просьба «заполни столбец», «посчитай РРЦ», «в случае НДС 10%
+умножь на 1,92, при 22% на 1,71», «пересчитай цену», «умножь», «подними на N%», «добавь колонку»,
+«добавь в шапку описание и условия» по xlsx или xls, присланному в чат, - это
+${PRICE_SHEET_TOOL}, а не editPricesInSourceFile (он для прайса, который уже загружен в базу
+поставщика, и для pptx, pdf, docx). Он правит сам файл сотрудника и возвращает его под тем же
+именем: фото, оформление, формулы и остальные ячейки остаются. Копию без фото не присылай.
+- Старый .xls - тоже ${PRICE_SHEET_TOOL}: код сам переведёт его в .xlsx с фото и оформлением. Не
+  проси сотрудника пересохранить файл; скажи одной фразой, что файл теперь в формате xlsx.
+- «Пересчитай столбец Цена» - source и target одинаковые. Все столбцы цен сразу - source и
+  target "${ALL_PRICES}".
 - Готовить файл сотруднику не нужно: разные ставки НДС, пустые столбцы и подписи внутри таблицы
-  разбирает код. Не предлагай вставить или протянуть формулу и не отвечай, что так нельзя.
+  разбирает код. Не предлагай вставить или протянуть формулу, скопировать столбец вручную и не
+  отвечай, что так нельзя.
 - Столбцы передавай словами сотрудника: заголовок («Цена с НДС 22%») или букву Excel («H»). Буквы
   сам не высчитывай: в прочитанном тексте файла пустые столбцы пропущены, и счёт сбивается.
 - Все расчёты и шапку одной просьбы передай ОДНИМ вызовом. Правка только что отправленного файла
@@ -62,7 +79,8 @@ xlsx-копии). Просьба «заполни столбец», «посчи
 - Одна цена при разных ставках НДС («приведи к НДС 22%») - vatTo. Без просьбы не приводи.
 - status=need_column: покажи сотруднику столбцы из columns (буква и заголовок) и задай один вопрос.
 - В ответе назови «рассчитано N из M строк», столбец и примеры из samples; строки из noRuleRows и
-  textPriceRows перечисли. Число строк бери только из ответа инструмента.
+  textPriceRows перечисли, их число - в noRuleCount и textPriceCount. Если в message названы
+  нетронутые листы, заменённые значения или формулы, скажи об этом. Числа бери только из ответа.
 Прайс из текста сообщения («оформи в таблицу», «с шапкой») - ${PRICE_TABLE_TOOL}: шапка с описанием
 и условиями встаёт над таблицей в том же xlsx. Word вместо Excel не предлагай. Описание и условия
 переноси словами сотрудника полностью, ничего не добавляй.
@@ -101,7 +119,9 @@ type SheetInput = z.infer<typeof sheetInput>;
 
 const rowNumbers = z.array(z.number().int());
 const sheetOutput = z.object({
-  status: z.enum(['sent', 'need_column', 'nothing_to_do', 'not_xlsx', 'no_last_file']),
+  status: z.enum([
+    'sent', 'need_column', 'nothing_to_do', 'not_xlsx', 'not_converted', 'no_last_file',
+  ]),
   delivered: z.boolean(),
   fileName: z.string().optional(),
   fills: z.array(z.object({
@@ -113,8 +133,12 @@ const sheetOutput = z.object({
     priceRows: z.number().int(),
     written: z.number().int(),
     noRuleRows: rowNumbers,
+    noRuleCount: z.number().int(),
     textPriceRows: rowNumbers,
+    textPriceCount: z.number().int(),
+    totalRows: rowNumbers,
     replaced: z.number().int(),
+    replacedFormulas: z.number().int(),
     samples: z.array(z.object({
       row: z.number().int(), price: z.number(), factor: z.number(), result: z.number(),
     })),
@@ -172,16 +196,84 @@ async function send(
   }
 }
 
+type SheetEdits = Pick<SheetInput, 'fills' | 'header' | 'headerSheet'>;
+
+/** Источник книги: имя файла и способ его прочитать. */
+interface BookSource {
+  name: string;
+  bytes: () => Promise<Uint8Array>;
+}
+
+/** Что по этому файлу уже сделано в текущем ходе. */
+interface TurnSheet {
+  source: BookSource;
+  edits: SheetEdits;
+}
+
+/**
+ * Правки хода. За ход одно имя файла уходит один раз, поэтому второй вызов («теперь шапку»)
+ * собирает файл заново со всеми правками, иначе расчёт первого вызова терялся бы молча.
+ */
+interface TurnSheets {
+  byPath: Map<string, TurnSheet>;
+  last?: { path: string | undefined; name: string; content: Uint8Array };
+}
+
+const turnSheets = new WeakMap<TurnFileStore, TurnSheets>();
+
+function sheetsOfTurn(): TurnSheets | undefined {
+  const store = currentTurnFiles();
+  if (store === undefined || store.closed) return undefined;
+  const known = turnSheets.get(store) ?? { byPath: new Map<string, TurnSheet>() };
+  turnSheets.set(store, known);
+  return known;
+}
+
+/** Правки хода вместе с новыми: расчёт того же столбца заменяет прежний, остальное остаётся. */
+function mergeEdits(before: SheetEdits | undefined, next: SheetEdits): SheetEdits {
+  if (before === undefined) return next;
+  const place = ({ sheet, target }: SheetInput['fills'][number]): string =>
+    `${sheet ?? ''}!${target.toLowerCase()}`;
+  const replaced = new Set(next.fills.map(place));
+  return {
+    fills: [...before.fills.filter((fill) => !replaced.has(place(fill))), ...next.fills],
+    header: next.header ?? before.header,
+    headerSheet: next.headerSheet ?? before.headerSheet,
+  };
+}
+
+/** Запомнить отправленное: следующий вызов этого хода продолжит с этого места. */
+function rememberTurn(
+  path: string,
+  source: BookSource,
+  name: string,
+  edits: SheetEdits,
+  content: Uint8Array,
+): void {
+  const turn = sheetsOfTurn();
+  if (turn === undefined) return;
+  const origin = path === LAST_FILE ? turn.last?.path : path;
+  turn.last = { path: origin, name, content };
+  if (origin === undefined) return;
+  // После правки «последнего файла» отсчёт идёт от него: исходник этих правок не содержит
+  turn.byPath.set(origin, path === LAST_FILE
+    ? { source: { name, bytes: async () => content }, edits: { fills: [] } }
+    : { source, edits });
+}
+
 /** Исходный файл: присланный сотрудником или последний отправленный ботом. */
 async function readSource(
   deps: PricesDeps,
   path: string,
   context: ToolContext,
-): Promise<{ name: string; bytes: () => Promise<Uint8Array> } | null> {
+): Promise<BookSource | null> {
   if (path !== LAST_FILE) {
     const source = await openPriceSource(deps, path, context);
-    return { name: source.name, bytes: () => source.read() };
+    // У файла с диска имя - путь в папке: сотруднику уходит только имя файла
+    return { name: basename(source.name), bytes: () => source.read() };
   }
+  const fresh = sheetsOfTurn()?.last;
+  if (fresh !== undefined) return { name: fresh.name, bytes: async () => fresh.content };
   const thread = deps.state === undefined ? null : await chatThreadOf(deps.state, context);
   const last = lastTurnFileOf(thread ?? context.threadId);
   return last === undefined ? null : { name: last.name, bytes: async () => last.content };
@@ -191,9 +283,14 @@ async function readSource(
  * Посчитать одну просьбу на листах книги. Лист не назван - берутся все, где нашлись столбцы; при
  * букве столбца только первый: на другом листе под той же буквой другие данные.
  */
-function runFill(book: PriceWorkbook, fill: SheetInput['fills'][number]): FillOutcome[] {
+function runFill(
+  book: PriceWorkbook,
+  fill: SheetInput['fills'][number],
+): { done: FillOutcome[]; skipped: string[] } {
   const spec: FillSpec = fill;
-  if (fill.sheet !== undefined) return [fillSheet(book, fill.sheet, spec)];
+  if (fill.sheet !== undefined) {
+    return { done: [fillSheet(book, fill.sheet, spec)], skipped: [] };
+  }
   const byLetter = [fill.source, fill.target].some((name) => /^[A-Za-z]{1,3}$/.test(name));
   const outcomes: FillOutcome[] = [];
   for (const sheet of book.sheets) {
@@ -202,11 +299,46 @@ function runFill(book: PriceWorkbook, fill: SheetInput['fills'][number]): FillOu
     if (byLetter && outcome.status === 'filled') break;
   }
   const filled = outcomes.filter(({ status }) => status === 'filled');
-  return filled.length > 0 ? filled : outcomes;
+  if (filled.length === 0) return { done: outcomes, skipped: [] };
+  const reasons = outcomes
+    .filter(({ status }) => status !== 'filled')
+    .map(({ sheet, problem }) => `«${sheet}» (${problem})`);
+  const unseen = book.sheets.slice(outcomes.length)
+    .map((sheet) => `«${sheet}» (столбец назван буквой, посчитан только первый лист)`);
+  return { done: filled, skipped: [...reasons, ...unseen] };
+}
+
+/** Столбцы с числами, которые расчёт «все столбцы цен» не тронул. */
+function restColumns(fills: readonly FillOutcome[]): string[] {
+  const done = new Set(fills.map(({ sheet, target }) => `${sheet}!${target}`));
+  const rest = new Set<string>();
+  for (const { sheet, columns } of fills) {
+    for (const { letter, title, prices } of columns) {
+      if (prices > 0 && !done.has(`${sheet}!${letter}`)) rest.add(`${letter} «${title}»`);
+    }
+  }
+  return [...rest].slice(0, MAX_COLUMNS);
+}
+
+/** «Все столбцы цен»: отдельный расчёт на месте для каждого столбца с ценой в подписи. */
+function expandAll(book: PriceWorkbook, fills: SheetInput['fills']): SheetInput['fills'] {
+  return fills.flatMap((fill) => {
+    if (fill.source !== ALL_PRICES) return [fill];
+    const sheets = fill.sheet === undefined ? book.sheets : [fill.sheet];
+    return sheets.flatMap((sheet) =>
+      priceColumnLetters(book, sheet).map((letter) => ({
+        ...fill, sheet, source: letter, target: letter,
+      })));
+  });
 }
 
 function checkFills(input: SheetInput): void {
-  for (const { conditionColumn, rules, vatTo, factors } of input.fills) {
+  for (const { conditionColumn, rules, vatTo, factors, source, target } of input.fills) {
+    if ((source === ALL_PRICES) !== (target === ALL_PRICES)) {
+      throw new DomainError(
+        'invalid_input', `Все столбцы цен: и source, и target должны быть "${ALL_PRICES}".`,
+      );
+    }
     const conditional = rules.length > 0 || vatTo !== undefined;
     if (conditional !== (conditionColumn !== undefined)) {
       throw new DomainError(
@@ -226,31 +358,88 @@ const EMPTY: Omit<SheetOutput, 'status' | 'message'> = {
 };
 
 function fillReport(outcome: FillOutcome): string {
-  const { sheet, source, target, written, priceRows, targetIsNew } = outcome;
+  const { sheet, source, target, written, priceRows, targetIsNew, replacedFormulas } = outcome;
   return (
     `лист «${sheet}»: столбец ${target}${targetIsNew ? ' (новый)' : ''} рассчитан от столбца ` +
-    `${source}, строк ${written} из ${priceRows}`
+    `${source}, строк ${written} из ${priceRows}` +
+    (outcome.replaced > 0 && source !== target
+      ? `, прежние значения столбца ${target} заменены в ${outcome.replaced} строках`
+      : '') +
+    (replacedFormulas > 0 ? `, в ${replacedFormulas} строках вместо формулы теперь число` : '') +
+    (outcome.totalRows.length > 0
+      ? `, строки итогов не пересчитаны: ${outcome.totalRows.join(', ')}`
+      : '')
   );
 }
 
-/** Пересчёт столбцов и шапка в xlsx сотрудника. */
-export const updatePriceSheet = defineTool<SheetInput, SheetOutput, PricesDeps>({
+/** Книга для правки: xlsx как есть, старый xls переводит сервис документов. */
+type OpenedBook =
+  | { book: PriceWorkbook; name: string; note: string }
+  | { refusal: Pick<SheetOutput, 'status' | 'message'> };
+
+async function openBook(
+  source: BookSource,
+  converter: XlsConverter | undefined,
+  signal: AbortSignal | undefined,
+): Promise<OpenedBook> {
+  const extension = extensionOf(source.name);
+  if (extension === XLSX_EXTENSION) {
+    return { book: new PriceWorkbook(await source.bytes()), name: source.name, note: '' };
+  }
+  if (extension !== XLS_EXTENSION || converter === undefined) {
+    return {
+      refusal: { status: 'not_xlsx', message: 'Файл не xlsx и не xls: на месте не правится.' },
+    };
+  }
+  try {
+    const converted = await converter.convert({
+      fileName: source.name, bytes: await source.bytes(), signal,
+    });
+    return {
+      book: new PriceWorkbook(converted.bytes),
+      name: `${source.name.slice(0, -XLS_EXTENSION.length)}${XLSX_EXTENSION}`,
+      note:
+        ' Файл был в старом формате xls, отправлен в xlsx: скажи об этом одной фразой.' +
+        (converted.macrosDropped ? ' Макросы в xlsx не перенеслись: предупреди сотрудника.' : ''),
+    };
+  } catch (error) {
+    // Временный сбой сервиса повторит ход; отказ по самому файлу - честный ответ сотруднику
+    if (!(error instanceof DomainError) || error.code !== 'invalid_input') throw error;
+    return {
+      refusal: {
+        status: 'not_converted',
+        message:
+          `Файл не отправлен: перевести xls в xlsx без потерь не вышло (${error.message}). ` +
+          'Скажи это сотруднику прямо и предложи таблицу без фото; только после его согласия ' +
+          'вызови createPriceFileCopy с withoutPictures=true.',
+      },
+    };
+  }
+}
+
+/** Пересчёт столбцов и шапка в xlsx сотрудника; `converter` переводит старые .xls. */
+export const createUpdatePriceSheet = (
+  converter?: XlsConverter,
+) => defineTool<SheetInput, SheetOutput, PricesDeps>({
   name: PRICE_SHEET_TOOL,
   readsFile: true,
   sideEffect: true,
   description:
-    'Посчитать столбец цены и/или вставить шапку с описанием и условиями прямо в xlsx сотрудника ' +
-    'и отправить файл. Фото, оформление, формулы и остальные ячейки остаются. path - файл ' +
-    `(listIntakeFiles или fileRef) либо "${LAST_FILE}" - последний отправленный тобой файл. fills: ` +
+    'Посчитать столбец цены и/или вставить шапку с описанием и условиями прямо в xlsx или xls ' +
+    'сотрудника и отправить этот же файл (xls уходит в xlsx). Фото, оформление, формулы и ' +
+    'остальные ячейки остаются. path - файл (listIntakeFiles или fileRef) либо ' +
+    `"${LAST_FILE}" - последний отправленный тобой файл. fills: ` +
     'source - столбец цены, target - куда писать (имеющийся столбец, тот же самый или название ' +
-    'нового), оба заголовком или буквой Excel, как сказал сотрудник; factors - множители подряд ' +
+    'нового; "*" в source и target - все столбцы цен), оба заголовком или буквой Excel, как ' +
+    'сказал сотрудник; factors - множители подряд ' +
     '(«вычти 10%, добавь 22%, умножь на 1,7» = [0.9, 1.22, 1.7]); conditionColumn и rules - ' +
     'множитель по значению другого столбца («если НДС 10% - 1,92, если 22% - 1,71» = ' +
     'conditionColumn "НДС", rules [{equals:"10%",factor:1.92},{equals:"22%",factor:1.71}]); ' +
     'conditionColumn и vatTo - привести цены с разным НДС к одной ставке (22). header: title, ' +
-    'description, terms - строки над таблицей. Считает код, сам числа не считай. Второй вызов с ' +
-    'тем же файлом в этом ходе заменяет первый: передавай всё сразу. status=need_column - файл НЕ ' +
-    'отправлен, столбцы с настоящими буквами в columns.',
+    'description, terms - строки над таблицей. Считает код, сам числа не считай. Просьбу ' +
+    'передавай одним вызовом: второй по тому же path в этом ходе дополняет первый, а расчёт ' +
+    'того же столбца заменяет. status=need_column - файл НЕ отправлен, столбцы ' +
+    'с настоящими буквами в columns.',
   inputSchema: sheetInput as unknown as z.ZodType<SheetInput>,
   outputSchema: sheetOutput,
   idempotencyKey: (input) => keyOf(PRICE_SHEET_TOOL, input),
@@ -259,12 +448,11 @@ export const updatePriceSheet = defineTool<SheetInput, SheetOutput, PricesDeps>(
     turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context) {
     checkFills(input);
-    const header: PriceHeader | undefined = input.header;
+    const earlier = sheetsOfTurn()?.byPath.get(input.path);
+    const edits = mergeEdits(earlier?.edits, input);
+    const header: PriceHeader | undefined = edits.header;
     const withHeader = header !== undefined && headerLines(header).length > 0;
-    if (input.fills.length === 0 && !withHeader) {
-      return { ...EMPTY, status: 'nothing_to_do', message: 'Не передано ни расчёта, ни шапки.' };
-    }
-    const source = await readSource(deps, input.path, context);
+    const source = earlier?.source ?? (await readSource(deps, input.path, context));
     if (source === null) {
       return {
         ...EMPTY,
@@ -272,17 +460,26 @@ export const updatePriceSheet = defineTool<SheetInput, SheetOutput, PricesDeps>(
         message: 'Последнего отправленного файла нет: возьми path из listIntakeFiles.',
       };
     }
-    if (extensionOf(source.name) !== XLSX_EXTENSION) {
+    const old = extensionOf(source.name) === XLS_EXTENSION;
+    if (edits.fills.length === 0 && !withHeader && !old) {
+      return { ...EMPTY, status: 'nothing_to_do', message: 'Не передано ни расчёта, ни шапки.' };
+    }
+    const opened = await openBook(source, converter, context.signal);
+    if ('refusal' in opened) return { ...EMPTY, ...opened.refusal };
+    const { book } = opened;
+    const planned = expandAll(book, edits.fills);
+    if (planned.length === 0 && edits.fills.length > 0) {
       return {
         ...EMPTY,
-        status: 'not_xlsx',
-        message: 'Файл не xlsx, на месте его не поправить. Попросите сохранить его как xlsx.',
+        status: 'need_column',
+        message: 'Файл не отправлен: столбцов с ценой в подписи нет, спроси, какие считать.',
       };
     }
-    const book = new PriceWorkbook(await source.bytes());
     const fills: FillOutcome[] = [];
-    for (const fill of input.fills) {
-      const outcomes = runFill(book, fill);
+    const skippedSheets = new Set<string>();
+    for (const fill of planned) {
+      const { done: outcomes, skipped } = runFill(book, fill);
+      for (const sheet of skipped) skippedSheets.add(sheet);
       fills.push(...outcomes);
       if (outcomes.some(({ status }) => status === 'filled')) continue;
       return {
@@ -296,36 +493,56 @@ export const updatePriceSheet = defineTool<SheetInput, SheetOutput, PricesDeps>(
             .join('; ')}. Столбцы файла с буквами Excel - в columns.`,
       };
     }
-    const target = input.headerSheet ?? fills[0]?.sheet ?? book.sheets[0] ?? '';
+    if (fills.length > 0) {
+      for (const sheet of book.hiddenSheets) skippedSheets.add(`«${sheet}» (скрытый)`);
+    }
+    const target = edits.headerSheet ?? fills[0]?.sheet ?? book.sheets[0] ?? '';
     const inserted = withHeader ? insertHeader(book, target, header) : undefined;
     const content = book.save();
-    await send(deps, context, source.name, content, keyOf(PRICE_SHEET_TOOL, input));
+    await send(deps, context, opened.name, content, keyOf(PRICE_SHEET_TOOL, input));
+    rememberTurn(input.path, source, opened.name, edits, content);
     const report = [
       ...fills.map(fillReport),
       ...(inserted === undefined
         ? []
         : [
-            `шапка вставлена над таблицей листа «${target}», таблица сдвинута на ${inserted.rows} ` +
-              `строк (номера строк в fills - до сдвига)` +
+            `шапка вставлена над таблицей листа «${target}», таблица сдвинута на ` +
+              `${inserted.rows} строк (номера строк в fills - до сдвига)` +
               `${inserted.freezeRemoved ? ', закрепление верхних строк снято' : ''}`,
           ]),
     ];
+    // «Все столбцы цен» код выбирает по подписям: что с числами осталось, сотрудник должен знать
+    const rest = edits.fills.some(({ source: name }) => name === ALL_PRICES)
+      ? restColumns(fills)
+      : [];
+    const untouched = rest.length === 0
+      ? ''
+      : `Не менялись другие столбцы с числами: ${rest.join('; ')}; назови те, что похожи на цены. `;
+    const sheetsNote = skippedSheets.size === 0
+      ? ''
+      : `Листы без изменений: ${[...skippedSheets].join('; ')}. `;
     return {
       status: 'sent',
       delivered: true,
-      fileName: source.name,
+      fileName: opened.name,
       fills,
       columns: [],
       headerRows: inserted?.rows ?? 0,
-      message: `Файл уйдёт сотруднику: ${report.join('; ')}. Фото и оформление сохранены.`,
+      message:
+        `Файл «${opened.name}» уйдёт сотруднику${report.length > 0 ? ': ' : ''}` +
+        `${report.join('; ')}. ${sheetsNote}${untouched}Фото и оформление сохранены.${opened.note}`,
     };
   },
 });
 
+/** Инструмент без перевода .xls: стенд и сборка без сервиса документов. */
+export const updatePriceSheet = createUpdatePriceSheet();
+
 /** Цена из текста («128 ₽») становится числом: по ней потом можно считать. */
 function tableCell(title: string, value: string | number | undefined): TableCell {
   if (typeof value !== 'string') return value ?? '';
-  if (!PRICE_TITLE.test(title)) return value;
+  // «120 ₽/кг» остаётся текстом: единица важнее числа
+  if (!PRICE_TITLE.test(title) || !PLAIN_PRICE.test(value)) return value;
   const parsed = parsePriceCell(value);
   const plain = parsed.kind === 'ok' && parsed.qualifier === undefined &&
     parsed.minQuantity === undefined;
@@ -354,6 +571,13 @@ export const createPriceTable = defineTool<TableInput, TableOutput, PricesDeps>(
         message: 'Файл не отправлен: шапка пустая. Передай описание и условия из сообщения.',
       };
     }
+    const wide = input.rows.findIndex((row) => row.length > input.columns.length);
+    if (wide >= 0) {
+      throw new DomainError(
+        'invalid_input',
+        `В строке ${wide + 1} значений больше, чем столбцов в columns: добавь названия столбцов.`,
+      );
+    }
     const exporter = requirePort(deps.tableExporter, 'выгрузка таблиц');
     const rows = input.rows.map((row) =>
       input.columns.map((title, index) => tableCell(title, row[index])));
@@ -364,7 +588,10 @@ export const createPriceTable = defineTool<TableInput, TableOutput, PricesDeps>(
     );
     const book = new PriceWorkbook(file.bytes);
     const inserted = insertHeader(book, book.sheets[0] ?? '', input.header);
-    await send(deps, context, file.fileName, book.save(), keyOf(PRICE_TABLE_TOOL, input));
+    const content = book.save();
+    await send(deps, context, file.fileName, content, keyOf(PRICE_TABLE_TOOL, input));
+    const turn = sheetsOfTurn();
+    if (turn !== undefined) turn.last = { path: undefined, name: file.fileName, content };
     return {
       status: 'sent',
       delivered: true,
@@ -372,8 +599,8 @@ export const createPriceTable = defineTool<TableInput, TableOutput, PricesDeps>(
       headerRows: inserted.rows,
       rows: rows.length,
       message:
-        `Файл «${file.fileName}» уйдёт сотруднику: шапка ${inserted.rows - 1} строк над таблицей, ` +
-        `позиций ${rows.length}.`,
+        `Файл «${file.fileName}» уйдёт сотруднику: шапка ${inserted.rows - 1} строк над ` +
+        `таблицей, позиций ${rows.length}.`,
     };
   },
 });

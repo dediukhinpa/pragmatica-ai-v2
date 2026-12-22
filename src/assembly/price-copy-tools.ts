@@ -2,7 +2,8 @@ import type { AgentDeclaration, AnyToolDefinition } from '@business-ai/core';
 import { PRICES_AGENT_ID } from '../agents/prices/deps';
 import { PRICE_EDIT_DIRECT_TOOL, PRICE_ROUNDING_NOTE } from '../price-edit-direct';
 import { resendLastPriceFile } from '../price-last-file';
-import { createPriceTable, updatePriceSheet } from '../price-sheet-tool';
+import { createPriceTable, createUpdatePriceSheet } from '../price-sheet-tool';
+import type { XlsConverter } from '../xls-convert-client';
 import { createPriceFileCopy } from './price-file-copy';
 
 /**
@@ -89,6 +90,8 @@ export interface PriceCopyToolsOptions {
   resend?: boolean;
   /** Расчёт столбца и шапка прямо в xlsx: `updatePriceSheet` и `createPriceTable`. */
   sheet?: boolean;
+  /** Перевод старых .xls; нет - `updatePriceSheet` правит только xlsx. */
+  xls?: XlsConverter;
 }
 
 /**
@@ -109,7 +112,7 @@ export function withPriceCopyTools(
   const present = tools.some((tool) => tool.name === COPY_TOOL_NAME);
   if (options.copy && !present) tools.push(createPriceFileCopy as unknown as AnyToolDefinition);
   if (options.copy && options.sheet === true) {
-    for (const added of [updatePriceSheet, createPriceTable]) {
+    for (const added of [createUpdatePriceSheet(options.xls), createPriceTable]) {
       if (tools.some((tool) => tool.name === added.name)) continue;
       tools.push(added as unknown as AnyToolDefinition);
     }

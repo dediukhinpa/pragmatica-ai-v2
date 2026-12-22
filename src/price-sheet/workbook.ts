@@ -24,7 +24,7 @@ const ROW = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
 const CELL = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
 const SHEET_DATA = /<sheetData\s*\/>|<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/;
 /** Части листа, привязку которых к строкам код не сдвигает. */
-const UNSHIFTABLE = /<(?:legacyDrawing|legacyDrawingHF|tableParts|oleObjects|controls)\b/;
+const UNSHIFTABLE = /<(?:legacyDrawingHF|tableParts|oleObjects|controls)\b/;
 /** Ссылка в формуле: книга, лист и адрес ячейки, области или строк. */
 const FORMULA_REF =
   /(?<![\p{L}\p{N}_.\]!$'])(\[[^\]]*\])?(?:'((?:[^']|'')+)'!|([\p{L}\p{N}_.]+)!)?(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?\d+:\$?\d+)(?![\p{L}\p{N}_(.!])/gu;
@@ -41,6 +41,14 @@ export interface SheetCell {
   value: string | number | null;
   style: string | undefined;
   formula: boolean;
+}
+
+/** Закрепление без строк: закреплённые слева столбцы остаются, высокая шапка им не мешает. */
+function columnsOnlyPane(tag: string): string {
+  const split = attribute(tag, 'xSplit');
+  if (split === undefined || Number(split) === 0) return '';
+  const first = columnLetters(Number(split) + 1);
+  return `<pane xSplit="${split}" topLeftCell="${first}1" activePane="topRight" state="frozen"/>`;
 }
 
 /** Объединённая область (границы включительно, с 1). */
@@ -150,6 +158,8 @@ export class PriceWorkbook {
   private readonly strings: string[];
   /** Видимые листы в порядке книги. */
   readonly sheets: string[] = [];
+  /** Скрытые листы: не правятся, но о них сообщается. */
+  readonly hiddenSheets: string[] = [];
 
   constructor(bytes: Uint8Array) {
     try {
@@ -163,7 +173,8 @@ export class PriceWorkbook {
       const part = targets.get(attribute(tag, 'r:id') ?? '')?.part;
       if (name === undefined || part === undefined || !part.includes('worksheets/')) continue;
       this.sheetParts.set(name, part);
-      if ((attribute(tag, 'state') ?? 'visible') === 'visible') this.sheets.push(name);
+      const visible = (attribute(tag, 'state') ?? 'visible') === 'visible';
+      (visible ? this.sheets : this.hiddenSheets).push(name);
     }
     if (this.sheets.length === 0) throw refuse('В файле не найдено ни одного листа xlsx.');
     this.strings = this.parts.has(SHARED_STRINGS)
@@ -270,7 +281,7 @@ export class PriceWorkbook {
     const source = this.sheetXml(sheet);
     if (UNSHIFTABLE.test(source)) {
       throw refuse(
-        `Лист «${sheet}» содержит умную таблицу, примечания или элементы управления: вставить ` +
+        `Лист «${sheet}» содержит умную таблицу или элементы управления: вставить ` +
           'строки над таблицей без потерь нельзя. Попросите файл без них.',
       );
     }
@@ -281,6 +292,15 @@ export class PriceWorkbook {
     const drawings = relations.filter(({ type }) => type.endsWith('/drawing'));
     if (drawings.some((item) => /<(?:\w+:)?absoluteAnchor\b/.test(this.text(item.part)))) {
       throw refuse(`На листе «${sheet}» есть картинка без привязки к ячейке: шапка её сместит.`);
+    }
+    const comments = relations.filter(({ type }) => type.endsWith('/comments'));
+    const legacy = relations.filter(({ type }) => type.endsWith('/vmlDrawing'));
+    // В старом рисунке бывают кнопки и списки: их привязку код не знает, примечания - знает
+    if (
+      relations.some(({ type }) => type.endsWith('/threadedComment')) ||
+      legacy.some(({ part: item }) => /ObjectType="(?!Note")/.test(this.text(item)))
+    ) {
+      throw refuse(`На листе «${sheet}» есть элементы управления: вставить строки над ними нельзя.`);
     }
     const styles = this.addTextStyles();
     const [head = '', tail = ''] = source.split(SHEET_DATA);
@@ -297,13 +317,15 @@ export class PriceWorkbook {
       .map((_line, index) => `${columnLetters(left)}${index + 1}:${columnLetters(right)}${index + 1}`)
       .filter(() => right > left);
     const newHead = freezeRemoved
-      ? head.replace(/<pane\b[^>]*\/>/, '').replace(/<selection\b[^>]*\/>/g, '')
+      ? head.replace(/<pane\b[^>]*\/>/, columnsOnlyPane).replace(/<selection\b[^>]*\/>/g, '')
       : head;
     const body =
       `${this.shiftAttributes(newHead, sheet, by)}<sheetData>${added}${shifted}</sheetData>` +
       this.shiftAttributes(tail, sheet, by);
     this.setSheet(sheet, withMerges(body, merges));
     for (const item of drawings) this.shiftDrawing(item.part, by);
+    for (const item of comments) this.shiftComments(item.part, by);
+    for (const item of legacy) this.shiftNotes(item.part, by);
     this.shiftReferences(sheet, by);
     this.growDimension(sheet, [{ row: 1, col: left, value: '' }]);
     return { freezeRemoved };
@@ -469,6 +491,30 @@ export class PriceWorkbook {
         (_all, open: string, _name: string, inner: string) =>
           `${open}${shiftXmlFormula(inner, sheet, true, by)}<`,
       );
+  }
+
+  /** Примечания привязаны к ячейке дважды: адресом и рамкой в старом рисунке. */
+  private shiftComments(part: string, by: number): void {
+    this.texts.set(
+      part,
+      this.text(part).replace(
+        /(<comment\b[^>]*?\sref="[A-Z]+)(\d+)"/g,
+        (_all, open: string, row: string) => `${open}${Number(row) + by}"`,
+      ),
+    );
+  }
+
+  private shiftNotes(part: string, by: number): void {
+    const moved = this.text(part)
+      .replace(/(<x:Row>\s*)(\d+)/g, (_all, open: string, row: string) =>
+        `${open}${Number(row) + by}`)
+      .replace(/(<x:Anchor>)([^<]*)/g, (_all, open: string, value: string) => {
+        // Левый столбец, отступ, верхняя строка, отступ, правый столбец, отступ, нижняя строка
+        const cells = value.split(',').map((item) => item.trim());
+        for (const index of [2, 6]) cells[index] = String(Number(cells[index] ?? 0) + by);
+        return `${open}${cells.join(', ')}`;
+      });
+    this.texts.set(part, moved);
   }
 
   private shiftDrawing(part: string, by: number): void {

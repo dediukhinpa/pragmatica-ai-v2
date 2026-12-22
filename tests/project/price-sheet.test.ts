@@ -1,13 +1,14 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { MemoryIdempotencyStore, executeTool } from '@business-ai/adapters';
-import type { AnyToolDefinition, JsonValue } from '@business-ai/core';
+import { DomainError, type AnyToolDefinition, type JsonValue } from '@business-ai/core';
 import { removeTempDirs } from '@business-ai/testing';
 import { projectTableExporter } from '../../src/adapters/styled-table-exporter';
-import { rateOf, roundPrice } from '../../src/price-sheet/fill';
+import { fillSheet, rateOf, roundPrice, type FillSpec } from '../../src/price-sheet/fill';
 import { PriceWorkbook, shiftFormula } from '../../src/price-sheet/workbook';
 import {
   PRICE_SHEET_PROMPT,
   createPriceTable,
+  createUpdatePriceSheet,
   updatePriceSheet,
 } from '../../src/price-sheet-tool';
 import {
@@ -17,8 +18,17 @@ import {
   type FullPricesDeps,
 } from '../agents/prices-support';
 import {
-  FIRST_ROW, PHOTO, ROWS, TRAP_ROW, lastRow, partText, priceAt, pricelist, vatAt,
+  FIRST_ROW, PHOTO, ROWS, TRAP_ROW, lastRow, partText, priceAt, pricelist, tableBook, vatAt,
 } from './price-sheet-fixture';
+import { HttpXlsConverter } from '../../src/xls-convert-client';
+import {
+  configureTurnFileBuffer,
+  createTurnFileStore,
+  flushTurnFiles,
+  resetTurnFileBufferForTests,
+  runInTurnFileStore,
+  turnFileChat,
+} from '../../src/turn-file-buffer';
 import { buildPragmatika } from './support';
 
 afterAll(removeTempDirs);
@@ -34,7 +44,8 @@ let sent: Array<{ name: string; bytes: Uint8Array }>;
 
 beforeEach(async () => {
   deps = await buildFullPricesDeps();
-  if (deps.tableExporter !== undefined) deps.tableExporter = projectTableExporter(deps.tableExporter);
+  const { tableExporter } = deps;
+  if (tableExporter !== undefined) deps.tableExporter = projectTableExporter(tableExporter);
   sent = [];
   deps.chat.sendFile = async (_thread, file) => {
     if (!('content' in file) || file.content === undefined) throw new Error('нет содержимого');
@@ -98,7 +109,9 @@ describe('updatePriceSheet: расчёт столбца', () => {
   });
 
   test('приведение к одной ставке: 10% -> 22%, строки с 22% не меняются', async () => {
-    await update({ fills: [{ source: 'H', target: 'Цена с НДС 22%', conditionColumn: 'НДС', vatTo: 22 }] });
+    await update({
+      fills: [{ source: 'H', target: 'Цена с НДС 22%', conditionColumn: 'НДС', vatTo: 22 }],
+    });
     const added = 16;
     expect(column(added).get(FIRST_ROW)).toBe(roundPrice((priceAt(FIRST_ROW) * 122) / 110, 2));
     expect(column(added).get(lastRow)).toBe(priceAt(lastRow));
@@ -168,12 +181,15 @@ describe('updatePriceSheet: шапка над таблицей', () => {
     expect(sent).toHaveLength(1);
     const bytes = sent[0]?.bytes ?? new Uint8Array();
     const book = new PriceWorkbook(bytes);
-    const top = book.cells('Лист1').filter(({ row }) => row < HEADER_ROWS).map(({ value }) => value);
+    const top = book.cells('Лист1')
+      .filter(({ row }) => row < HEADER_ROWS)
+      .map(({ value }) => value);
     expect(top).toEqual([
       'ДЕЛИКАТЕСЫ', 'Фасовка 40 г', 'Крафт-пакет', 'Условия работы', 'Оплата до отгрузки',
       'Доставка от 10 000 ₽ & самовывоз',
     ]);
-    expect(column(TARGET, HEADER_ROWS).get(FIRST_ROW)).toBe(roundPrice(priceAt(FIRST_ROW) * 1.92, 2));
+    expect(column(TARGET, HEADER_ROWS).get(FIRST_ROW))
+      .toBe(roundPrice(priceAt(FIRST_ROW) * 1.92, 2));
     const sheet = partText(bytes, 'xl/worksheets/sheet1.xml');
     expect(sheet).toContain(`<autoFilter ref="A10:O${lastRow + HEADER_ROWS}"`);
     expect(sheet).toContain('<mergeCells count="9">');
@@ -192,22 +208,30 @@ describe('updatePriceSheet: шапка над таблицей', () => {
   test('закрепление строк снимается и названо', async () => {
     const out = await update({ header: HEADER }, pricelist({ frozen: true }));
     expect(out.message).toContain('закрепление верхних строк снято');
-    expect(partText(sent[0]?.bytes ?? new Uint8Array(), 'xl/worksheets/sheet1.xml')).not.toContain('<pane');
+    const xml = partText(sent[0]?.bytes ?? new Uint8Array(), 'xl/worksheets/sheet1.xml');
+    expect(xml).not.toContain('<pane');
   });
 
   test('умная таблица: отказ с причиной, файл не отправлен', async () => {
-    const bytes = pricelist({ extraTail: '<tableParts count="1"><tablePart r:id="rId9"/></tableParts>' });
+    const bytes = pricelist({
+      extraTail: '<tableParts count="1"><tablePart r:id="rId9"/></tableParts>',
+    });
     await expect(update({ header: HEADER }, bytes)).rejects.toThrow('умную таблицу');
     expect(sent).toHaveLength(0);
   });
 });
 
 describe('createPriceTable: прайс из текста сотрудника', () => {
-  const POSITIONS = Array.from({ length: 12 }, (_, index) => [`Мясо ${index + 1}`, `${128 + index}₽`]);
+  const POSITIONS = Array.from(
+    { length: 12 }, (_, index) => [`Мясо ${index + 1}`, `${128 + index}₽`],
+  );
 
   test('шапка и все 12 позиций в одном xlsx, цены числами', async () => {
     const value = createPriceTable.inputSchema.parse({
-      fileName: 'Прайс мясо.xlsx', header: HEADER, columns: ['Наименование', 'Цена'], rows: POSITIONS,
+      fileName: 'Прайс мясо.xlsx',
+      header: HEADER,
+      columns: ['Наименование', 'Цена'],
+      rows: POSITIONS,
     });
     const out = await createPriceTable.execute(value, deps, ctx);
     expect(out).toMatchObject({ status: 'sent', rows: 12, headerRows: HEADER_ROWS });
@@ -277,7 +301,239 @@ describe('мелкие правила', () => {
   test('ссылки формул: сдвигаются свои, текст и чужие книги - нет', () => {
     const shift = (formula: string, own = true) => shiftFormula(formula, 'Лист 1', own, 2);
     expect(shift('A1+$B$2*SUM(C3:C4)&"A1"')).toBe('A3+$B$4*SUM(C5:C6)&"A1"');
-    expect(shift("'Лист 1'!A1+Другой!A1+[1]Другой!A1", false)).toBe("'Лист 1'!A3+Другой!A1+[1]Другой!A1");
+    expect(shift("'Лист 1'!A1+Другой!A1+[1]Другой!A1", false))
+      .toBe("'Лист 1'!A3+Другой!A1+[1]Другой!A1");
     expect(shift('LOG10(5)+Имя1+3:4')).toBe('LOG10(5)+Имя1+5:6');
+  });
+});
+
+describe('updatePriceSheet: свой файл и старый xls (просьба владельца 22.12)', () => {
+  const IN_PLACE = { source: 'Цена с НДС', target: 'Цена с НДС', factors: [1.1, 1.22] };
+  const OLD_BYTES = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+
+  async function updateXls(value: object, convert: () => Promise<object>) {
+    const asked: string[] = [];
+    const tool = createUpdatePriceSheet({
+      convert: async ({ fileName }) => {
+        asked.push(fileName);
+        const bytes = new Uint8Array(pricelist());
+        return { bytes, pictures: 1, macrosDropped: false, ...(await convert()) };
+      },
+    });
+    const { path } = await deps.intake.put(EMPLOYEE_THREAD, 'Прайс ноя.xls', OLD_BYTES);
+    const out = await tool.execute(input({ path, ...value }), deps, ctx);
+    return { out, asked };
+  }
+
+  test('«добавь 10%, умножь на 1,22»: тот же файл, то же имя, фото и остальное целы', async () => {
+    const out = await update({ fills: [IN_PLACE] });
+    expect(out).toMatchObject({ status: 'sent', fileName: 'Прайс дек.xlsx' });
+    expect(sent.map(({ name }) => name)).toEqual(['Прайс дек.xlsx']);
+    expect(out.fills[0]).toMatchObject({ source: 'H', target: 'H', written: ROWS });
+    const before = new PriceWorkbook(pricelist());
+    const after = new PriceWorkbook(sent[0]?.bytes ?? new Uint8Array());
+    const others = (book: PriceWorkbook) =>
+      book.cells('Лист1').filter(({ col }) => col !== PRICE);
+    expect(others(after)).toEqual(others(before));
+    expect(column(PRICE).get(FIRST_ROW)).toBe(roundPrice(priceAt(FIRST_ROW) * 1.342, 2));
+  });
+
+  test('все столбцы цен: каждый считается от себя, оставшиеся названы', async () => {
+    const out = await update({ fills: [{ source: '*', target: '*', factors: [2] }] });
+    expect(out.fills.map(({ target }) => target)).toContain('H');
+    expect(column(PRICE).get(FIRST_ROW)).toBe(roundPrice(priceAt(FIRST_ROW) * 2, 2));
+    expect(out.message).toContain('Не менялись другие столбцы с числами');
+    await expect(update({ fills: [{ source: '*', target: 'J', factors: [2] }] })).rejects.toThrow();
+  });
+
+  test('xls переводится и уходит как xlsx с тем же именем', async () => {
+    const { out, asked } = await updateXls({ fills: [IN_PLACE] }, async () => ({}));
+    expect(asked).toEqual(['Прайс ноя.xls']);
+    expect(out).toMatchObject({ status: 'sent', fileName: 'Прайс ноя.xlsx' });
+    expect(sent[0]?.name).toBe('Прайс ноя.xlsx');
+    expect(column(PRICE).get(FIRST_ROW)).toBe(roundPrice(priceAt(FIRST_ROW) * 1.342, 2));
+    expect(out.message).toContain('старом формате xls');
+  });
+
+  test('xls без расчёта просто переводится; о потере макросов сказано', async () => {
+    const { out } = await updateXls({}, async () => ({ macrosDropped: true }));
+    expect(out).toMatchObject({ status: 'sent', fileName: 'Прайс ноя.xlsx' });
+    expect(out.message).toContain('Макросы');
+  });
+
+  test('перевод не совпал с исходным: файла нет, причина названа', async () => {
+    const { out } = await updateXls({ fills: [IN_PLACE] }, async () => {
+      throw new DomainError('invalid_input', 'не совпал с исходным');
+    });
+    expect(out).toMatchObject({ status: 'not_converted', delivered: false });
+    expect(out.message).toContain('не совпал с исходным');
+    expect(sent).toEqual([]);
+  });
+
+  test('сбой сервиса - ошибка хода, а не отказ по файлу', async () => {
+    const broken = updateXls({ fills: [IN_PLACE] }, async () => {
+      throw new DomainError('external_failure', 'нет связи', { retryable: true });
+    });
+    await expect(broken).rejects.toThrow('нет связи');
+  });
+
+  test('клиент: маршрут, ответ и отказ сверки', async () => {
+    const urls: string[] = [];
+    const client = (status: number, body: object) =>
+      new HttpXlsConverter({
+        baseUrl: 'http://documents:8000/',
+        timeoutMs: 1000,
+        fetchFn: (async (url: string | URL | Request) => {
+          urls.push(String(url));
+          return Response.json(body, { status });
+        }) as typeof fetch,
+      });
+    const file = { fileName: 'a.xls', bytes: OLD_BYTES };
+    const good = await client(200, {
+      cells: 1, pictures: 2, formulas: 0, warnings: ['macros_dropped'], content_base64: 'UEs=',
+    }).convert(file);
+    expect(good).toMatchObject({ pictures: 2, macrosDropped: true });
+    expect([...good.bytes]).toEqual([0x50, 0x4b]);
+    expect(urls).toEqual(['http://documents:8000/docx/xls-to-xlsx']);
+    const refused = client(422, { detail: { error: 'conversion_mismatch' } }).convert(file);
+    await expect(refused).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+
+  test('шапка сдвигает примечание вместе с ячейкой', async () => {
+    const out = await update({ header: HEADER }, pricelist({ note: 'L20' }));
+    expect(out.status).toBe('sent');
+    const bytes = sent[0]?.bytes ?? new Uint8Array();
+    const by = out.headerRows;
+    expect(partText(bytes, 'xl/comments1.xml')).toContain(`ref="L${20 + by}"`);
+    const notes = partText(bytes, 'xl/drawings/vmlDrawing1.vml');
+    expect(notes).toContain(`<x:Row>${19 + by}</x:Row>`);
+    expect(notes).toContain(`<x:Anchor>8, 5, ${17 + by}, 2, 11, 3, ${22 + by}, 7</x:Anchor>`);
+  });
+});
+
+describe('ревью 1: таблицы другой формы', () => {
+  const base: FillSpec = { source: 'Цена', target: 'РРЦ', factors: [2], rules: [], decimals: 2 };
+  function fill(rows: ReadonlyArray<ReadonlyArray<string | number | null>>, spec: object = {}) {
+    const book = new PriceWorkbook(tableBook(rows));
+    const out = fillSheet(book, 'Лист1', { ...base, ...spec });
+    const cell = (row: number, col: number) =>
+      book.cells('Лист1').find((item) => item.row === row && item.col === col)?.value ?? null;
+    return { out, cell };
+  }
+
+  test('без столбца номеров первые строки не теряются', () => {
+    const { out, cell } = fill([
+      ['Наименование', 'Вес', 'Цена'], ['A', '1 кг', 100], ['B', '2 кг', 200], ['C', 5, 300],
+    ]);
+    expect(out).toMatchObject({ status: 'filled', written: 3, priceRows: 3 });
+    expect([cell(1, 4), cell(2, 4), cell(4, 4)]).toEqual(['РРЦ', 200, 600]);
+  });
+
+  test('два столбца, реквизиты с числом сверху и нумерация под шапкой', () => {
+    const { out, cell } = fill([
+      ['Телефон', 88001234567], ['Наименование', 'Цена'], [1, 2], ['A', 100], ['B', 200],
+    ]);
+    expect(out).toMatchObject({ status: 'filled', written: 2 });
+    expect([cell(3, 3), cell(4, 3), cell(5, 3)]).toEqual([null, 200, 400]);
+    const wide = fill([['№', 'Товар', 'Цена'], [1, 2, 3], [1, 'A', 100]]);
+    expect(wide.out).toMatchObject({ written: 1 });
+  });
+
+  test('часть подписи не затирает столбец с числами, а пустой заполняет', () => {
+    const rows = [['№', 'Товар', 'Цена с НДС, руб', 'РРЦ с НДС'], [1, 'A', 100, null]];
+    const over = fill(rows, { source: 'C', target: 'Цена' });
+    expect(over.out.status).toBe('ambiguous_column');
+    expect(over.cell(2, 3)).toBe(100);
+    expect(fill(rows, { source: 'C', target: 'РРЦ' }).out).toMatchObject({
+      status: 'filled', target: 'D', targetIsNew: false,
+    });
+  });
+
+  test('латинское слово - название нового столбца, кириллическая «С» - буква', () => {
+    const rows = [['№', 'Товар', 'Цена'], [1, 'A', 100]];
+    expect(fill(rows, { target: 'RRC' }).out).toMatchObject({ target: 'D', targetIsNew: true });
+    expect(fill(rows, { source: 'С' }).out).toMatchObject({ source: 'C', written: 1 });
+  });
+
+  test('название объединено на всю строку: новый столбец рядом с таблицей', () => {
+    const book = new PriceWorkbook(
+      tableBook([['ПРАЙС'], ['№', 'Товар', 'Цена'], [1, 'A', 100]], 'A1:XFD1'),
+    );
+    expect(fillSheet(book, 'Лист1', base)).toMatchObject({ status: 'filled', target: 'D' });
+  });
+
+  test('товар со словом «итоговый» считается, строка «Итого» нет, без цены - названы', () => {
+    const { out } = fill([
+      ['№', 'Товар', 'Цена', 'Примечание'], [1, 'Итоговый набор', 100, 'Всего 12 шт в коробке'],
+      [2, 'B', 'от 100', null], [3, 'C', 'по запросу', null], [4, 'D', 0, null],
+      [null, 'Итого:', 100, null],
+    ]);
+    expect(out).toMatchObject({
+      written: 1, priceRows: 1, textPriceRows: [3, 4, 5], textPriceCount: 3, totalRows: [6],
+    });
+  });
+});
+
+describe('ревью 1: два вызова в одном ходе и листы без расчёта', () => {
+  const FILL = { source: 'H', target: 'J', conditionColumn: 'I', rules: RULES };
+
+  async function turn(calls: (path: string) => object[]) {
+    const { path } = await deps.intake.put(EMPLOYEE_THREAD, 'Прайс.xlsx', pricelist());
+    configureTurnFileBuffer({ enabled: true });
+    const { sendFile } = deps.chat;
+    const buffered = turnFileChat({
+      onEvent: (handler) => deps.chat.onEvent(handler),
+      reply: (thread, message, key) => deps.chat.reply(thread, message, key),
+      sendFile,
+    });
+    deps.chat.sendFile = buffered.sendFile;
+    const store = createTurnFileStore();
+    try {
+      await runInTurnFileStore(store, async () => {
+        for (const value of calls(path)) {
+          const out = await updatePriceSheet.execute(input(value), deps, ctx);
+          expect(out.status).toBe('sent');
+        }
+      });
+      await flushTurnFiles(store, 'ok');
+    } finally {
+      resetTurnFileBufferForTests();
+    }
+  }
+
+  for (const second of ['path', 'last'] as const) {
+    test(`расчёт, затем шапка (${second}): в одном файле и то, и другое`, async () => {
+      await turn((path) => [
+        { path, fills: [FILL] }, { path: second === 'path' ? path : 'last', header: HEADER },
+      ]);
+      expect(sent).toHaveLength(1);
+      expect(column(TARGET, HEADER_ROWS).get(FIRST_ROW))
+        .toBe(roundPrice(priceAt(FIRST_ROW) * 1.92, 2));
+    });
+  }
+
+  test('исправленный расчёт того же столбца заменяет прежний, а не идёт поверх', async () => {
+    const own = { source: 'H', target: 'H' };
+    await turn((path) => [
+      { path, fills: [{ ...own, factors: [3] }] }, { path, fills: [{ ...own, factors: [2] }] },
+    ]);
+    expect(column(PRICE).get(FIRST_ROW)).toBe(roundPrice(priceAt(FIRST_ROW) * 2, 2));
+  });
+
+  test('лист без нужного столбца назван в ответе', async () => {
+    const out = await update({ fills: [FILL] });
+    expect(out.message).toContain('Листы без изменений: «наборы»');
+  });
+
+  test('в новом прайсе «120 ₽/кг» остаётся текстом, лишнее значение строки - ошибка', async () => {
+    const table = {
+      fileName: 'a', header: HEADER, columns: ['Товар', 'Цена'], rows: [['A', '120 ₽/кг']],
+    };
+    const run = (value: object) =>
+      createPriceTable.execute(createPriceTable.inputSchema.parse(value), deps, ctx);
+    await run(table);
+    const book = new PriceWorkbook(sent[0]?.bytes ?? new Uint8Array());
+    expect(book.cells(book.sheets[0] ?? '').some(({ value }) => value === '120 ₽/кг')).toBe(true);
+    await expect(run({ ...table, rows: [['A', 1, 2]] })).rejects.toThrow('значений больше');
   });
 });
