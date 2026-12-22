@@ -2,7 +2,11 @@ import { DomainError, safeCell } from '@business-ai/core';
 import { labelled } from '../../chat-layout';
 import { SHORTLIST_ARTICLES_MAX } from '../../kit/domain/shortlist-articles';
 import { shortlistReasonText } from '../../kit/domain/shortlist-reason';
-import { isExcludedEntry, type ShortlistProposal } from '../../kit/domain/shortlist';
+import {
+  isExcludedEntry,
+  type ShortlistEntry,
+  type ShortlistProposal,
+} from '../../kit/domain/shortlist';
 import type { TableCell, TableSheet } from '@business-ai/core';
 import type { OrderCalcDeps } from './deps';
 import { SUMMARY_FILE_FORMAT } from './deps';
@@ -166,17 +170,20 @@ function dateText(createdAt: string): string {
 export function buildShortlistSheets(
   proposal: ShortlistProposal,
   label: string = DEFAULT_REQUEST_LABEL,
+  include: (entry: ShortlistEntry) => boolean = () => true,
 ): TableSheet[] {
   // Отклонённые сотрудником («1 и 2 не подходят») в файл не идут; номера остаются как в чате.
-  const visible = proposal.entries
+  const listed = proposal.entries
     .map((entry, index) => ({ entry, index }))
     .filter(({ entry }) => !isExcludedEntry(proposal, entry));
+  // `include` сужает состав файла (досье берёт только поставщиков из базы), номера прежние.
+  const visible = listed.filter(({ entry }) => include(entry));
   const shown = visible.length;
   const info: TableCell[][] = [
     ['Заявка', textCell(label)],
     ['Дата', dateText(proposal.createdAt)],
     ['Поставщиков в списке', shown],
-    ...(comparedCountOf(proposal) !== undefined && comparedCountOf(proposal) !== shown
+    ...(comparedCountOf(proposal) !== undefined && comparedCountOf(proposal) !== listed.length
       ? [['Сравнено кандидатов', comparedCountOf(proposal) ?? shown]]
       : []),
   ];

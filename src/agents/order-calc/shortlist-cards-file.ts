@@ -15,7 +15,6 @@ import {
 } from '@business-ai/core';
 import type { TableCell, TableSheet } from '@business-ai/core';
 import {
-  SOURCE_LABELS,
   isExcludedEntry,
   type ShortlistEntry,
   type ShortlistProposal,
@@ -55,7 +54,8 @@ import { assertOrderOwner } from './order-access';
 import { requestLabel } from './request-title';
 import { FILE_NAME_FORBIDDEN, textCell } from './shortlist-xlsx';
 import { loadProposal } from './state';
-import { unclearSupplierIds } from './suspicious-file-card';
+import type { SupplierRepository } from '../../kit/ports/repositories.owned';
+import { needsNameClarification } from './suspicious-file-card';
 
 /**
  * Файл с карточками поставщиков шорт-листа (решение владельца 01.12.2026, ответ 2). Его получает
@@ -107,7 +107,7 @@ const EXPIRED_TEXT =
   'Шорт-лист показан больше суток назад. Файл не создан; покажите шорт-лист заново.';
 const REBUILT_TEXT =
   'Шорт-лист пересобран после показа. Файл не создан; сначала покажите новый список.';
-const NO_CARDS_TEXT = 'В показанном шорт-листе нет поставщиков. Файл не создан.';
+const NO_CARDS_TEXT = 'В показанном списке нет поставщиков из нашей базы. Файл не создан.';
 const TOO_LARGE_TEXT = 'Файл с карточками больше допустимого размера и не создан.';
 
 /** Право на файл, записанное кодом при показе шорт-листа. */
@@ -126,9 +126,8 @@ const grantKey = (threadId: string, requestId: string): string => joinKey(thread
 type CardsDeps = OrderCalcDeps;
 
 /**
- * Все поставщики показанного списка, в его порядке (patch-166). Бой 10.12: в списке 10, в файле
- * 7 - кандидаты из интернета и Telegram (id `ext-…`) отбрасывались. Теперь в файл идут все: у
- * кого нет карточки, строка собирается из того, что есть в списке, с пометкой источника.
+ * Все поставщики показанного списка, в его порядке: это состав права на файл. Что из них идёт в
+ * сам файл, решает `fileCardsOf`.
  */
 function listIdsOf(proposal: ShortlistProposal): string[] {
   return [...new Set(visibleEntries(proposal).map((entry) => entry.supplierId))];
@@ -145,6 +144,26 @@ function visibleEntries(proposal: ShortlistProposal): ShortlistEntry[] {
 /** Id из базы: только по ним читаются карточки (кандидат `ext-…` карточку не получает). */
 function isBaseId(id: string): boolean {
   return !id.startsWith(EXTERNAL_SUPPLIER_PREFIX);
+}
+
+/**
+ * Поставщики файла карточек и досье (R9, решение владельца 22.12): только из нашей базы, в
+ * порядке `ids`. Найденные в интернете и в Telegram-канале без карточки (в том числе строки, по
+ * id которых карточка не нашлась) и карточки с неясным названием в файл не идут. Источник
+ * строки не важен: находка канала, сцепленная с карточкой базы, остаётся.
+ */
+export async function fileCardsOf(
+  suppliers: Pick<SupplierRepository, 'getCards'>,
+  ids: readonly string[],
+): Promise<SupplierCard[]> {
+  const wanted = [...new Set(ids)].filter(isBaseId);
+  if (wanted.length === 0) return [];
+  // Репозиторий вернёт только запрошенное, но в файл всё равно идут только разрешённые id.
+  const byId = new Map((await suppliers.getCards(wanted)).map((card) => [card.id, card]));
+  return wanted.flatMap((id) => {
+    const card = byId.get(id);
+    return card === undefined || needsNameClarification(card) ? [] : [card];
+  });
 }
 
 // --- Белый список полей ---
@@ -635,12 +654,7 @@ export function buildShortlistContactsSheet(cards: readonly SupplierCard[]): Tab
   };
 }
 
-/** Строка файла: карточка базы либо строка показанного списка без карточки (patch-166). */
-export type ShortlistFileRow =
-  | { kind: 'card'; card: SupplierCard }
-  | { kind: 'list'; entry: ShortlistEntry; inBase: boolean };
-
-/** Разрешённые поставщики и строки показанного списка (данные строк без карточки). */
+/** Разрешённые поставщики и строки показанного списка. */
 interface AllowedRows {
   ids: string[];
   entries: readonly ShortlistEntry[];
@@ -679,93 +693,27 @@ export async function shortlistFileExtras(
   );
 }
 
-/** Порядок списка: у кого есть карточка - карточка, у остальных - строка списка. */
-function fileRowsOf(
-  ids: readonly string[],
-  cards: readonly SupplierCard[],
-  entries: readonly ShortlistEntry[],
-): ShortlistFileRow[] {
-  const byId = new Map(cards.map((card) => [card.id, card]));
-  const entryById = new Map(entries.map((entry) => [entry.supplierId, entry]));
-  return ids.flatMap((id): ShortlistFileRow[] => {
-    const card = byId.get(id);
-    if (card !== undefined) return [{ kind: 'card', card }];
-    const entry = entryById.get(id);
-    return entry === undefined ? [] : [{ kind: 'list', entry, inBase: isBaseId(id) }];
-  });
-}
-
-/** Пометка строки без карточки: почему нет карточки и откуда сведения. */
-function listSourceText(entry: ShortlistEntry, inBase: boolean): string {
-  const sources = [...new Set(entry.sources.map((source) => SOURCE_LABELS[source]))];
-  const where = inBase ? 'карточка в базе не найдена' : 'нет в базе поставщиков';
-  return sources.length === 0 ? where : `${where}; источник: ${sources.join(', ')}`;
-}
-
-/** Сайт строки списка: страница кандидата из интернета, иначе сайт, найденный при обогащении. */
-function listSite(entry: ShortlistEntry): string | undefined {
-  const page = entry.references.find((item) => /^https?:\/\//iu.test(item));
-  return page ?? entry.website ?? entry.webEnrichment?.site;
-}
-
-/** Что известно из списка, по колонкам листа «Карточки»; остальные колонки пусты. */
-function listCells(entry: ShortlistEntry): Record<string, TableCell> {
-  return {
-    Поставщик: entry.name,
-    Сайт: text(listSite(entry)),
-    'Офисы, склады, производства': joined([entry.city, entry.address]),
-    Срок: text(entry.leadTime),
-  };
-}
-
 /**
- * Листы файла по строкам показанного списка (patch-166): строка карточки - как раньше, строка
- * без карточки - тем, что есть в списке; в последней колонке «Источник» - откуда строка.
+ * Листы файла по карточкам поставщиков списка: в последней колонке «Источник» - «база», за ней
+ * дополнительные сведения по поставщику.
  */
 export function buildShortlistFileSheets(
-  rows: readonly ShortlistFileRow[],
+  cards: readonly SupplierCard[],
   extras: ShortlistFileExtras = new Map(),
 ): TableSheet[] {
-  const cards = rows.flatMap((row) => (row.kind === 'card' ? [row.card] : []));
   const cardsSheet = buildShortlistCardsSheet(cards);
-  const contactsSheet = buildShortlistContactsSheet(cards);
-  const cardRows = new Map(cards.map((card, index) => [card.id, cardsSheet.rows[index] ?? []]));
-  const extraOf = (id: string): TableCell => fileCell(text(extras.get(id)));
-  const sheetRows = rows.map((row) => {
-    if (row.kind === 'card') {
-      return [...(cardRows.get(row.card.id) ?? []), FILE_SOURCE_BASE, extraOf(row.card.id)];
-    }
-    const cells = listCells(row.entry);
-    return [
-      ...CARDS_SHEET_FIELDS.map((field) => fileCell(cells[field.title] ?? null)),
-      fileCell(listSourceText(row.entry, row.inBase)),
-      extraOf(row.entry.supplierId),
-    ];
-  });
-  const listContacts = rows.flatMap((row) => {
-    if (row.kind !== 'list') return [];
-    const { contacts, email } = row.entry;
-    if ((contacts ?? '').trim() === '' && (email ?? '').trim() === '') return [];
-    const line = contacts !== undefined && email !== undefined && contacts.includes(email);
-    const cells: Record<string, TableCell> = {
-      ФИО: text(contacts),
-      Email: line ? null : text(email),
-      'Источник контакта': listSourceText(row.entry, row.inBase),
-    };
-    return [
-      [
-        fileCell(row.entry.name),
-        ...SHORTLIST_CONTACT_FIELDS.map((field) => fileCell(cells[field.title] ?? null)),
-      ],
-    ];
-  });
+  const sheetRows = cards.map((card, index) => [
+    ...(cardsSheet.rows[index] ?? []),
+    FILE_SOURCE_BASE,
+    fileCell(text(extras.get(card.id))),
+  ]);
   return [
     {
       ...cardsSheet,
       columns: [...cardsSheet.columns, FILE_SOURCE_COLUMN, FILE_EXTRA_COLUMN],
       rows: sheetRows,
     },
-    { ...contactsSheet, rows: [...contactsSheet.rows, ...listContacts] },
+    buildShortlistContactsSheet(cards),
   ];
 }
 
@@ -924,31 +872,21 @@ async function sendCards(
   let ids: string[] = [];
   try {
     const granted = source.rows ?? (await allowedCardIds(deps, requestId, context));
-    // Пометка «название надо уточнить» могла появиться после показа: такие строки не идут.
-    const hidden = await unclearSupplierIds(deps.suppliers, granted.ids);
-    const allowedRows: AllowedRows = {
-      ids: granted.ids.filter((id) => !hidden.has(id)),
-      entries: granted.entries.filter((entry) => !hidden.has(entry.supplierId)),
-    };
-    if (allowedRows.ids.length === 0) throw new DomainError('not_found', NO_CARDS_TEXT);
-    ids = allowedRows.ids;
-    const allowed = new Set(ids.filter(isBaseId));
-    // Репозиторий вернёт только запрошенное, но в файл всё равно идут только разрешённые id.
-    const cards = (await deps.suppliers.getCards([...allowed])).filter((card) =>
-      allowed.has(card.id),
-    );
-    const ordered = fileRowsOf(ids, cards, allowedRows.entries);
+    // Состав файла решается при отправке: пометка названия могла появиться после показа.
+    const cards = await fileCardsOf(deps.suppliers, granted.ids);
+    if (cards.length === 0) throw new DomainError('not_found', NO_CARDS_TEXT);
+    ids = cards.map((card) => card.id);
     // Дополнительные сведения - дополнение: их сбой или зависание файл не останавливают.
     const extras =
-      (hidden.size > 0 ? undefined : source.extras) ??
+      source.extras ??
       (await withinFillWait(
         deps,
-        shortlistFileExtras(deps, context, requestId, shownRows(allowedRows)),
+        shortlistFileExtras(deps, context, requestId, shownRows(ids, granted.entries)),
       ).catch((): ShortlistFileExtras => new Map()));
     const label = await requestLabel(deps, requestId);
     const name = `${CARDS_FILE_PREFIX}${(label ?? '').replace(FILE_NAME_FORBIDDEN, '_')}`;
     const file = await exporter.export(
-      buildShortlistFileSheets(ordered, extras),
+      buildShortlistFileSheets(cards, extras),
       SUMMARY_FILE_FORMAT,
       `${name}.${SUMMARY_FILE_FORMAT}`,
     );
@@ -985,6 +923,8 @@ export async function offerShortlistCards(
   if (deps.supplierCards === undefined || listIdsOf(proposal).length === 0) return;
   try {
     if (!(await grantShortlistCards(deps, context, proposal))) return;
+    // В списке нет никого из базы: файла нет, и интернет ради него не читается (R9).
+    if (!(await hasFileSuppliers(deps, proposal))) return;
     const { requestId } = proposal;
     const key = joinKey(SHORTLIST_CARDS_AUDIT_ACTION, requestId, proposal.version);
     if (deps.supplierListFill === undefined) {
@@ -1027,18 +967,29 @@ export const CARDS_FILE_PROMISE = cardsFilePromise(CARDS_FILL_WAIT_MS);
 
 /**
  * Файл будет отправлен после этого показа: модуль карточек включён, ход - сотрудника из чата,
- * в списке есть поставщики. Обещание в списке даётся только при этом условии.
+ * в списке есть поставщики из базы. Обещание в списке даётся только при этом условии.
  */
-export function isCardsFilePlanned(
+export async function isCardsFilePlanned(
   deps: CardsDeps,
   context: ToolContext,
   proposal: ShortlistProposal,
-): boolean {
+): Promise<boolean> {
   return (
     deps.supplierCards !== undefined &&
     isEmployeeChatTurn(context) &&
-    listIdsOf(proposal).length > 0
+    (await hasFileSuppliers(deps, proposal))
   );
+}
+
+/** Есть ли в списке кому идти в файл. Сбой чтения карточек - судим по id: показ не падает. */
+async function hasFileSuppliers(deps: CardsDeps, proposal: ShortlistProposal): Promise<boolean> {
+  const ids = listIdsOf(proposal);
+  try {
+    return (await fileCardsOf(deps.suppliers, ids)).length > 0;
+  } catch (error) {
+    deps.log?.('shortlist_cards_failed', { code: codeOf(error) });
+    return ids.some(isBaseId);
+  }
 }
 
 /** Код ошибки для журнала: без текста и данных. */
@@ -1046,10 +997,10 @@ function codeOf(error: unknown): string {
   return isDomainError(error) ? error.code : 'unexpected';
 }
 
-/** Показанные строки списка (дозаполняются только они). */
-function shownRows(allowedRows: AllowedRows): ShortlistEntry[] {
-  const shown = new Set(allowedRows.ids);
-  return allowedRows.entries.filter((entry) => shown.has(entry.supplierId));
+/** Строки списка по поставщикам файла (дозаполняются только они). */
+function shownRows(ids: readonly string[], entries: readonly ShortlistEntry[]): ShortlistEntry[] {
+  const shown = new Set(ids);
+  return entries.filter((entry) => shown.has(entry.supplierId));
 }
 
 /** Фоновые дозаполнения после показа: тесты дожидаются их через `settleShortlistFills`. */
@@ -1079,7 +1030,15 @@ function sendAfterFill(
   const superseded = async (): Promise<boolean> =>
     (await loadProposal(deps, requestId).catch(() => null))?.version !== version;
   const run = async (): Promise<void> => {
-    const shown = rows === undefined ? [] : shownRows(rows);
+    // Сбой чтения - без дополнений: отправка прочтёт карточки сама и запишет отказ.
+    const cards =
+      rows === undefined
+        ? []
+        : await fileCardsOf(deps.suppliers, rows.ids).catch((): SupplierCard[] => []);
+    const shown = shownRows(
+      cards.map((card) => card.id),
+      rows?.entries ?? [],
+    );
     const extras = await withinFillWait(
       deps,
       shortlistFileExtras(deps, detached, requestId, shown),
@@ -1132,8 +1091,8 @@ export const sendShortlistCards = defineTool<SendCardsInput, SendCardsOutput, Or
   description:
     'Ещё раз прислать сотруднику файл с карточками поставщиков шорт-листа по заявке requestId. ' +
     'Первый раз файл отправляет код сам после показа списка. Поставщиков назвать нельзя: в файл ' +
-    'войдут все поставщики, показанные этому сотруднику в этом чате (без карточки - строка из ' +
-    'списка с пометкой источника). Значений карточек ' +
+    'войдут только поставщики из нашей базы, показанные этому сотруднику в этом чате; найденных ' +
+    'в интернете и в Telegram-канале и не заведённых в базу в файле нет. Значений карточек ' +
     'в ответе нет.',
   sideEffect: true,
   inputSchema: z.object({ requestId: z.string().min(1) }),
@@ -1160,9 +1119,10 @@ export const sendShortlistCards = defineTool<SendCardsInput, SendCardsOutput, Or
 /** Абзац промпта: когда вызывать `sendShortlistCards`. */
 export const SHORTLIST_CARDS_PROMPT =
   '\n\n## Карточки поставщиков шорт-листа\n' +
-  '- Файл с карточками всех поставщиков списка (без карточки - строка из списка) код ' +
-  'отправляет сам после показа списка и после «ещё»; он может прийти на пару минут позже ' +
-  'списка, поэтому не пиши, что файл уже отправлен. ' +
+  '- Файл с карточками поставщиков списка из нашей базы (найденных в интернете и в ' +
+  'Telegram-канале и не заведённых в базу в нём нет) код отправляет сам после показа списка и ' +
+  'после «ещё»; он может прийти на пару минут позже списка, поэтому не пиши, что файл уже ' +
+  'отправлен. Если в списке никого из базы нет, файла не будет. ' +
   `Если сотрудник просит карточки ещё раз, вызови ${SHORTLIST_CARDS_TOOL} с requestId этой ` +
   'заявки. Права на выгрузку базы для этого не нужны.\n' +
   '- Отказ объясни своими словами. exportSuppliers и createFile вместо этого инструмента не ' +

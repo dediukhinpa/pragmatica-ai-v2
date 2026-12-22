@@ -329,7 +329,7 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
       await missingOfRequest(deps, input.requestId),
       photoHint,
       isXlsxPlanned(deps),
-      isCardsFilePlanned(deps, context, proposal),
+      await isCardsFilePlanned(deps, context, proposal),
     );
     for (const [index, message] of parts.cards.entries()) {
       // У первого сообщения прежний ключ; у продолжений свой, чтобы повтор шага их не задвоил.

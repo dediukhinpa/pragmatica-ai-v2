@@ -1353,7 +1353,7 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       partial: page.length < input.count && !exhausted && !built.webLimited,
       pagesLimit,
       webLimited: built.webLimited,
-      cardsFile: isCardsFilePlanned(deps, context, next),
+      cardsFile: await isCardsFilePlanned(deps, context, next),
       ...(single === undefined ? {} : { exhaustedText: sourceExhaustedNote(single) }),
     };
     const previousChoice = await loadChoiceConfirmation(deps.state, input.requestId);

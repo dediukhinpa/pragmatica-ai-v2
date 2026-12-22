@@ -1145,12 +1145,10 @@ describe('showMoreSuppliers: карточки показанных страни�
     for (let index = 1; index <= BASE_LARGE; index += 1) {
       expect(cardFiles(deps)[1]).toContain(`Базовый поставщик ${pad(index)}`);
     }
-    // patch-166: кандидаты из интернета тоже в файле - строкой списка с пометкой источника.
-    const web = (cardFiles(deps)[1] ?? '').match(/Веб Поставщик i-\d+/gu) ?? [];
-    expect(web.length).toBe(WEB_AFTER_BASE_LEFTOVER);
-    expect(cardFiles(deps)[1]).toContain('нет в базе поставщиков; источник: веб');
+    // R9 (задача 86): кандидаты из интернета остаются в списке, в файл не идут.
+    expect(cardFiles(deps)[1]).not.toContain('Веб Поставщик');
     const sent = await sendShortlistCards.execute({ requestId: REQUEST_ID }, deps, turn(3));
-    expect(sent.suppliers).toBe(BASE_LARGE + WEB_AFTER_BASE_LEFTOVER);
+    expect(sent.suppliers).toBe(BASE_LARGE);
   });
 
   test('«1 и 2 не подходят, найди ещё»: отказ, файл без них, «Учёл»', async () => {
