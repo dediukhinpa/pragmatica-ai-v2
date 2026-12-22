@@ -214,6 +214,7 @@ async function createCards(
       deps.suppliers,
       {
         name: item.name,
+        nameOrigin: 'employee',
         ...(item.website === undefined ? {} : { website: item.website }),
         ...(found.city === undefined ? {} : { city: found.city }),
         ...(found.phone === undefined ? {} : { phone: found.phone }),

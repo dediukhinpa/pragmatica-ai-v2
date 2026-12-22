@@ -1,0 +1,10 @@
+--- src/application/agents/order-calc/supplier-card-offer.ts
++++ src/application/agents/order-calc/supplier-card-offer.ts
+@@ -209,6 +209,7 @@
+       deps.suppliers,
+       {
+         name: item.name,
++        nameOrigin: 'employee',
+         ...(item.website === undefined ? {} : { website: item.website }),
+         ...(found.city === undefined ? {} : { city: found.city }),
+         ...(found.phone === undefined ? {} : { phone: found.phone }),

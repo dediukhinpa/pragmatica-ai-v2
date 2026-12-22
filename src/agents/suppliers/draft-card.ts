@@ -17,9 +17,17 @@ import { cardFromFields, newCardId, type SupplierCardFields } from './card-field
  * подтверждения); откуда взяты данные, видно из заметки и источника.
  */
 
+/**
+ * Источник названия: имя папки или файла (в том числе принятое сотрудником предложение),
+ * содержимое документа (шапка, письмо, CRM) или название, набранное сотрудником.
+ */
+export type AutoSupplierNameOrigin = 'folder_or_file' | 'document' | 'employee';
+
 /** Что известно о поставщике из шапки прайса (всё, кроме названия, необязательно). */
 export interface AutoSupplierInput {
   name: string;
+  /** Откуда взято название: его называет вызывающий, внутри не угадывается. */
+  nameOrigin: AutoSupplierNameOrigin;
   inn?: string | undefined;
   phone?: string | undefined;
   /** Почта организации из шапки: по ней письмо уходит без поиска в интернете (этап 125). */
@@ -159,7 +167,12 @@ export async function createAutoSupplierCard(
     if (existing !== null) return { card: existing, created: false };
   }
   const id = newCardId(fields);
-  const card: SupplierCard = cardFromFields(fields, { ...context, source: 'file' }, id);
+  const built: SupplierCard = cardFromFields(fields, { ...context, source: 'file' }, id);
+  // Пакет 86: имя папки или файла без реквизитов, сайта и контакта - название надо уточнить.
+  const bare =
+    fields.inn === undefined && fields.website === undefined && fields.contacts === undefined;
+  const card: SupplierCard =
+    input.nameOrigin === 'folder_or_file' && bare ? { ...built, unclearName: built.name } : built;
   try {
     return { card: await suppliers.saveCard(card, { createOnly: true }), created: true };
   } catch (error) {

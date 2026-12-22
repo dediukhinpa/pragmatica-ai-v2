@@ -97,7 +97,7 @@ beforeAll(async () => {
   await suppliers.upsert(FULL_SUPPLIER);
   const draft = await createAutoSupplierCard(
     suppliers,
-    { name: DRAFT_NAME },
+    { nameOrigin: 'document', name: DRAFT_NAME },
     { userId: 'price-agent', nowIso: ISSUED_AT, origin: 'прайс.xlsx' },
   );
   draftId = draft.card.id;

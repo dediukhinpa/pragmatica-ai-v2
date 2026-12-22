@@ -162,7 +162,10 @@ async function seedSuppliers(): Promise<void> {
   const prices = new PostgresPriceRepository(db);
   await suppliers.upsert({ id: REAL_ID, name: REAL_NAME, email: REAL_EMAIL });
   const ids = [REAL_ID];
-  for (const input of [{ name: DRAFT_PHONE_NAME, phone: DRAFT_PHONE }, { name: DRAFT_BARE_NAME }]) {
+  for (const input of [
+    { nameOrigin: 'document' as const, name: DRAFT_PHONE_NAME, phone: DRAFT_PHONE },
+    { nameOrigin: 'document' as const, name: DRAFT_BARE_NAME },
+  ]) {
     const { card } = await createAutoSupplierCard(suppliers, input, {
       userId: 'price-agent',
       nowIso: PRICE_DATE,

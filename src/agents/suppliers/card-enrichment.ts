@@ -1130,6 +1130,7 @@ async function createFromSource(
     deps.suppliers,
     {
       name: fields.name ?? '',
+      nameOrigin: 'document',
       inn: fields.inn,
       website: fields.website,
       city: fields.productionCity,

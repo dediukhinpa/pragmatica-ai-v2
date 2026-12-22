@@ -663,7 +663,11 @@ async function decideFile(
   if (decision.kind === 'create') {
     const card = await createAutoSupplierCard(
       deps.suppliers,
-      { name: decision.name, inn: decision.inn },
+      {
+        name: decision.name,
+        inn: decision.inn,
+        nameOrigin: decision.fromFolder === true ? 'folder_or_file' : 'document',
+      },
       { userId: PRICES_AGENT_ID, nowIso: deps.clock.now().toISOString(), origin: DRAFT_ORIGIN },
     );
     if (card.created) {

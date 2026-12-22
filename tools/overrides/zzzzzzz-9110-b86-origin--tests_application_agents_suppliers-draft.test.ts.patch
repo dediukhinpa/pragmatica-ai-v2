@@ -1,0 +1,80 @@
+--- tests/application/agents/suppliers-draft.test.ts
++++ tests/application/agents/suppliers-draft.test.ts
+@@ -23,6 +23,7 @@
+     const { card, created } = await createAutoSupplierCard(
+       suppliers,
+       {
++        nameOrigin: 'document',
+         name: ' ООО «Альфа» ',
+         inn: INN,
+         phone: '8 (495) 123-45-67',
+@@ -52,7 +53,7 @@
+     const suppliers = new MemorySupplierRepository();
+     const { card } = await createAutoSupplierCard(
+       suppliers,
+-      { name: 'Бета', inn: '1234567890', phone: '12', website: 'не сайт' },
++      { nameOrigin: 'document', name: 'Бета', inn: '1234567890', phone: '12', website: 'не сайт' },
+       CONTEXT,
+     );
+     expect(card.name).toBe('Бета');
+@@ -66,7 +67,7 @@
+     const suppliers = new MemorySupplierRepository();
+     const good = await createAutoSupplierCard(
+       suppliers,
+-      { name: 'Гамма', phone: '8 (495) 123-45-67', email: 'sales@gamma.example.ru' },
++      { nameOrigin: 'document', name: 'Гамма', phone: '8 (495) 123-45-67', email: 'sales@gamma.example.ru' },
+       CONTEXT,
+     );
+     expect(good.card.contacts).toEqual([
+@@ -74,13 +75,13 @@
+     ]);
+     const bad = await createAutoSupplierCard(
+       suppliers,
+-      { name: 'Дельта', phone: '8 (495) 123-45-67', email: 'не почта' },
++      { nameOrigin: 'document', name: 'Дельта', phone: '8 (495) 123-45-67', email: 'не почта' },
+       CONTEXT,
+     );
+     expect(bad.card.contacts).toEqual([{ phone: '+74951234567', isPrimary: true }]);
+     const onlyEmail = await createAutoSupplierCard(
+       suppliers,
+-      { name: 'Эпсилон', email: 'info@epsilon.example.ru' },
++      { nameOrigin: 'document', name: 'Эпсилон', email: 'info@epsilon.example.ru' },
+       CONTEXT,
+     );
+     expect(onlyEmail.card.contacts).toEqual([
+@@ -90,7 +91,7 @@
+ 
+   test('пустое название - invalid_input', async () => {
+     const suppliers = new MemorySupplierRepository();
+-    const error = await createAutoSupplierCard(suppliers, { name: '  ' }, CONTEXT).catch(
++    const error = await createAutoSupplierCard(suppliers, { nameOrigin: 'document', name: '  ' }, CONTEXT).catch(
+       (e: unknown) => e,
+     );
+     expect(isDomainError(error) && error.code).toBe('invalid_input');
+@@ -98,14 +99,14 @@
+ 
+   test('повтор и уже существующий поставщик: новая карточка не создаётся', async () => {
+     const suppliers = new MemorySupplierRepository();
+-    const first = await createAutoSupplierCard(suppliers, { name: 'Гамма', inn: INN }, CONTEXT);
+-    const again = await createAutoSupplierCard(suppliers, { name: 'Гамма', inn: INN }, CONTEXT);
++    const first = await createAutoSupplierCard(suppliers, { nameOrigin: 'document', name: 'Гамма', inn: INN }, CONTEXT);
++    const again = await createAutoSupplierCard(suppliers, { nameOrigin: 'document', name: 'Гамма', inn: INN }, CONTEXT);
+     expect(again.created).toBe(false);
+     expect(again.card.id).toBe(first.card.id);
+     await suppliers.saveCard({ ...FULL_CARD, id: 'real', name: 'Дельта', inn: '7736050003' });
+     const known = await createAutoSupplierCard(
+       suppliers,
+-      { name: 'другое имя', inn: '7736050003' },
++      { nameOrigin: 'document', name: 'другое имя', inn: '7736050003' },
+       CONTEXT,
+     );
+     expect(known.created).toBe(false);
+@@ -114,7 +115,7 @@
+ 
+   test('правка кнопками не добавляет признака черновика', async () => {
+     const suppliers = new MemorySupplierRepository();
+-    const { card } = await createAutoSupplierCard(suppliers, { name: 'Эпсилон' }, CONTEXT);
++    const { card } = await createAutoSupplierCard(suppliers, { nameOrigin: 'document', name: 'Эпсилон' }, CONTEXT);
+     const edited = applyFieldsToCard(card, { productionCity: 'Тверь' }, {
+       userId: 'u-1',
+       nowIso: NOW,
