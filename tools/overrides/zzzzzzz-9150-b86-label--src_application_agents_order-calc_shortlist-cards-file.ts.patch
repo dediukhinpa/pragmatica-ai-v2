@@ -1,6 +1,6 @@
 --- src/application/agents/order-calc/shortlist-cards-file.ts
 +++ src/application/agents/order-calc/shortlist-cards-file.ts
-@@ -19,6 +19,7 @@
+@@ -19,5 +19,6 @@
    type SupplierCard,
    type SupplierContact,
    type WebMarkField,
