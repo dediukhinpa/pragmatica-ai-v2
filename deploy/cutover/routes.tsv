@@ -15,6 +15,7 @@ documents	POST	/docx/remove-seal	route
 documents	POST	/docx/replace-signatory	route
 documents	POST	/docx/signature-block	route
 documents	POST	/docx/spec-refill	route
+documents	POST	/docx/xls-to-xlsx	route
 documents	POST	/docx/xlsx-price-column	route
 documents	POST	/edit-prices	route
 documents	POST	/export-table	route
