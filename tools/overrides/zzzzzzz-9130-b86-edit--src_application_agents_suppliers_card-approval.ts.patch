@@ -1,0 +1,54 @@
+--- src/application/agents/suppliers/card-approval.ts
++++ src/application/agents/suppliers/card-approval.ts
+@@ -4,7 +4,15 @@
+ import { sanitizeSupplierCard } from './card-sanitize';
+ import { checkApprovalPress, joinKey, readState, toStoredJson } from '@business-ai/core';
+ import { applySupplierBatch, isRetryableBatchCode, type BatchCardFollowUps, type BatchRetryRows, type BatchRowResult } from './batch-apply';
+-import { applyFieldsToCard, innWouldChange, cardFromFields, newCardId, type CardBuildContext } from './card-fields';
++import {
++  applyFieldsToCard,
++  innWouldChange,
++  cardFromFields,
++  newCardId,
++  type CardBuildContext,
++  confirmsUnclearName,
++  keepRenamedName,
++} from './card-fields';
+ import { cardFollowUps } from './card-follow-ups';
+ import { BATCH_REQUEST_SPEC, CARD_REQUEST_SPEC, batchRequestSchema, cardRequestSchema, type SupplierBatchRequest, type SupplierCardAction, type SupplierCardRequest, type SupplierRequestStatus } from './card-request';
+ import { SUPPLIER_AUDIT_BATCH, SUPPLIER_AUDIT_CANCEL, SUPPLIER_AUDIT_EDIT, SUPPLIER_AUDIT_NOTE, SUPPLIER_AUDIT_PAIR_NOTE, SUPPLIER_AUDIT_SAVE, SUPPLIER_BATCH_NAMESPACE, SUPPLIER_BATCH_TTL_MS, SUPPLIER_CARD_REQUEST_NAMESPACE, SUPPLIER_CARD_REQUEST_TTL_MS, type SupplierCardsDeps } from './deps';
+@@ -388,14 +396,16 @@
+       }
+       // Создание не заменяет чужую карточку, правка пишется только поверх прочитанной версии.
+       const expected = built.existing?.updatedAt;
+-      const saved = await this.deps.suppliers.saveCard(
+-        card,
+-        built.isNew
+-          ? { createOnly: true }
+-          : expected === undefined
+-            ? {}
+-            : { expectedUpdatedAt: expected },
+-      );
++      // Пакет 86: то же название, явно названное в правке, снимает пометку.
++      const confirmed =
++        request.mode === 'edit' &&
++        !built.isNew &&
++        confirmsUnclearName(built.existing, request.fields);
++      const saved = await this.deps.suppliers.saveCard(card, {
++        ...(built.isNew ? { createOnly: true } : {}),
++        ...(built.isNew || expected === undefined ? {} : { expectedUpdatedAt: expected }),
++        ...(confirmed ? { nameConfirmed: true } : {}),
++      });
+       await this.close(loaded, 'saved');
+       await this.audit(request, SUPPLIER_AUDIT_SAVE, 'ok', `new=${built.isNew}`);
+       return {
+@@ -458,7 +468,8 @@
+       if (existing === null) return { kind: 'target_missing' };
+       // «Обновить» не подменяет ИНН найденного поставщика; запрос остаётся для «Создать новую».
+       if (action === 'update' && innWouldChange(existing, fields)) return { kind: 'inn_differs' };
+-      const card = applyFieldsToCard(existing, fields, context);
++      const applied = action === 'update' ? keepRenamedName(existing, fields) : fields;
++      const card = applyFieldsToCard(existing, applied, context);
+       return { kind: 'ok', card, isNew: false, existing };
+     }
+     // Новая запись при «Создать новую» не должна затереть похожую: id получает соль-токен.

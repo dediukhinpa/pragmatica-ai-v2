@@ -40,6 +40,7 @@ import {
   toolSourceSchema,
   type CardBuildContext,
   type SupplierCardFields,
+  confirmsUnclearName,
 } from './card-fields';
 import {
   describeCardForModel,
@@ -67,6 +68,7 @@ import {
 import { extractSupplierFromText, mergeExtracted } from './extract-supplier';
 import { sanitizeSupplierCard } from './card-sanitize';
 import { cardsBySimilarName, similarSupplyValues } from './supplier-near-name';
+import { UNCLEAR_MARK_TEXT } from './card-cells';
 import { enforceSourceProvenance, rejectedNotice } from './source-provenance';
 
 /**
@@ -733,7 +735,8 @@ export async function prepareEditRequest(
       duplicates: [],
     };
   }
-  if (contentHash(card) === contentHash(existing)) {
+  const confirms = confirmsUnclearName(existing, input.changes);
+  if (!confirms && contentHash(card) === contentHash(existing)) {
     return {
       status: 'no_changes',
       message: 'Переданные значения совпадают с карточкой: менять нечего.',
@@ -763,6 +766,9 @@ export async function prepareEditRequest(
           `Карточка «${existing.name}» после правки (как будет сохранена):`,
         ),
         ...(matches.length > 0 ? ['', describeDuplicates(matches)] : []),
+        ...(confirms
+          ? ['', `Название подтверждено: пометка «${UNCLEAR_MARK_TEXT}» будет снята.`]
+          : []),
         '',
         'Сохранить изменения?',
         cardHint(editActions),
