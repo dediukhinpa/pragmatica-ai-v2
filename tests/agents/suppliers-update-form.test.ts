@@ -383,7 +383,7 @@ describe('загрузка анкеты', () => {
   test('список и ссылки заменяются целиком, ссылки другого вида и названия остаются', async () => {
     const sheets = await form();
     sheets
-      .set(FORM_CARDS_SHEET, 1, 'Товарные группы', 'кружки')
+      .set(FORM_CARDS_SHEET, 1, 'Виды товарных групп работы / производства', 'кружки')
       .set(FORM_CARDS_SHEET, 1, 'Презентации (ссылки)', 'alfa/old.pdf; alfa/new.pdf');
     await load(sheets);
     await press();

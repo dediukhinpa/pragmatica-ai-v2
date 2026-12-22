@@ -1,0 +1,61 @@
+--- src/adapters/memory/repositories.owned.ts
++++ src/adapters/memory/repositories.owned.ts
+@@ -1,4 +1,22 @@
+-import { cardFromParts, isWebFillContact, DEFAULT_SUPPLIER_STATUS, duplicateReasons, findDuplicateKeys, normalizeEmail, normalizeInn, parseSupplierNote, prepareCardForWrite, sortDuplicates, SUPPLIER_NOTES_READ_LIMIT, type DuplicateCandidate, type DuplicateMatch, type SupplierCard, type SupplierCardParts, type SupplierNote } from '../../domain/supplier-card';
++import {
++  cardFromParts,
++  isWebFillContact,
++  DEFAULT_SUPPLIER_STATUS,
++  duplicateReasons,
++  findDuplicateKeys,
++  normalizeEmail,
++  normalizeInn,
++  parseSupplierNote,
++  prepareCardForWrite,
++  sortDuplicates,
++  SUPPLIER_NOTES_READ_LIMIT,
++  type DuplicateCandidate,
++  type DuplicateMatch,
++  type SupplierCard,
++  type SupplierCardParts,
++  type SupplierNote,
++  hasUnclearName,
++} from '../../domain/supplier-card';
+ import { DomainError } from '@business-ai/core';
+ import { normalizeSku, priceItemKey } from '../../domain/price-diff';
+ import { NewerPriceVersionError, PriceBaseChangedError } from '../../domain/errors.owned';
+@@ -108,9 +126,9 @@
+       }
+     }
+     const words = semanticStems(query);
+-    const records = [...this.items.values()].sort(
+-      (a, b) => compareText(a.supplier.id, b.supplier.id),
+-    );
++    const records = [...this.items.values()]
++      .filter((record) => !hasUnclearName(record.supplier))
++      .sort((a, b) => compareText(a.supplier.id, b.supplier.id));
+     const byVector: Array<{ id: string; sim: number }> = [];
+     const byWords: Array<{ id: string; hits: number }> = [];
+     const byCategory: Array<{ id: string; hits: number }> = [];
+@@ -320,6 +338,13 @@
+     return this.cardOf(record);
+   }
+ 
++  async unclearNameIds(ids: readonly string[]): Promise<string[]> {
++    return [...new Set(ids)].filter((id) => {
++      const found = this.items.get(id);
++      return found !== undefined && hasUnclearName(found.supplier);
++    });
++  }
++
+   async searchCards(query: SupplierCardQuery): Promise<SupplierCard[]> {
+     const name = query.query === undefined ? '' : foldText(query.query.trim());
+     const category = query.category === undefined ? '' : foldText(query.category.trim());
+@@ -334,6 +359,7 @@
+       .filter((record) => {
+         const { supplier, parts } = record;
+         const byWord = query.wordStart === true;
++        if (query.excludeUnclear === true && hasUnclearName(supplier)) return false;
+         if (name !== '') {
+           const nameFits = byWord
+             ? wordStartMatches(name, supplier.name)

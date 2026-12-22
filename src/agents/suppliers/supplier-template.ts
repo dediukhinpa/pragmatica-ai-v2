@@ -1,3 +1,4 @@
+import { CATEGORIES_FIELD_LABEL } from '../../kit/domain/supplier-card';
 import {
   PACKAGING_KIND_LABELS,
   PACKAGING_KINDS,
@@ -276,9 +277,17 @@ export const SUPPLIER_FILE_COLUMNS: readonly SupplierTemplateColumn[] = [
     'ООО «Ромашка» 1234567894; ИП Иванов 123456789047',
     'Название и ИНН каждой организации: «Название ИНН», несколько - через точку с запятой.',
     ['все юрлица', 'все юридические лица', 'юрлица', 'юридические лица']),
-  column('categories', S106, 'Товарные группы', 'крепёж; метизы',
+  column('categories', S106, CATEGORIES_FIELD_LABEL, 'крепёж; метизы',
     'Направления товарных групп работы и производства. ' + HINT_LIST,
-    ['товарные группы', 'направления', 'категории', 'категория', 'что поставляет', 'categories']),
+    [
+      'товарные группы',
+      'товарная группа',
+      'направления',
+      'категории',
+      'категория',
+      'что поставляет',
+      'categories',
+    ]),
   column('brands', S106, 'Бренды', 'Bosch; Makita', 'Бренды. ' + HINT_LIST,
     ['бренды', 'бренд', 'марки', 'brands']),
   column('regions', S106, 'Регионы', 'Москва; Санкт-Петербург', 'Регионы поставки. ' + HINT_LIST,

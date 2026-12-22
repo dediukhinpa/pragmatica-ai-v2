@@ -11,6 +11,7 @@ import { diskPriceSource, type PriceSource } from './price-sources';
 import {
   exactNameMatches,
   parseSupplierChoice,
+  pastSupplierNames,
   priceFileSupplierName,
   similarSuppliers,
 } from './disk-sync-file-name';
@@ -35,7 +36,13 @@ import {
 /** Результат определения поставщика файла. */
 export type DiskFileSupplier =
   | { kind: 'found'; supplierId: string }
-  | { kind: 'create'; name: string; inn?: string | undefined }
+  | {
+      kind: 'create';
+      name: string;
+      inn?: string | undefined;
+      /** Название взято из имени папки, а не из шапки файла (карточка получит пометку). */
+      fromFolder?: true | undefined;
+    }
   | {
       kind: 'ask';
       candidates: string[];
@@ -322,7 +329,7 @@ export async function resolveDiskFileSupplier(
     if (byInn.length > 1) return askOf(byInn);
   }
   // 2. Ядро названия: папка и шапка (надёжные), потом имя файла.
-  const index = buildSupplierNameIndex(suppliers);
+  const index = buildSupplierNameIndex(suppliers, { pastNames: true });
   const matched = new Map<string, Supplier>();
   const hitsOf = (name: string): readonly Supplier[] => {
     const wanted = coreOf(name);
@@ -330,7 +337,12 @@ export async function resolveDiskFileSupplier(
       supplierNameAliases(item.name).some((alias) => coreOf(alias) === wanted),
     );
     // Точное совпадение ядра важнее вхождения: «Ромашка» не двусмысленна из-за «Ромашка Опт».
-    return exact.length > 0 ? exact : index.find(name);
+    if (exact.length > 0) return exact;
+    // Прежнее название переименованной карточки: слабее точного настоящего, сильнее вхождения.
+    const past = suppliers.filter((item) =>
+      pastSupplierNames(item).some((alias) => coreOf(alias) === wanted),
+    );
+    return past.length > 0 ? past : index.find(name);
   };
   // Папки: самая глубокая, у которой есть карточка (выше - категории), потом шапка.
   for (const name of folderCandidates) {
@@ -361,7 +373,10 @@ export async function resolveDiskFileSupplier(
   }
   if (byFileName.length > 1) return askOf(byFileName);
   if (fileName === null) {
-    if (name !== undefined) return { kind: 'create', name, inn: header.inn };
+    if (name !== undefined) {
+      const source = headerName === undefined ? { fromFolder: true as const } : {};
+      return { kind: 'create', name, inn: header.inn, ...source };
+    }
     const asked = askOf(index.find(baseName(entry.path)));
     // Карточка по папке-категории не заводится: поставщик не найден - вопрос (доп. 07.12 п.4).
     const [proposed] = folderCandidates;

@@ -528,6 +528,8 @@ export type OutsidePickMatch =
   /** `near` - кандидаты только по похожему названию (подсказка опечатки). */
   | { kind: 'ambiguous'; candidates: string[]; near?: true | undefined }
   | { kind: 'inactive'; name: string }
+  /** Название карточки надо уточнить: в выбор не берётся. */
+  | { kind: 'unclear'; name: string }
   | { kind: 'none' };
 export type OutsidePickResolver = (pick: string) => Promise<OutsidePickMatch>;
 
@@ -556,6 +558,8 @@ export type ChoicePicksOutcome =
       ambiguous: Array<{ pick: string; candidates: string[] }>;
       /** Пункты, чья карточка в базе не действует. */
       inactive: string[];
+      /** Названия карточек, которые надо уточнить. */
+      unclear?: string[] | undefined;
     }
   | { kind: 'no_identity' };
 
@@ -592,6 +596,7 @@ export async function recordChoicePicks(
   // Похожее название - подсказка, а не неоднозначность: она не отменяет остальной выбор.
   const suggested: SuggestedPick[] = [];
   const inactive: string[] = [];
+  const unclear: string[] = [];
   for (const pick of answer.picks) {
     const id = matchPick(ask.entries, pick);
     if (id !== null) {
@@ -615,6 +620,8 @@ export async function recordChoicePicks(
       list.push({ pick, candidates: outside.candidates });
     } else if (outside.kind === 'inactive') {
       inactive.push(pick);
+    } else if (outside.kind === 'unclear') {
+      unclear.push(outside.name);
     } else {
       unmatched.push(pick);
     }
@@ -639,7 +646,8 @@ export async function recordChoicePicks(
     ...suggested.map((item) => item.candidates),
   ];
   // Неоднозначное, не действующее и опечатка в номере отклоняют весь ответ, как раньше.
-  const refused = badIndexes.length > 0 || ambiguous.length > 0 || inactive.length > 0;
+  const refused =
+    badIndexes.length > 0 || ambiguous.length > 0 || inactive.length > 0 || unclear.length > 0;
   if (refused || (unmatched.length === 0 && supplierIds.length === 0)) {
     // Сюда же попадает ответ из одних похожих названий: записывать нечего, но вопрос о них
     // запоминается - иначе второе «да» не отличить от нового перечня, и оно затрёт первое.
@@ -654,6 +662,7 @@ export async function recordChoicePicks(
       picks: [...unmatched, ...badIndexes],
       ambiguous: [...ambiguous, ...suggested],
       inactive,
+      ...(unclear.length === 0 ? {} : { unclear }),
     };
   }
   const names = await Promise.all(

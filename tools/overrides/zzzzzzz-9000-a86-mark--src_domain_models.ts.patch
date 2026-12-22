@@ -1,0 +1,22 @@
+--- src/domain/models.ts
++++ src/domain/models.ts
+@@ -151,6 +151,11 @@
+   correspondentAccount?: string | undefined;
+   /** Подписант со стороны поставщика (ФИО). */
+   directorName?: string | undefined;
++  /**
++   * Название на момент пометки «название надо уточнить» (столбец `unclear_name`, пакет 86).
++   * Действует, пока равно `name` (`hasUnclearName`); после переименования остаётся псевдонимом.
++   */
++  unclearName?: string | undefined;
+ }
+ export const supplierSchema: z.ZodType<Supplier, z.ZodTypeDef, unknown> = z.object({
+   id: idSchema,
+@@ -166,6 +171,7 @@
+   settlementAccount: z.string().min(1).optional(),
+   correspondentAccount: z.string().min(1).optional(),
+   directorName: z.string().min(1).optional(),
++  unclearName: z.string().min(1).optional(),
+ });
+ 
+ /** Сколько тиражей (ценовых порогов) хранит одна позиция; совпадает с CHECK миграций 032/033. */

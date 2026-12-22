@@ -1,0 +1,11 @@
+--- e2e/tests/q-supplier-cards.test.ts
++++ e2e/tests/q-supplier-cards.test.ts
+@@ -1517,7 +1517,7 @@ describe('сценарий q9: поиск, оборот по годам, чер
+     const prices = new PostgresPriceRepository(db);
+     const { card: draft } = await createAutoSupplierCard(
+       repo,
+-      { name: DRAFT_NAME, phone: CONTACT_PHONE, city: 'Казань' },
++      { nameOrigin: 'document', name: DRAFT_NAME, phone: CONTACT_PHONE, city: 'Казань' },
+       { userId: 'price-agent', nowIso: PRICE_DATE, origin: 'прайс.xlsx' },
+     );
+     await prices.saveImport(

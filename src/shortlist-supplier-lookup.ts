@@ -12,6 +12,7 @@ import { assertOrderOwner } from './agents/order-calc/order-access';
 import { offeringRequestOf } from './agents/order-calc/shortlist-profiles';
 import { SHORTLIST_CARDS_TOOL } from './agents/order-calc/shortlist-cards-file';
 import { loadCompleteness, loadProposal } from './agents/order-calc/state';
+import { unclearSupplierIds } from './agents/order-calc/suspicious-file-card';
 import { EXTERNAL_SUPPLIER_PREFIX, type OrderCalcDeps } from './agents/order-calc/deps';
 import type { ShortlistEntry } from './kit/domain/shortlist';
 import {
@@ -232,7 +233,14 @@ export const lookupShortlistSupplier = defineTool<
     await assertOrderOwner(deps, input.requestId, context);
     const proposal = await loadProposal(deps, input.requestId);
     if (proposal === null) throw new DomainError('not_found', NO_LIST_TEXT);
-    const all = rowsOf(proposal.entries, input.numbers);
+    // Номера - по показанному списку; строки с неуточнённым названием пропускаются.
+    const hidden = await unclearSupplierIds(
+      deps.suppliers,
+      proposal.entries.map((entry) => entry.supplierId),
+    );
+    const all = rowsOf(proposal.entries, input.numbers).filter(
+      (row) => !hidden.has(row.entry.supplierId),
+    );
     const rows = all.slice(0, LOOKUP_ROWS_MAX);
     const fields =
       input.fields === undefined || input.fields.length === 0 ? LIST_FILL_FIELDS : input.fields;

@@ -16,6 +16,8 @@ import {
   cardFromFields,
   newCardId,
   type CardBuildContext,
+  confirmsUnclearName,
+  keepRenamedName,
 } from './card-fields';
 import { cardFollowUps } from './card-follow-ups';
 import {
@@ -406,7 +408,11 @@ class SupplierCardServiceImpl implements SupplierCardService {
       // Этап 177: неверные значения очищаются до записи (репозиторий проверяет те же правила
       // и отказал бы), сотрудник получает предупреждения. Отказ остаётся без названия.
       const sanitized = sanitizeSupplierCard(built.card);
-      const card = sanitized.card;
+      // Пакет 86: пометка равна названию после очистки и ставится только новой карточке.
+      const card =
+        built.isNew && request.unclearName === true
+          ? { ...sanitized.card, unclearName: sanitized.card.name }
+          : sanitized.card;
       const issues = validateSupplierCard(card);
       if (issues.length > 0) {
         await this.close(loaded, 'blocked');
@@ -421,14 +427,16 @@ class SupplierCardServiceImpl implements SupplierCardService {
       }
       // Создание не заменяет чужую карточку, правка пишется только поверх прочитанной версии.
       const expected = built.existing?.updatedAt;
-      const saved = await this.deps.suppliers.saveCard(
-        card,
-        built.isNew
-          ? { createOnly: true }
-          : expected === undefined
-            ? {}
-            : { expectedUpdatedAt: expected },
-      );
+      // Пакет 86: то же название, явно названное в правке, снимает пометку.
+      const confirmed =
+        request.mode === 'edit' &&
+        !built.isNew &&
+        confirmsUnclearName(built.existing, request.fields);
+      const saved = await this.deps.suppliers.saveCard(card, {
+        ...(built.isNew ? { createOnly: true } : {}),
+        ...(built.isNew || expected === undefined ? {} : { expectedUpdatedAt: expected }),
+        ...(confirmed ? { nameConfirmed: true } : {}),
+      });
       await this.close(loaded, 'saved');
       await this.audit(request, SUPPLIER_AUDIT_SAVE, 'ok', `new=${built.isNew}`);
       return {
@@ -491,7 +499,8 @@ class SupplierCardServiceImpl implements SupplierCardService {
       if (existing === null) return { kind: 'target_missing' };
       // «Обновить» не подменяет ИНН найденного поставщика; запрос остаётся для «Создать новую».
       if (action === 'update' && innWouldChange(existing, fields)) return { kind: 'inn_differs' };
-      const card = applyFieldsToCard(existing, fields, context);
+      const applied = action === 'update' ? keepRenamedName(existing, fields) : fields;
+      const card = applyFieldsToCard(existing, applied, context);
       return { kind: 'ok', card, isNew: false, existing };
     }
     // Новая запись при «Создать новую» не должна затереть похожую: id получает соль-токен.

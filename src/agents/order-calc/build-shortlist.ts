@@ -76,6 +76,7 @@ import { wordInLastReply } from '../../reply-grounding';
 import { sourceFromClarifications } from './supplier-source-intent';
 import { orderShortlistPool, webShownCount } from './shortlist-compare';
 import { loadCompleteness, loadSourceResult, saveProposal } from './state';
+import { withoutUnclearResults } from './suspicious-file-card';
 import { enrichWithinReserve, withWebDetails } from './web-details';
 import { reserveSignal } from './turn-reserve';
 import { checkShownSites } from './site-check';
@@ -263,7 +264,8 @@ async function sourceStatuses(
       ...(result.reason === undefined ? {} : { reason: result.reason }),
     });
   }
-  return { statuses, results };
+  // Последний рубеж: сохранённый раньше результат мог содержать карточку, помеченную позже.
+  return { statuses, results: await withoutUnclearResults(deps.suppliers, results) };
 }
 
 /** Знаков после запятой у оценки в ответе модели. */
@@ -433,7 +435,8 @@ export const buildShortlist = defineTool<
       .array(
         z.object({
           name: z.string(),
-          status: z.enum(['added', 'not_found', 'ambiguous']),
+          status: z.enum(['added', 'not_found', 'ambiguous', 'unclear_name']),
+          message: z.string().optional(),
           inactive: z.literal(true).optional(),
           supplierId: z.string().optional(),
           candidates: z

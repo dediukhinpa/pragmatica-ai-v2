@@ -59,7 +59,12 @@ import {
   SEMANTIC_LIST_MAX,
   SEMANTIC_MIN_COSINE,
 } from '../../domain/semantic-suppliers';
-import { SEMANTIC_SUPPLIERS_SQL, regionPattern, semanticHitsOf } from './supplier-semantic';
+import {
+  SEMANTIC_SUPPLIERS_SQL,
+  regionPattern,
+  semanticHitsOf,
+  unclearNameSql,
+} from './supplier-semantic';
 
 /** Параметры смыслового поиска карточек (см. `searchSuppliersSemantic`). */
 export interface SupplierRepositoryOptions {
@@ -76,6 +81,7 @@ import {
   readFullColumns,
   replaceFullLists,
 } from './supplier-card-full';
+import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
 
 const supplierRow = z
   .object({
@@ -92,6 +98,7 @@ const supplierRow = z
     settlement_account: z.string().nullable(),
     correspondent_account: z.string().nullable(),
     director_name: z.string().nullable(),
+    unclear_name: z.string().nullable(),
   })
   .transform(
     (row): Supplier => ({
@@ -110,6 +117,7 @@ const supplierRow = z
         ? {}
         : { correspondentAccount: row.correspondent_account }),
       ...(row.director_name === null ? {} : { directorName: row.director_name }),
+      ...(row.unclear_name === null ? {} : { unclearName: row.unclear_name }),
     }),
   );
 
@@ -128,6 +136,7 @@ const cardRow = z.object({
   settlement_account: z.string().nullable(),
   correspondent_account: z.string().nullable(),
   director_name: z.string().nullable(),
+  unclear_name: z.string().nullable(),
   website: z.string().nullable(),
   status: z.enum(SUPPLIER_STATUSES),
   supplier_types: z.string(),
@@ -178,6 +187,7 @@ const duplicateRow = z.object({
   name: z.string(),
   inn: z.string().nullable(),
   email: z.string().nullable(),
+  unclear_name: z.string().nullable(),
   contact_emails: z.string(),
 });
 
@@ -225,7 +235,7 @@ const ARRAY_OF = (position: number): string =>
   `ARRAY(SELECT jsonb_array_elements_text($${position}::text::jsonb))`;
 
 const CARD_COLUMNS = `id, name, email, contact_name, inn, kpp, ogrn, legal_address, bank_name,
-  bik, settlement_account, correspondent_account, director_name, website, status,
+  bik, settlement_account, correspondent_account, director_name, unclear_name, website, status,
   to_jsonb(supplier_types)::text AS supplier_types, to_jsonb(categories)::text AS categories, to_jsonb(brands)::text AS brands,
   to_jsonb(regions)::text AS regions, payment_terms, delivery_terms, min_batch, lead_time,
   discounts, created_by, updated_by, source, production_city, address, strengths, weaknesses,
@@ -234,7 +244,7 @@ const CARD_COLUMNS = `id, name, email, contact_name, inn, kpp, ogrn, legal_addre
   ${FULL_SELECT_COLUMNS}`;
 
 const COLUMNS = `id, name, email, contact_name, inn, kpp, ogrn, legal_address, bank_name, bik,
-  settlement_account, correspondent_account, director_name`;
+  settlement_account, correspondent_account, director_name, unclear_name`;
 
 /** Столбцы `COLUMNS` с префиксом таблицы `s` (для запросов с соединениями). */
 const QUALIFIED_COLUMNS = COLUMNS.split(',')
@@ -517,11 +527,11 @@ export class PostgresSupplierRepository implements SupplierRepository {
            website, status, categories, brands, regions, payment_terms, delivery_terms,
            min_batch, lead_time, discounts, created_by, updated_by, source,
            created_at, updated_at, production_city, address, strengths, weaknesses,
-           defect_rate_percent, supplier_types)
+           defect_rate_percent, supplier_types, unclear_name)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
            ${ARRAY_OF(16)}, ${ARRAY_OF(17)}, ${ARRAY_OF(18)}, $19, $20, $21, $22, $23, $24,
            $25, $26, COALESCE($27::timestamptz, now()), COALESCE($28::timestamptz, now()),
-           $29, $30, $31, $32, $33, ${ARRAY_OF(34)})
+           $29, $30, $31, $32, $33, ${ARRAY_OF(34)}, $35)
          ON CONFLICT (id) DO ${options.createOnly === true ? 'NOTHING' : CARD_UPDATE_CLAUSE}
          RETURNING id`,
         [
@@ -559,11 +569,16 @@ export class PostgresSupplierRepository implements SupplierRepository {
           card.weaknesses ?? null,
           card.defectRatePercent ?? null,
           jsonParam(card.statuses ?? []),
+          // Только для новой строки: CARD_UPDATE_CLAUSE столбец не перечисляет.
+          card.unclearName ?? null,
         ],
       );
       // Создание: строка уже появилась (прежний upsert вне блокировки) - не затираем её.
       if (written.length === 0) {
         throw new DomainError('conflict', 'Карточка с таким идентификатором уже существует.');
+      }
+      if (options.nameConfirmed === true) {
+        await tx.query('UPDATE suppliers SET unclear_name = NULL WHERE id = $1', [card.id]);
       }
       // Поля полной карточки (разд. 10 ТЗ, миграция 024) пишутся отдельным запросом: так
       // позиционный список основного INSERT не растёт на три десятка параметров.
@@ -601,6 +616,16 @@ export class PostgresSupplierRepository implements SupplierRepository {
       }
       return saved;
     });
+  }
+
+  async unclearNameIds(ids: readonly string[]): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db.query(
+      `SELECT s.id FROM suppliers s
+       WHERE s.id = ANY(${ARRAY_OF(1)}) AND ${unclearNameSql('s')}`,
+      [jsonParam(ids)],
+    );
+    return parseRows(z.object({ id: z.string() }), rows).map((row) => row.id);
   }
 
   async searchCards(query: SupplierCardQuery): Promise<SupplierCard[]> {
@@ -651,6 +676,7 @@ export class PostgresSupplierRepository implements SupplierRepository {
         group === undefined ? plain : `(${plain} OR ${categoryGroupSql(group, bind)})`,
       );
     }
+    if (query.excludeUnclear === true) conditions.push(`NOT ${unclearNameSql('s')}`);
     const limit = Math.min(Math.max(0, Math.trunc(query.limit)), SEARCH_CARDS_MAX_LIMIT);
     const limitPosition = bind(limit);
     const rows = await this.db.query(
@@ -675,7 +701,7 @@ export class PostgresSupplierRepository implements SupplierRepository {
           .filter((token) => token !== ''),
       ),
     ];
-    const select = `SELECT s.id, s.name, s.inn, s.email,
+    const select = `SELECT s.id, s.name, s.inn, s.email, s.unclear_name,
          COALESCE((SELECT jsonb_agg(lower(c.email)) FROM supplier_contacts c
                    WHERE c.supplier_id = s.id AND c.email IS NOT NULL), '[]'::jsonb)::text
            AS contact_emails
@@ -700,13 +726,15 @@ export class PostgresSupplierRepository implements SupplierRepository {
         ...(await this.db.query(
           `${select}
            WHERE ${exclude(2)}
-             AND replace(lower(s.name), 'ё', 'е') LIKE '%' || $1::text || '%'
+             AND (replace(lower(s.name), 'ё', 'е') LIKE '%' || $1::text || '%'
+               OR replace(lower(s.unclear_name), 'ё', 'е') LIKE '%' || $1::text || '%')
            ORDER BY s.name, s.id LIMIT ${DUPLICATE_SCAN_LIMIT}`,
           [likeEscape(token), candidate.id ?? null],
         )),
       );
     }
     const matches = new Map<string, DuplicateMatch>();
+    const past = new Map<string, { supplierId: string; name: string }>();
     const candidates = [
       ...parseRows(duplicateRow, exactRows),
       ...parseRows(duplicateRow, nameRows),
@@ -722,11 +750,13 @@ export class PostgresSupplierRepository implements SupplierRepository {
       });
       const reasons = duplicateReasons(wanted, keys);
       const [reason] = reasons;
+      const renamed = { name: row.name, unclearName: row.unclear_name ?? undefined };
+      if (matchesPastName(wanted, renamed)) past.set(row.id, { supplierId: row.id, name: row.name });
       if (reason !== undefined) {
         matches.set(row.id, { supplierId: row.id, name: row.name, reason, reasons });
       }
     }
-    return sortDuplicates([...matches.values()]);
+    return sortDuplicates(withPastNameMatches([...matches.values()], [...past.values()]));
   }
 
   async addNote(supplierId: string, input: SupplierNote): Promise<void> {
@@ -910,6 +940,7 @@ function toCard(
       ? {}
       : { correspondentAccount: row.correspondent_account }),
     ...(row.director_name === null ? {} : { directorName: row.director_name }),
+    ...(row.unclear_name === null ? {} : { unclearName: row.unclear_name }),
   };
   return cardFromParts(supplier, {
     ...(row.website === null ? {} : { website: row.website }),

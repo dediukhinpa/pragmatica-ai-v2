@@ -78,6 +78,8 @@ const SUPPLIER_KEY = 'supplier';
 /** Служебные колонки: по ним анкета отличается от обычного шаблона. */
 const ID_HEADERS: readonly string[] = [normalizeHeader(FORM_ID_HEADER), 'id карточки'];
 const NAME_KEY = 'name';
+/** Пакет 86, R8: анкеты, выданные до переименования поля, несут прежний заголовок. */
+const LEGACY_CARD_COLUMNS = [['categories', 'Товарные группы']] as const;
 
 interface FormTable {
   columns: ReadonlyMap<string, number>;
@@ -178,6 +180,7 @@ function addTable(
     return;
   }
   const columns = columnsOf(headers, [
+    ...LEGACY_CARD_COLUMNS,
     ...FORM_CARD_COLUMNS.map((column) => [column.key, column.header] as const),
     [CONTROL_KEY, FORM_CONTROL_HEADER],
   ]);

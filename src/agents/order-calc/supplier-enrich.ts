@@ -49,6 +49,7 @@ import {
 } from './deps';
 import { codeOf, enrichmentQuery, withTimeout } from './web-enrichment';
 import { labelledPageText, readCandidatePages } from './web-page-facts';
+import { needsNameClarification } from './suspicious-file-card';
 
 /**
  * Обогащение карточек поставщиков базы через интернет (этап 121, тема 4). Для показанного в
@@ -835,7 +836,9 @@ export async function enrichShownSuppliers(
   const { found } = progress;
   const shown = baseIds
     .map((id) => cards.get(id))
-    .filter((card): card is SupplierCard => card !== undefined);
+    .filter((card): card is SupplierCard => card !== undefined)
+    // Карточку с неуточнённым названием не дозаполняют: в списке её нет.
+    .filter((card) => !needsNameClarification(card));
   const incomplete = shown.filter((card) => anyMissing(missingOf(card)));
   // Ответ владельца 02.12 (вопрос 2): у поставщика шорт-листа без директора или владельцев их
   // ищем, даже если остальное в карточке есть. Только при включённой и разрешённой в этом ходе

@@ -1,0 +1,54 @@
+--- src/application/agents/suppliers/card-fields.ts
++++ src/application/agents/suppliers/card-fields.ts
+@@ -1,5 +1,24 @@
+ import { z } from 'zod';
+-import { isWebFillContact, CONTACT_ROLES, DEFAULT_SUPPLIER_STATUS, SINGLE_CONTACT_ROLES, SUPPLIER_STATUSES, normalizeEmail, normalizeSupplierCard, primaryStatus, supplierCardIdFromHash, supplierCardIdSeed, type SupplierAssessmentParts, type SupplierCard, type SupplierCardSource, type SupplierContact, type SupplierStatus, type SupplierTerms } from '../../../domain/supplier-card';
++import {
++  isWebFillContact,
++  CONTACT_ROLES,
++  DEFAULT_SUPPLIER_STATUS,
++  SINGLE_CONTACT_ROLES,
++  SUPPLIER_STATUSES,
++  normalizeEmail,
++  normalizeSupplierCard,
++  primaryStatus,
++  supplierCardIdFromHash,
++  supplierCardIdSeed,
++  type SupplierAssessmentParts,
++  type SupplierCard,
++  type SupplierCardSource,
++  type SupplierContact,
++  type SupplierStatus,
++  type SupplierTerms,
++  hasUnclearName,
++  isPastUnclearName,
++} from '../../../domain/supplier-card';
+ import { SUPPLIER_FULL_KEYS, pickFullParts, supplierFullFieldsShape } from '../../../domain/supplier-card-full';
+ import { LOCATION_KINDS, OFFERING_KINDS, mergeLocations, mergeOfferings, type SupplierLocation, type SupplierOffering } from '../../../domain/supplier-card-extra';
+ import { stableHash } from '@business-ai/core';
+@@ -408,6 +427,25 @@
+ }
+ 
+ /**
++ * Поля из файла или «обновить существующую» без прежнего названия: переименованную карточку
++ * старая выгрузка назад не называет (пакет 86).
++ */
++export function keepRenamedName(
++  existing: SupplierCard,
++  fields: SupplierCardFields,
++): SupplierCardFields {
++  if (fields.name === undefined || !isPastUnclearName(existing, fields.name)) return fields;
++  const { name: _past, ...rest } = fields;
++  return rest;
++}
++
++/** Сотрудник явно назвал в правке то же название, что помечено: это подтверждение. */
++export function confirmsUnclearName(card: SupplierCard, fields: SupplierCardFields): boolean {
++  if (fields.name === undefined || !hasUnclearName(card)) return false;
++  return hasUnclearName({ name: fields.name, unclearName: card.unclearName });
++}
++
++/**
+  * Наложить поля на существующую карточку: переданные заменяют прежние значения, контакты
+  * дополняются, списки объединяются (с удалением по `remove*`), заметка добавляется.
+  * Остальное не меняется. `updatedBy`/`updatedAt` ставит вызывающий через контекст.

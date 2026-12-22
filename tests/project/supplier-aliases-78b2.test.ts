@@ -30,7 +30,11 @@ describe('общее слово вне скобок', () => {
   test('createAutoSupplierCard не возвращает чужую карточку по общему слову', async () => {
     const repo = new MemorySupplierRepository();
     await repo.upsert({ id: 's1', name: 'Типография (5050.ru)' });
-    const result = await createAutoSupplierCard(repo, { name: 'Типография' }, CONTEXT);
+    const result = await createAutoSupplierCard(
+      repo,
+      { nameOrigin: 'document', name: 'Типография' },
+      CONTEXT,
+    );
     expect(result.created).toBe(true);
     expect(result.card.id).not.toBe('s1');
   });
@@ -40,7 +44,11 @@ describe('общее слово вне скобок', () => {
     expect(supplierNameAliases('Вельторн (г. Омск)')).toContain('Вельторн');
     const repo = new MemorySupplierRepository();
     await repo.upsert({ id: 's1', name: 'Вельторн (Veltorn, Veltornsport)' });
-    const result = await createAutoSupplierCard(repo, { name: 'Вельторн' }, CONTEXT);
+    const result = await createAutoSupplierCard(
+      repo,
+      { nameOrigin: 'document', name: 'Вельторн' },
+      CONTEXT,
+    );
     expect(result.created).toBe(false);
     expect(result.card.id).toBe('s1');
   });

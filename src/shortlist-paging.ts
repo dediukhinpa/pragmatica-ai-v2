@@ -158,6 +158,11 @@ import {
   webFailureReason,
   type PagingSource,
 } from './shortlist-paging-source';
+import {
+  needsNameClarification,
+  withoutUnclearResults,
+  withoutUnclearRows,
+} from './agents/order-calc/suspicious-file-card';
 
 /**
  * «Ещё 10» (этап 8z): следующая страница шорт-листа без повторов.
@@ -492,7 +497,7 @@ async function loadStoredResults(deps: OrderCalcDeps, requestId: string): Promis
     const result = await loadSourceResult(deps, requestId, source);
     if (result !== null) results.push(result);
   }
-  return results;
+  return withoutUnclearResults(deps.suppliers, results);
 }
 
 /** Кандидат уже показан: по идентификатору строки либо по ключу идентичности. */
@@ -568,7 +573,9 @@ async function mergePool(work: Work, results: readonly SourceResult[]): Promise<
     results,
     new Set(),
   );
-  return mergeCandidates(refusals.strip(results), {
+  // Кэш состояния мог накопить карточки, помеченные позже.
+  const clear = await withoutUnclearResults(work.deps.suppliers, results);
+  return mergeCandidates(refusals.strip(clear), {
     limit: work.count,
     locations: work.locations,
     screen: refusals.screen,
@@ -666,8 +673,12 @@ async function matchesBaseCard(work: Work, candidate: SupplierCandidate): Promis
   try {
     // patch-178: сверка кодом, вопроса сотруднику здесь нет - похожие названия не ищутся.
     const match = await findCard(work.deps, candidate.name, { suggest: false });
-    const cards =
+    const all =
       match.kind === 'card' ? [match.card] : match.kind === 'ambiguous' ? match.cards : [];
+    const wanted = normalizeSupplierName(candidate.name);
+    const cards = all.filter(
+      (card) => !needsNameClarification(card) || normalizeSupplierName(card.name) === wanted,
+    );
     if (cards.length === 0) return false;
     const base = new SupplierIdentitySet();
     for (const card of cards) base.add(cardIdentity(card));
@@ -1190,7 +1201,11 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
     turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context): Promise<ShowMoreOutput> {
     await assertOrderOwner(deps, input.requestId, context);
-    const stored = await loadProposal(deps, input.requestId);
+    const saved = await loadProposal(deps, input.requestId);
+    const stored =
+      saved === null
+        ? null
+        : { ...saved, entries: await withoutUnclearRows(deps.suppliers, saved.entries) };
     if (stored === null) return refusal('no_shortlist', input.requestId, NO_SHORTLIST_MESSAGE);
     // Отказ записывается до показа и не зависит от того, нашлись ли новые: он общий с
     // saveIntakeRequest (`rejectByNumbers`), номера - строки последнего показанного списка.
@@ -1338,7 +1353,7 @@ export const showMoreSuppliers = defineTool<ShowMoreInput, ShowMoreOutput, Order
       partial: page.length < input.count && !exhausted && !built.webLimited,
       pagesLimit,
       webLimited: built.webLimited,
-      cardsFile: isCardsFilePlanned(deps, context, next),
+      cardsFile: await isCardsFilePlanned(deps, context, next),
       ...(single === undefined ? {} : { exhaustedText: sourceExhaustedNote(single) }),
     };
     const previousChoice = await loadChoiceConfirmation(deps.state, input.requestId);

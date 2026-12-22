@@ -1,0 +1,39 @@
+--- src/application/agents/shared/supplier-name-index.ts
++++ src/application/agents/shared/supplier-name-index.ts
+@@ -151,14 +151,33 @@
+ /**
+  * Построить индекс названий. Название из одного слова ищется по основе с допустимым окончанием
+  * (до `SUPPLIER_NAME_ENDING_MAX_CHARS` знаков), из нескольких слов - по точным словам в любом
+- * порядке в пределах окна. Короткие и общие названия в индекс не входят.
++ * порядке в пределах окна. Короткие и общие названия в индекс не входят. Прежнее название
++ * переименованной карточки (`unclearName`) ищется, только если настоящих названий не нашлось.
+  */
+ export function buildSupplierNameIndex(suppliers: readonly Supplier[]): SupplierNameIndex {
++  const current = indexNames(suppliers.map((supplier) => ({ supplier, name: supplier.name })));
++  const past = indexNames(
++    suppliers.flatMap((supplier) =>
++      supplier.unclearName === undefined ? [] : [{ supplier, name: supplier.unclearName }],
++    ),
++  );
++  return {
++    size: current.size,
++    find(text: string): readonly Supplier[] {
++      const found = current.find(text);
++      return found.length > 0 ? found : past.find(text);
++    },
++  };
++}
++
++function indexNames(
++  names: readonly { supplier: Supplier; name: string }[],
++): SupplierNameIndex {
+   const single = new Map<string, NameEntry[]>();
+   const multi = new Map<string, NameEntry[]>();
+   let size = 0;
+-  for (const supplier of suppliers) {
+-    const words = nameTokens(supplier.name);
++  for (const { supplier, name } of names) {
++    const words = nameTokens(name);
+     if (words.length === 0 || !isSearchable(words)) continue;
+     const [first] = words;
+     if (first === undefined) continue;

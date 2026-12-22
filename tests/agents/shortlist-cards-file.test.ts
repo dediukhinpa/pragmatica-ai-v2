@@ -300,7 +300,7 @@ describe('белый список полей', () => {
     expect(SHORTLIST_CARD_FIELDS.map((field) => field.title)).toEqual([
       'Поставщик', 'Тип', 'ИНН', 'КПП', 'ОГРН',
       'Юридический адрес', 'Год основания', 'Юридические лица', 'Сайт', 'Логотип',
-      'Офисы, склады, производства', 'Товарные группы',
+      'Офисы, склады, производства', 'Виды товарных групп работы / производства',
       'Контрактная продукция и нанесение', 'Технологии', 'Виды персонализации',
       'Технические требования', 'Презентации', 'Портфолио', 'Портфолио заказов в Прагматике',
       'Система ценообразования', 'Срок', 'Оплата', 'Комментарии по оплате',
@@ -472,100 +472,36 @@ describe('право на файл', () => {
     expect(files().at(-1)).not.toContain('БезКонтакта');
   });
 
-  test('колонки «Источник» и «Дополнительные сведения» - по supplierId строки', () => {
-    const entry = {
-      supplierId: 'ext-a',
-      name: 'Строка Списка',
-      sources: ['web' as const],
-      references: [],
-      score: 0,
-    };
+  test('колонки «Источник» и «Дополнительные сведения» - по id карточки', async () => {
+    const card = (await deps.suppliers.getCard('s1')) as SupplierCard;
     const [cardsOut] = buildShortlistFileSheets(
-      [{ kind: 'list', entry, inBase: false }],
-      new Map([['ext-a', 'Телефон с сайта: +7 900 000-00-02']]),
+      [card],
+      new Map([['s1', 'Телефон с сайта: +7 900 000-00-02']]),
     );
     const columns = cardsOut?.columns ?? [];
     expect(columns.slice(-2)).toEqual([FILE_SOURCE_COLUMN, FILE_EXTRA_COLUMN]);
     const [row] = cardsOut?.rows ?? [];
     expect(row?.at(-1)).toBe('Телефон с сайта: +7 900 000-00-02');
-    expect(row?.at(-2)).toBe('нет в базе поставщиков; источник: веб');
-    expect(row?.[0]).toBe('Строка Списка');
+    expect(row?.at(-2)).toBe('база поставщиков');
   });
 
-  test('интернет-кандидат: строка списка с источником, карточку по его id не читаем', async () => {
+  test('в файле только поставщики из базы: интернет, Telegram и без карточки - нет', async () => {
     await show(turn('op-1'));
     const proposal = (await loadProposal(deps, REQUEST_ID)) as ShortlistProposal;
-    const [first] = proposal.entries;
-    if (first === undefined) throw new Error('список пуст');
-    const name = 'Кандидат из интернета';
-    await deps.suppliers.saveCard({
-      id: 'ext-1',
-      name,
-      status: 'new',
-      legalAddress: 'Адрес из чужой карточки',
-      contacts: [],
-      supplies: { categories: [], brands: [], regions: [] },
-      terms: {},
-      notes: [],
-    });
-    const web = { ...first, supplierId: 'ext-1', name, sources: ['web' as const] };
-    const next = { ...proposal, entries: [...proposal.entries, web] };
+    const bare = { references: [], score: 0, sources: ['web' as const] };
+    const outside = [
+      { ...bare, supplierId: 'ext-web', name: 'Сувениры Онлайн' },
+      { ...bare, supplierId: 'ext-tg', name: 'Канальный Поставщик' },
+      { ...bare, supplierId: 's9', name: 'Удалённая Карточка' },
+    ];
+    const next = { ...proposal, entries: [...proposal.entries, ...outside] };
     await saveProposal(deps, next);
     expect(await grantShortlistCards(deps, turn('op-2'), next)).toBe(true);
-    expect((await resend(turn('op-3'))).suppliers).toBe(3);
-    expect(files().at(-1)).toContain(name);
-    expect(files().at(-1)).toContain('нет в базе поставщиков; источник: веб');
-    expect(files().at(-1)).not.toContain('Адрес из чужой карточки');
-  });
-
-  test('в файле все поставщики списка по порядку: база, интернет, Telegram', async () => {
-    await show(turn('op-1'));
-    const proposal = (await loadProposal(deps, REQUEST_ID)) as ShortlistProposal;
-    const [first] = proposal.entries;
-    if (first === undefined) throw new Error('список пуст');
-    const bare = { references: [], score: 0, sources: [] };
-    const web = {
-      ...bare,
-      supplierId: 'ext-web',
-      name: 'Сувениры Онлайн',
-      sources: ['web' as const],
-      references: ['https://suveniry-online.example/'],
-      city: 'Тверь',
-      contacts: 'Пётр, +7 900 000-00-01',
-      email: 'sales@suveniry-online.example',
-    };
-    const channel = {
-      ...bare,
-      supplierId: 'ext-tg',
-      name: 'Канальный Поставщик',
-      sources: ['telegram' as const],
-      leadTime: '10 дней',
-    };
-    const lost = {
-      ...bare,
-      supplierId: 's9',
-      name: 'Удалённая Карточка',
-      sources: ['knowledge' as const],
-    };
-    const next = { ...proposal, entries: [...proposal.entries, web, channel, lost] };
-    await saveProposal(deps, next);
-    expect(await grantShortlistCards(deps, turn('op-2'), next)).toBe(true);
-    expect((await resend(turn('op-3'))).suppliers).toBe(next.entries.length);
+    expect((await resend(turn('op-3'))).suppliers).toBe(proposal.entries.length);
     const file = files().at(-1) ?? '';
-    for (const entry of next.entries) expect(file).toContain(entry.name);
-    expect(file).toContain('база поставщиков');
-    expect(file).toContain('https://suveniry-online.example/');
-    expect(file).toContain('Пётр, +7 900 000-00-01');
-    expect(file).toContain('sales@suveniry-online.example');
-    expect(file).toContain('нет в базе поставщиков; источник: из Telegram-канала');
-    expect(file).toContain('10 дней');
-    expect(file).toContain('карточка в базе не найдена; источник: база знаний');
-    // Порядок строк - порядок списка.
-    const at = next.entries.map((entry) => file.indexOf(entry.name));
-    expect([...at].sort((a, b) => a - b)).toEqual(at);
-    const [record] = (await audit.list()).filter((item) => item.details.includes('ext-web'));
-    expect(record?.details).toContain(`rows=${next.entries.length}`);
-    expect(JSON.stringify(await audit.list())).not.toMatch(/Сувениры|Пётр/u);
+    for (const entry of proposal.entries) expect(file).toContain(entry.name);
+    for (const entry of outside) expect(file).not.toContain(entry.name);
+    expect(JSON.stringify(await audit.list())).not.toMatch(/ext-web|Сувениры/u);
   });
 
   test('сбой чтения состояния или карточек - отказ, файла нет', async () => {

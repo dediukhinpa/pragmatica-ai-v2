@@ -1,0 +1,11 @@
+--- src/application/agents/suppliers/card-request.ts
++++ src/application/agents/suppliers/card-request.ts
+@@ -106,6 +106,8 @@
+   baseUpdatedAt: z.string().min(1).optional(),
+   duplicateIds: z.array(z.string()),
+   fields: supplierCardFieldsSchema.optional(),
++  /** Пакет 86: название новой карточки взято из имени файла - сохранить с пометкой. */
++  unclearName: z.literal(true).optional(),
+   noteText: z.string().optional(),
+   /** Только для `pair_note`: вид личной записи (предпочтение или заметка). */
+   pairNoteKind: z.enum(PAIR_NOTE_KINDS).optional(),

@@ -12,6 +12,7 @@ import {
 } from './kit/domain/shortlist';
 import type { SupplierCard } from './kit/domain/supplier-card';
 import { isPortalHost } from './kit/domain/supplier-registry';
+import { needsNameClarification } from './agents/order-calc/suspicious-file-card';
 
 /**
  * Строка Telegram-канала и карточка базы. Поиск по базе берёт карточки по товару, и поставщик
@@ -131,7 +132,8 @@ async function cardsNamed(
     if (last === undefined) break;
     after = last.id;
   }
-  return ids.length === 0 ? [] : deps.suppliers.getCards(ids);
+  const cards = ids.length === 0 ? [] : await deps.suppliers.getCards(ids);
+  return cards.filter((card) => !needsNameClarification(card));
 }
 
 /**
@@ -195,7 +197,9 @@ export async function channelCardCandidates(
   const ids = [...idsOf(results, 'telegram')].filter((id) => !inBase.has(id));
   if (ids.length === 0) return [];
   try {
-    const cards = await deps.suppliers.getCards(ids);
+    const cards = (await deps.suppliers.getCards(ids)).filter(
+      (card) => !needsNameClarification(card),
+    );
     const ratings = await rateSupplierCards(deps, cards);
     return await Promise.all(
       cards.map(async (card) => {
@@ -287,6 +291,8 @@ export async function webSiteCards(
       for (const card of await deps.suppliers.getCards(page.map((item) => item.id))) {
         const domain = ownSiteDomain(card.website, true);
         if (domain === undefined || !wanted.has(domain)) continue;
+        // Помеченная карточка не присоединяет к себе находку и не прячет её.
+        if (needsNameClarification(card)) continue;
         byDomain.set(domain, [...(byDomain.get(domain) ?? []), card]);
       }
       after = last.id;

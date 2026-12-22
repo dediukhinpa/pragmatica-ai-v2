@@ -2,6 +2,16 @@ import { z } from 'zod';
 import { POSITION_POOL_MAX, SEMANTIC_RRF_K } from '../../domain/semantic-suppliers';
 import type { SemanticSupplierHit } from '../../ports/repositories.owned';
 
+/** Вид названия для сравнения с пометкой - как `hasUnclearName` домена. */
+const nameKeySql = (column: string): string =>
+  `replace(lower(btrim(regexp_replace(${column}, '\\s+', ' ', 'g'))), 'ё', 'е')`;
+
+/** Условие «пометка `unclear_name` действует» для строки `suppliers` с псевдонимом `alias`. */
+export function unclearNameSql(alias: string): string {
+  const mark = `${alias}.unclear_name`;
+  return `(${mark} IS NOT NULL AND ${nameKeySql(`${alias}.name`)} = ${nameKeySql(mark)})`;
+}
+
 /**
  * Смысловой поиск карточек (.84, Q3): заметки карточек в базе знаний (`knowledge_chunks`,
  * `document_id` вида `supplier-note:<id>`, `scope` = id поставщика) и категории карточки.
@@ -27,9 +37,13 @@ export const SEMANTIC_SUPPLIERS_SQL = `WITH q AS (
          ELSE to_tsquery('russian', replace(plainto_tsquery('russian', $1::text)::text,
                                             '&', '|')) END AS tsq
 ),
+hidden AS MATERIALIZED (
+  SELECT h.id FROM suppliers h WHERE ${unclearNameSql('h')}
+),
 notes AS MATERIALIZED (
   SELECT scope, fts, embedding FROM knowledge_chunks
   WHERE document_id LIKE 'supplier-note:%' AND scope IS NOT NULL
+    AND scope NOT IN (SELECT id FROM hidden)
 ),
 fts_hits AS (
   SELECT scope, row_number() OVER (ORDER BY r DESC, scope) AS rnk FROM (
@@ -48,6 +62,7 @@ cat_hits AS (
     SELECT s.id, ts_rank_cd(to_tsvector('russian', array_to_string(s.categories, ' ')), q.tsq) AS r
     FROM suppliers s, q
     WHERE q.tsq IS NOT NULL
+      AND s.id NOT IN (SELECT id FROM hidden)
       AND to_tsvector('russian', array_to_string(s.categories, ' ')) @@ q.tsq) x
   ORDER BY rnk LIMIT $3::int
 ),
@@ -67,7 +82,7 @@ top AS (
 region_terms AS (SELECT jsonb_array_elements_text($5::jsonb) AS pattern),
 region_all AS (
   SELECT s.id AS scope FROM suppliers s
-  WHERE EXISTS (SELECT 1 FROM region_terms) AND (
+  WHERE EXISTS (SELECT 1 FROM region_terms) AND s.id NOT IN (SELECT id FROM hidden) AND (
     EXISTS (SELECT 1 FROM unnest(s.regions) v
             WHERE replace(lower(v), 'ё', 'е') LIKE ANY (SELECT pattern FROM region_terms))
     OR replace(lower(coalesce(s.production_city, '')), 'ё', 'е')

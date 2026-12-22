@@ -1,0 +1,10 @@
+--- src/application/agents/suppliers/supplier-lookup-offer.ts
++++ src/application/agents/suppliers/supplier-lookup-offer.ts
+@@ -285,6 +285,7 @@
+     deps.suppliers,
+     {
+       name: offer.name,
++      nameOrigin: 'employee',
+       inn: input.inn,
+       phone: input.phone,
+       email: input.email,

@@ -10,3 +10,4 @@ app/029_supplier_web_marks
 app/030_supplier_bitrix_company_id
 app/031_disk_file_links
 app/032_price_items_source_state
+app/033_supplier_unclear_name

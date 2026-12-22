@@ -15,6 +15,7 @@ import {
   type SupplierCard,
   type SupplierCardParts,
   type SupplierNote,
+  hasUnclearName,
 } from '../../domain/supplier-card';
 import { DomainError } from '@business-ai/core';
 import { normalizeSku, priceItemKey } from '../../domain/price-diff';
@@ -62,6 +63,7 @@ import {
   SEMANTIC_MIN_COSINE,
   fuseRanked,
 } from '../../domain/semantic-suppliers';
+import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
 
 /** Запись поставщика в памяти: столбцы `suppliers` и части карточки рядом, как в БД. */
 interface SupplierRecord {
@@ -158,9 +160,9 @@ export class MemorySupplierRepository implements SupplierRepository {
       }
     }
     const words = semanticStems(query);
-    const records = [...this.items.values()].sort(
-      (a, b) => compareText(a.supplier.id, b.supplier.id),
-    );
+    const records = [...this.items.values()]
+      .filter((record) => !hasUnclearName(record.supplier))
+      .sort((a, b) => compareText(a.supplier.id, b.supplier.id));
     const byVector: Array<{ id: string; sim: number }> = [];
     const byWords: Array<{ id: string; hits: number }> = [];
     const byCategory: Array<{ id: string; hits: number }> = [];
@@ -216,8 +218,10 @@ export class MemorySupplierRepository implements SupplierRepository {
 
   async upsert(input: Supplier): Promise<void> {
     // Те же правила записи реквизитов, что в Postgres-адаптере.
-    const prepared = prepareSupplierForWrite(input);
+    const { unclearName: _ignored, ...prepared } = prepareSupplierForWrite(input);
     const existing = this.items.get(prepared.id);
+    // Как в базе: upsert столбец пометки не пишет, прежнее значение остаётся.
+    const mark = existing?.supplier.unclearName;
     if (existing === undefined) {
       this.items.set(prepared.id, { supplier: prepared, parts: emptyParts(this.now()) });
       return;
@@ -241,7 +245,10 @@ export class MemorySupplierRepository implements SupplierRepository {
         ...(primary.fullName === undefined ? {} : { contactName: primary.fullName }),
       };
     }
-    this.items.set(prepared.id, { supplier, parts });
+    this.items.set(prepared.id, {
+      supplier: { ...supplier, ...(mark === undefined ? {} : { unclearName: mark }) },
+      parts,
+    });
   }
 
   async get(id: string): Promise<Supplier | null> {
@@ -353,9 +360,23 @@ export class MemorySupplierRepository implements SupplierRepository {
         ? {}
         : { bitrixCompanyId: card.bitrixCompanyId ?? existing?.parts.bitrixCompanyId }),
     };
-    const record = { supplier, parts: cloneParts(parts) };
+    // Пометка: новая запись берёт её из карточки, обновление не трогает.
+    const { unclearName: given, ...rest } = supplier;
+    const mark = existing === undefined ? given : existing.supplier.unclearName;
+    const stored =
+      options.nameConfirmed === true || mark === undefined
+        ? rest
+        : { ...rest, unclearName: mark };
+    const record = { supplier: stored, parts: cloneParts(parts) };
     this.items.set(card.id, record);
     return this.cardOf(record);
+  }
+
+  async unclearNameIds(ids: readonly string[]): Promise<string[]> {
+    return [...new Set(ids)].filter((id) => {
+      const found = this.items.get(id);
+      return found !== undefined && hasUnclearName(found.supplier);
+    });
   }
 
   async searchCards(query: SupplierCardQuery): Promise<SupplierCard[]> {
@@ -372,6 +393,7 @@ export class MemorySupplierRepository implements SupplierRepository {
       .filter((record) => {
         const { supplier, parts } = record;
         const byWord = query.wordStart === true;
+        if (query.excludeUnclear === true && hasUnclearName(supplier)) return false;
         if (name !== '') {
           const nameFits = byWord
             ? wordStartMatches(name, supplier.name)
@@ -405,6 +427,7 @@ export class MemorySupplierRepository implements SupplierRepository {
   async findDuplicates(candidate: DuplicateCandidate): Promise<DuplicateMatch[]> {
     const wanted = findDuplicateKeys(candidate);
     const matches: DuplicateMatch[] = [];
+    const past: { supplierId: string; name: string }[] = [];
     for (const [id, record] of this.items) {
       if (id === candidate.id) continue;
       const card = this.cardOf(record);
@@ -412,8 +435,9 @@ export class MemorySupplierRepository implements SupplierRepository {
       const reasons = duplicateReasons(wanted, keys);
       const [reason] = reasons;
       if (reason !== undefined) matches.push({ supplierId: id, name: card.name, reason, reasons });
+      if (matchesPastName(wanted, card)) past.push({ supplierId: id, name: card.name });
     }
-    return sortDuplicates(matches);
+    return sortDuplicates(withPastNameMatches(matches, past));
   }
 
   async addNote(supplierId: string, input: SupplierNote): Promise<void> {

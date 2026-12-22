@@ -76,6 +76,10 @@ import {
   type PlaceEvidence,
   type PlaceVerdict,
 } from './supplier-place';
+import {
+  needsNameClarification,
+  unclearSupplierIds,
+} from './agents/order-calc/suspicious-file-card';
 
 /**
  * Пополнение базы поставщиков (этап 8z, раздел B): отдельный сценарий БЕЗ шорт-листа и без
@@ -414,11 +418,18 @@ export async function loadBaseIdentity(
     const byId = new Map(cards.map((card) => [card.id, card]));
     for (const supplier of suppliers) {
       const card = byId.get(supplier.id);
-      known.add({
-        name: supplier.name,
-        inn: supplier.inn,
-        extraUrls: card === undefined ? [] : cardDomains(card),
-      });
+      // Пакет 86: помеченная карточка известна только по своему названию - по ИНН и сайту она
+      // не должна прятать настоящего поставщика с другим названием (сама она не показывается).
+      const unclear = card !== undefined && needsNameClarification(card);
+      known.add(
+        unclear
+          ? { name: supplier.name }
+          : {
+              name: supplier.name,
+              inn: supplier.inn,
+              extraUrls: card === undefined ? [] : cardDomains(card),
+            },
+      );
     }
     const last = suppliers[suppliers.length - 1];
     if (last === undefined || suppliers.length < BASE_SCAN_PAGE_SIZE) return known;
@@ -505,7 +516,12 @@ async function isKnownToBase(
     ...(probe.inn === undefined ? {} : { inn: probe.inn }),
     contacts: (probe.emails ?? []).map((email) => ({ email })),
   });
-  return duplicates.length > 0;
+  const byOther = duplicates.filter((match) => !match.reasons.includes('name'));
+  const hidden = await unclearSupplierIds(
+    round.deps.suppliers,
+    byOther.map((match) => match.supplierId),
+  );
+  return duplicates.some((match) => !hidden.has(match.supplierId));
 }
 
 /** Прочитать страницы сайта кандидата: пусто, если читатель не настроен или чтение не вышло. */

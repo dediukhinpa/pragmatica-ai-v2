@@ -20,8 +20,6 @@ import { loadProposal, saveProposal } from '../../src/agents/order-calc/state';
 import type { ShortlistEntry, ShortlistProposal } from '../../src/kit/domain/shortlist';
 import type { SupplierCard } from '../../src/kit/domain/supplier-card';
 import {
-  CARD_EXTERNAL_TEXT,
-  CARD_MISSING_TEXT,
   CARD_PRESENT_TEXT,
   DOSSIER_CONTACTS_SHEET,
   SUPPLIER_DOSSIER_AUDIT_ACTION,
@@ -162,7 +160,7 @@ describe('досье по показанному списку', () => {
     const forModel = JSON.stringify([out, notes]);
     for (const value of VALUES) expect(forModel).not.toContain(value);
     expect(notes).toHaveLength(1);
-    expect(notes[0]).toContain('с карточкой в базе 2');
+    expect(notes[0]).toContain('из нашей базы: 2');
     const own = (await audit.list()).filter(
       (item) => item.action === SUPPLIER_DOSSIER_AUDIT_ACTION,
     );
@@ -283,14 +281,10 @@ const entry = (supplierId: string, name: string): ShortlistEntry =>
 describe('листы досье', () => {
   const entries = [entry('s1', 'Первый'), entry('ext-web-1', 'Веб'), entry('s9', 'Пропал')];
 
-  test('«Состав»: каждая строка списка и что с карточкой', () => {
+  test('«Состав»: только строки с карточкой, номера как в списке', () => {
     const cards = new Map([['s1', { id: 's1', name: 'Первый' } as SupplierCard]]);
-    const sheet = buildCompositionSheet(entries, cards);
-    expect(sheet.rows.map((row) => row[3])).toEqual([
-      CARD_PRESENT_TEXT,
-      CARD_EXTERNAL_TEXT,
-      CARD_MISSING_TEXT,
-    ]);
+    const sheet = buildCompositionSheet([...entries].reverse(), cards);
+    expect(sheet.rows).toEqual([[3, 'Первый', 's1', CARD_PRESENT_TEXT]]);
   });
 
   test('«Из интернета»: место под каждого поставщика, чужие и пустые строки - нет', () => {
@@ -408,11 +402,10 @@ describe('другая категория и другая формулировк
     expect(plan?.arguments).toEqual({ requestId: REQUEST_ID });
     const out = await send(turn('op-other-2'));
     expect(out.cards).toBe(2);
-    expect(out.suppliers).toBe(3);
+    expect(out.suppliers).toBe(2);
     const file = dossiers().at(-1) ?? '';
-    for (const text of ['Сотрудник ПосудаТест', 'c2@cups.test', 'Кружки-веб', CARD_EXTERNAL_TEXT]) {
-      expect(file).toContain(text);
-    }
+    for (const text of ['Сотрудник ПосудаТест', 'c2@cups.test']) expect(file).toContain(text);
+    expect(file).not.toContain('Кружки-веб');
   });
 });
 

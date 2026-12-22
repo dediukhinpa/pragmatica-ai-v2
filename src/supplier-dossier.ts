@@ -20,7 +20,6 @@ import type { ShortlistEntry, ShortlistProposal } from './kit/domain/shortlist';
 import type { SupplierCard } from './kit/domain/supplier-card';
 import { FILE_MAX_BYTES } from './agents/shared/create-file.owned';
 import {
-  EXTERNAL_SUPPLIER_PREFIX,
   SUMMARY_FILE_FORMAT,
   type OrderCalcDeps,
 } from './agents/order-calc/deps';
@@ -32,6 +31,7 @@ import {
   SHORTLIST_CONTACT_FIELDS,
   buildShortlistCardsSheet,
   contactsByRole,
+  fileCardsOf,
 } from './agents/order-calc/shortlist-cards-file';
 import {
   FILE_NAME_FORBIDDEN,
@@ -48,9 +48,10 @@ import { loadProposal } from './agents/order-calc/state';
  *
  * Теперь модель передаёт только заявку. Код берёт поставщиков шорт-листа, показанного этому
  * сотруднику в этом треде (право файла карточек, `grantShortlistCards`), читает карточки по id и
- * отправляет файл сам. Модели возвращаются только числа, значений нет.
+ * отправляет файл сам. Модели возвращаются только числа, значений нет. На всех листах - только
+ * поставщики из нашей базы (R9, `fileCardsOf`); номера строк - как в показанном списке.
  *
- * Листы: «Состав» (все поставщики показанного списка и есть ли карточка), «Карточки» (реквизиты,
+ * Листы: «Состав» (поставщики списка из базы), «Карточки» (реквизиты,
  * сайт, условия - белый список файла карточек), «Контакты» (все люди: ФИО полностью, телефон,
  * почта, мессенджер, источник), «Шорт-лист» (цены и сроки, как в показанном списке), «Из
  * интернета» (недостающее, с адресом страницы; порт `supplierListFill`).
@@ -75,8 +76,6 @@ const FILE_PREFIX = 'Досье_';
 const MODULE_NAME = 'карточки поставщиков';
 
 export const CARD_PRESENT_TEXT = 'есть в базе';
-export const CARD_EXTERNAL_TEXT = 'нет: кандидат из интернета';
-export const CARD_MISSING_TEXT = 'не прочитана: карточки с этим кодом в базе нет';
 /** Строка «Из интернета», пока дозаполнение не подключено или по поставщику ничего нет. */
 export const WEB_NOT_COLLECTED_TEXT = 'не собиралось';
 export const WEB_NOT_FOUND_TEXT = 'не найдено';
@@ -89,6 +88,8 @@ export const EXPIRED_TEXT =
 export const REBUILT_TEXT =
   'Шорт-лист пересобран после показа. Досье не создано; сначала покажите новый список.';
 const TOO_LARGE_TEXT = 'Файл досье больше допустимого размера и не создан.';
+export const DOSSIER_NO_BASE_TEXT =
+  'В показанном списке нет поставщиков из нашей базы. Досье не создано.';
 
 /** Строки дозаполнения по `supplierId` (порт `supplierListFill`, `supplier-list-fill.ts`). */
 export type DossierWebLines = ReadonlyMap<string, readonly string[]>;
@@ -103,15 +104,19 @@ const grantSchema = z.object({
   expiresAt: z.string(),
 });
 
-const isCardId = (id: string): boolean => !id.startsWith(EXTERNAL_SUPPLIER_PREFIX);
+/** Показанный список и id поставщиков, по которым у сотрудника есть право. */
+interface ShownList {
+  proposal: ShortlistProposal;
+  granted: readonly string[];
+}
 
-/** Показанный этому сотруднику список (только показанные строки); иначе отказ с причиной. */
+/** Показанный этому сотруднику список; иначе отказ с причиной. */
 async function shownProposal(
   deps: OrderCalcDeps,
   requestId: string,
   context: ToolContext,
   userId: string,
-): Promise<ShortlistProposal> {
+): Promise<ShownList> {
   const grant = await readState(
     deps.state,
     SHORTLIST_CARDS_NAMESPACE,
@@ -134,26 +139,18 @@ async function shownProposal(
     throw new DomainError('conflict', REBUILT_TEXT);
   }
   // Поставщики базы - только показанные (право пишет каждая показанная страница списка).
-  const granted = new Set(grant.supplierIds);
-  const entries = proposal.entries.filter(
-    (entry) => !isCardId(entry.supplierId) || granted.has(entry.supplierId),
-  );
-  return { ...proposal, entries };
+  return { proposal, granted: grant.supplierIds };
 }
 
-/** Лист «Состав»: каждый поставщик показанного списка - строка, карточка есть или почему нет. */
+/** Лист «Состав»: поставщики файла с номерами показанного списка. */
 export function buildCompositionSheet(
   entries: readonly ShortlistEntry[],
   cards: ReadonlyMap<string, SupplierCard>,
 ): TableSheet {
-  const rows: TableCell[][] = entries.map((entry, index) => {
+  const rows: TableCell[][] = entries.flatMap((entry, index) => {
     const card = cards.get(entry.supplierId);
-    const status = !isCardId(entry.supplierId)
-      ? CARD_EXTERNAL_TEXT
-      : card === undefined
-        ? CARD_MISSING_TEXT
-        : CARD_PRESENT_TEXT;
-    return [index + 1, textCell(card?.name ?? entry.name), entry.supplierId, status];
+    if (card === undefined) return [];
+    return [[index + 1, textCell(card.name), entry.supplierId, CARD_PRESENT_TEXT]];
   });
   return {
     name: DOSSIER_COMPOSITION_SHEET,
@@ -208,7 +205,10 @@ export function buildWebSheet(
   };
 }
 
-/** Все листы досье. Чистая функция: данные уже прочитаны. */
+/**
+ * Все листы досье. Чистая функция: данные уже прочитаны. `cards` задают состав файла: строк
+ * списка без карточки нет ни на одном листе.
+ */
 export function buildDossierSheets(input: {
   proposal: ShortlistProposal;
   label: string | null;
@@ -217,12 +217,13 @@ export function buildDossierSheets(input: {
 }): TableSheet[] {
   const { proposal, cards } = input;
   const byId = new Map(cards.map((card) => [card.id, card]));
+  const inFile = (entry: ShortlistEntry): boolean => byId.has(entry.supplierId);
   return [
     buildCompositionSheet(proposal.entries, byId),
     buildShortlistCardsSheet(cards),
     buildDossierContactsSheet(cards),
-    ...buildShortlistSheets(proposal, input.label ?? undefined),
-    buildWebSheet(proposal.entries, input.web),
+    ...buildShortlistSheets(proposal, input.label ?? undefined, inFile),
+    buildWebSheet(proposal.entries.filter(inFile), input.web),
   ];
 }
 
@@ -302,11 +303,8 @@ async function sendWriteSummary(
 }
 
 /** Текст хода для истории: что отправлено, без значений. */
-export function dossierNote(suppliers: number, cards: number): string {
-  return (
-    `Отправила файлом досье по показанному списку: поставщиков ${suppliers}, ` +
-    `с карточкой в базе ${cards}.`
-  );
+export function dossierNote(suppliers: number): string {
+  return `Отправила файлом досье по поставщикам списка из нашей базы: ${suppliers}.`;
 }
 
 const inputSchema = z.object({ requestId: z.string().trim().min(1).max(100) });
@@ -329,7 +327,8 @@ export const sendSupplierDossier = defineTool<
 >({
   name: SUPPLIER_DOSSIER_TOOL,
   description:
-    'Прислать сотруднику файлом досье на всех поставщиков показанного ему шорт-листа по заявке ' +
+    'Прислать сотруднику файлом досье на поставщиков из нашей базы в показанном ему шорт-листе ' +
+    '(найденных в интернете и в Telegram-канале и не заведённых в базу в нём нет) по заявке ' +
     'requestId: реквизиты, сайт, условия, цены, контакты всех людей, недостающее из ' +
     'интернета. Файл собирает и отправляет система; поставщиков называть не нужно, значений ' +
     'в ответе нет. Сами досье (createFile, текстом) не составляйте.',
@@ -349,18 +348,17 @@ export const sendSupplierDossier = defineTool<
     const { requestId } = input;
     let ids: string[] = [];
     try {
-      const proposal = await shownProposal(deps, requestId, context, userId);
-      const wanted = [...new Set(proposal.entries.map((entry) => entry.supplierId))].filter(
-        isCardId,
-      );
+      const { proposal, granted } = await shownProposal(deps, requestId, context, userId);
+      const allowed = new Set(granted);
+      const listed = proposal.entries.map((entry) => entry.supplierId);
+      const wanted = listed.filter((id) => allowed.has(id));
+      const inBase = new Set((await fileCardsOf(deps.suppliers, wanted)).map((card) => card.id));
+      const entries = proposal.entries.filter((entry) => inBase.has(entry.supplierId));
+      if (entries.length === 0) throw new DomainError('not_found', DOSSIER_NO_BASE_TEXT);
       // patch-172: сначала дозаполнение (оно пишет в пустые поля карточек), затем карточки -
       // в файле они уже с записанным и его пометками.
-      const web = await collectWeb(deps, context, requestId, proposal.entries);
-      const cards = wanted.length === 0 ? [] : await deps.suppliers.getCards(wanted);
-      const byId = new Map(cards.map((card) => [card.id, card]));
-      // В файл - только карточки показанного списка и в его порядке: лишнее из репозитория
-      // сюда не попадает, потому что выборка идёт по id списка.
-      const ordered = wanted.flatMap((id) => byId.get(id) ?? []);
+      const web = await collectWeb(deps, context, requestId, entries);
+      const ordered = await fileCardsOf(deps.suppliers, [...inBase]);
       ids = ordered.map((card) => card.id);
       const label = await requestLabel(deps, requestId);
       const sheets = buildDossierSheets({ proposal, label, cards: ordered, web });
@@ -376,10 +374,10 @@ export const sendSupplierDossier = defineTool<
         { name: file.fileName, mimeType: file.mimeType, content: file.bytes },
         key,
       );
-      await sendWriteSummary(deps, context, requestId, proposal.entries, key);
-      const suppliers = proposal.entries.length;
+      await sendWriteSummary(deps, context, requestId, entries, key);
+      const suppliers = ordered.length;
       // В историю треда - запись об отправке без значений.
-      context.noteShown?.(dossierNote(suppliers, ordered.length));
+      context.noteShown?.(dossierNote(suppliers));
       await audit(deps, context, { requestId, ids, result: 'ok' });
       return {
         status: 'sent',
@@ -397,7 +395,7 @@ export const sendSupplierDossier = defineTool<
 
 /** Правило промпта: досье - только инструментом. */
 export const SUPPLIER_DOSSIER_PROMPT =
-  '\n\nДосье на поставщиков списка («досье», «всё по ним файлом»): вызови ' +
+  '\n\nДосье на поставщиков списка из нашей базы («досье», «всё по ним файлом»): вызови ' +
   `${SUPPLIER_DOSSIER_TOOL} с requestId заявки - файл соберёт и отправит система. Досье ` +
   'createFile и текстом не составляй: контакты в карточках для тебя замаскированы.';
 

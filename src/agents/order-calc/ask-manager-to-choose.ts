@@ -34,7 +34,8 @@ import {
   saveSimilarGroups,
   type OutsidePickMatch,
 } from './choice-confirmation';
-import { findCard } from './named-suppliers';
+import { clearMatch, findCard } from './named-suppliers';
+import { unclearNameText, withoutUnclearRows } from './suspicious-file-card';
 import {
   CARD_CREATE_DENIED_NOTE,
   cardCreateVerdict,
@@ -62,7 +63,7 @@ import {
   shortlistFileName,
 } from './shortlist-xlsx';
 import { markPhotoHintShown, photoHintLine } from './photo-hint';
-import { loadCompleteness, loadProposal } from './state';
+import { loadCompleteness, loadProposal, saveProposal } from './state';
 
 interface AskInput {
   requestId: string;
@@ -286,16 +287,21 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
   idempotencyPredecessor: async (_input, _deps, threadId, turnNumber) =>
     turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context) {
-    const proposal = await loadProposal(deps, input.requestId);
-    if (proposal === null) {
+    const stored = await loadProposal(deps, input.requestId);
+    if (stored === null) {
       throw new DomainError('not_found', `Шорт-лист заявки ${input.requestId} не собран.`);
     }
-    if (proposal.version !== input.version) {
+    if (stored.version !== input.version) {
       throw new DomainError(
         'conflict',
         'Шорт-лист пересобран после этого вызова: возьмите актуальный version из buildShortlist.',
       );
     }
+    // Пометка могла появиться после сборки. Список сохраняется без таких строк (версия та же):
+    // номера в выборе, отказах и файлах совпадают с показанными.
+    const entries = await withoutUnclearRows(deps.suppliers, stored.entries);
+    const proposal = { ...stored, entries };
+    if (entries.length !== stored.entries.length) await saveProposal(deps, proposal);
     // Менеджер, которого спросили в чате, ведёт заявку (первый владелец сохраняется).
     await recordWorkOwner(deps.state, workSubject.order(input.requestId), context);
     // Вопрос запоминаем кодом до отправки: по нему ответ сотрудника сопоставляется с этим
@@ -323,7 +329,7 @@ export const askManagerToChoose = defineTool<AskInput, { asked: boolean }, Order
       await missingOfRequest(deps, input.requestId),
       photoHint,
       isXlsxPlanned(deps),
-      isCardsFilePlanned(deps, context, proposal),
+      await isCardsFilePlanned(deps, context, proposal),
     );
     for (const [index, message] of parts.cards.entries()) {
       // У первого сообщения прежний ключ; у продолжений свой, чтобы повтор шага их не задвоил.
@@ -421,6 +427,7 @@ const PICK_STATUSES = [
   'unmatched',
   'ambiguous',
   'inactive',
+  'unclear_name',
   'card_missing',
   'declined',
   'unclear',
@@ -456,7 +463,8 @@ async function resolveOutsideShortlist(
   pick: string,
 ): Promise<OutsidePickMatch> {
   // Ссылка на сайт («https://66print.ru/...») ищется по имени домена, как поставщик.
-  const match = await findCard(deps, lookupNameOfPick(pick));
+  const match = clearMatch(await findCard(deps, lookupNameOfPick(pick)));
+  if (match.kind === 'unclear') return { kind: 'unclear', name: match.card.name };
   if (match.kind === 'none') return { kind: 'none' };
   if (match.kind === 'ambiguous') {
     const candidates = match.cards.map((card) => card.name);
@@ -639,6 +647,16 @@ export const recordManagerChoice = defineTool<ChoiceInput, ChoiceOutput, OrderCa
           ...(warnings.length === 0 ? {} : { warnings }),
         };
       case 'unmatched': {
+        if (outcome.unclear !== undefined) {
+          // Остальные непринятые пункты того же ответа тоже называются сотруднику.
+          return {
+            status: 'unclear_name',
+            note: outcome.unclear.map(unclearNameText).join('; '),
+            ...(outcome.picks.length > 0 ? { unmatched: outcome.picks } : {}),
+            ...(outcome.ambiguous.length > 0 ? { ambiguous: outcome.ambiguous } : {}),
+            ...(outcome.inactive.length > 0 ? { inactive: outcome.inactive } : {}),
+          };
+        }
         // Неоднозначное важнее неизвестного: сотруднику сначала нужно выбрать из кандидатов.
         const status =
           outcome.ambiguous.length > 0

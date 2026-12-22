@@ -1,0 +1,10 @@
+--- src/application/agents/suppliers/card-enrichment.ts
++++ src/application/agents/suppliers/card-enrichment.ts
+@@ -1112,6 +1112,7 @@
+     deps.suppliers,
+     {
+       name: fields.name ?? '',
++      nameOrigin: 'document',
+       inn: fields.inn,
+       website: fields.website,
+       city: fields.productionCity,

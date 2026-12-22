@@ -1,4 +1,5 @@
-import type { SupplierCard } from '../../kit/domain/supplier-card';
+import { hasUnclearName, type SupplierCard } from '../../kit/domain/supplier-card';
+import type { SupplierRepository } from '../../kit/ports/repositories.owned';
 
 /**
  * Подозрительная карточка поставщика, заведённая из файла (задача 207, бой 16.12: в шорт-лист
@@ -63,4 +64,74 @@ export function isSuspiciousFileCard(
   if (card.source !== 'file') return false;
   if (hasCompanyEvidence(card)) return false;
   return fileNameSigns(card.name).length > 0;
+}
+
+/**
+ * Название карточки надо уточнить (пакет 86): действующая пометка или прежний признак обрывка
+ * из файла. Такая карточка в подбор не идёт.
+ */
+export function needsNameClarification(
+  card: Parameters<typeof isSuspiciousFileCard>[0] & { unclearName?: string | undefined },
+): boolean {
+  return hasUnclearName(card) || isSuspiciousFileCard(card);
+}
+
+/** Пометка у карточки в ответах инструментов. */
+export const UNCLEAR_NAME_NOTE = 'название надо уточнить';
+
+/** Ответ сотруднику, назвавшему такого поставщика. */
+export function unclearNameText(name: string): string {
+  return (
+    `название карточки «${name}» надо уточнить: исправьте его, ` +
+    'и поставщик вернётся в подбор'
+  );
+}
+
+/** Что нужно от хранилища, чтобы отсеять помеченные карточки. */
+type MarkSource = Pick<SupplierRepository, 'getCards' | 'unclearNameIds'>;
+
+/**
+ * Id тех из названных поставщиков, у чьей карточки действует пометка. Обрывки из файлов
+ * (`isSuspiciousFileCard`) отсеиваются там, где карточка уже прочитана, до попадания в строки.
+ */
+export async function unclearSupplierIds(
+  suppliers: MarkSource,
+  ids: Iterable<string | undefined>,
+): Promise<Set<string>> {
+  const wanted = [...new Set(ids)].filter((id): id is string => id !== undefined);
+  if (wanted.length === 0) return new Set();
+  if (suppliers.unclearNameIds !== undefined) {
+    return new Set(await suppliers.unclearNameIds(wanted));
+  }
+  const cards = await suppliers.getCards(wanted);
+  return new Set(cards.filter(hasUnclearName).map((card) => card.id));
+}
+
+/** Строки любого источника без поставщиков, чьё название надо уточнить. */
+export async function withoutUnclearRows<T extends { supplierId?: string | undefined }>(
+  suppliers: MarkSource,
+  rows: readonly T[],
+): Promise<T[]> {
+  const hidden = await unclearSupplierIds(
+    suppliers,
+    rows.map((row) => row.supplierId),
+  );
+  return rows.filter((row) => row.supplierId === undefined || !hidden.has(row.supplierId));
+}
+
+/** То же для сохранённых результатов источников поиска. */
+export async function withoutUnclearResults<
+  R extends { candidates: Array<{ supplierId?: string | undefined }> },
+>(suppliers: MarkSource, results: readonly R[]): Promise<R[]> {
+  const hidden = await unclearSupplierIds(
+    suppliers,
+    results.flatMap((result) => result.candidates.map((candidate) => candidate.supplierId)),
+  );
+  if (hidden.size === 0) return [...results];
+  return results.map((result) => ({
+    ...result,
+    candidates: result.candidates.filter(
+      (candidate) => candidate.supplierId === undefined || !hidden.has(candidate.supplierId),
+    ),
+  }));
 }

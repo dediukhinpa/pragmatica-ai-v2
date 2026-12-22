@@ -1,0 +1,25 @@
+--- src/application/agents/shared/supplier-name-index.ts
++++ src/application/agents/shared/supplier-name-index.ts
+@@ -152,13 +152,19 @@
+  * Построить индекс названий. Название из одного слова ищется по основе с допустимым окончанием
+  * (до `SUPPLIER_NAME_ENDING_MAX_CHARS` знаков), из нескольких слов - по точным словам в любом
+  * порядке в пределах окна. Короткие и общие названия в индекс не входят. Прежнее название
+- * переименованной карточки (`unclearName`) ищется, только если настоящих названий не нашлось.
++ * переименованной карточки (`unclearName`) ищется только с `pastNames` (папки и имена файлов
++ * диска) и только если настоящих названий не нашлось: в письмах и репликах оно часто товар.
+  */
+-export function buildSupplierNameIndex(suppliers: readonly Supplier[]): SupplierNameIndex {
++export function buildSupplierNameIndex(
++  suppliers: readonly Supplier[],
++  options: { pastNames?: boolean } = {},
++): SupplierNameIndex {
+   const current = indexNames(suppliers.map((supplier) => ({ supplier, name: supplier.name })));
+   const past = indexNames(
+     suppliers.flatMap((supplier) =>
+-      supplier.unclearName === undefined ? [] : [{ supplier, name: supplier.unclearName }],
++      options.pastNames !== true || supplier.unclearName === undefined
++        ? []
++        : [{ supplier, name: supplier.unclearName }],
+     ),
+   );
+   return {

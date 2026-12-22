@@ -1,0 +1,28 @@
+--- src/domain/supplier-card.ts
++++ src/domain/supplier-card.ts
+@@ -590,6 +590,7 @@
+     name: card.name,
+     ...(email === undefined ? {} : { email }),
+     ...(contactName === undefined ? {} : { contactName }),
++    ...(card.unclearName === undefined ? {} : { unclearName: card.unclearName }),
+   };
+   for (const key of ['inn', ...OTHER_REQUISITES] as const) {
+     const value = card[key];
+@@ -639,6 +640,17 @@
+   return { ...rest, ...parts, contacts: legacy.map((contact) => ({ ...contact })) };
+ }
+ 
++/** Вид названия для сравнения с пометкой: пробелы, регистр, «ё» = «е». */
++function unclearNameKey(name: string): string {
++  return name.replace(/\s+/gu, ' ').trim().toLowerCase().replaceAll('ё', 'е');
++}
++
++/** Действует ли пометка «название надо уточнить»: название с момента пометки не меняли. */
++export function hasUnclearName(card: Pick<Supplier, 'name' | 'unclearName'>): boolean {
++  if (card.unclearName === undefined) return false;
++  return unclearNameKey(card.name) === unclearNameKey(card.unclearName);
++}
++
+ /** Основа идентификатора карточки: ИНН, а без него нормализованное название. */
+ export function supplierCardIdSeed(input: { name: string; inn?: string | undefined }): string {
+   const inn = input.inn === undefined ? '' : normalizeInn(input.inn);

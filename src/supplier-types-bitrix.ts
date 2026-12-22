@@ -12,6 +12,7 @@ import {
   primaryStatus,
   type SupplierCard,
   type SupplierStatus,
+  CATEGORIES_FIELD_LABEL,
 } from './kit/domain/supplier-card';
 import type { DocxReport } from './adapters/docx-report';
 
@@ -454,7 +455,13 @@ function statusesText(statuses: readonly SupplierStatus[]): string {
   return statuses.map((status) => SUPPLIER_STATUS_LABELS[status]).join(', ');
 }
 
-const CARD_COLUMNS = ['№', 'Название', 'ИНН', 'Товарные группы', 'Источник карточки'] as const;
+const CARD_COLUMNS = [
+  '№',
+  'Название',
+  'ИНН',
+  CATEGORIES_FIELD_LABEL,
+  'Источник карточки',
+] as const;
 
 function cardRow(card: SupplierCard, index: number): string[] {
   return [
