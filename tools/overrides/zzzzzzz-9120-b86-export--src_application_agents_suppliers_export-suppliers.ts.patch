@@ -1,0 +1,49 @@
+--- src/application/agents/suppliers/export-suppliers.ts
++++ src/application/agents/suppliers/export-suppliers.ts
+@@ -9,7 +9,7 @@
+ import { assertEmployeeChatTurn } from '@business-ai/core';
+ import { requirePort } from '@business-ai/core';
+ import { stableHash } from '@business-ai/core';
+-import { cardCellValue } from './card-cells';
++import { cardCellValue, UNCLEAR_COLUMN_HEADER, unclearCell } from './card-cells';
+ import { maskDigitSeries } from './card-view';
+ import { cardsBySimilarName } from './supplier-near-name';
+ import { cardInCategoryGroup, categoryGroupOf, categoryGroupSentence, categoryGroupValues, type CategoryGroup } from '../../../domain/category-groups';
+@@ -423,6 +423,8 @@
+ /** Строка файла. */
+ interface ExportRow {
+   cells: TableCell[];
++  /** Отметка «название надо уточнить»; пусто - уточнять не надо. */
++  mark: string;
+ }
+ 
+ type Collected =
+@@ -469,7 +471,7 @@
+       const cells = columns.map((column) => cardCellValue(card, column.key));
+       size += cells.reduce((sum: number, cell) => sum + cellLength(cell), 0);
+       if (size > SIZE_ESTIMATE_MAX_CHARS) return { kind: 'too_large' };
+-      rows.push({ cells });
++      rows.push({ cells, mark: unclearCell(card) });
+       if (rows.length > SUPPLIER_EXPORT_MAX_ROWS) return { kind: 'too_many' };
+     }
+     reachedEnd = suppliers.length < PAGE_SIZE;
+@@ -655,10 +657,17 @@
+     }
+     // Значения ячеек пишутся как есть, без safeCell: сервис выгрузки сам пишет строки текстом
+     // (data_type "s"), поэтому «=...» не исполняется, а второй слой дал бы видимый апостроф.
++    // Пакет 86: колонка отметки есть, только когда в файле есть кому её поставить.
++    const marked = collected.rows.some((row) => row.mark !== '');
+     const sheet = {
+       name: SHEET_NAME,
+-      columns: columns.map((column) => column.header.replace('*', '')),
+-      rows: collected.rows.map((row): TableCell[] => row.cells),
++      columns: [
++        ...columns.map((column) => column.header.replace('*', '')),
++        ...(marked ? [UNCLEAR_COLUMN_HEADER] : []),
++      ],
++      rows: collected.rows.map((row): TableCell[] =>
++        marked ? [...row.cells, row.mark] : row.cells,
++      ),
+     };
+     const stamp = deps.clock.now().toISOString().slice(0, ISO_DATE_LENGTH);
+     const file = await exporter.export([sheet], 'xlsx', `${FILE_NAME_STEM} ${stamp}`);

@@ -289,6 +289,7 @@ async function decide(
     deps.suppliers,
     {
       name: offer.name,
+      nameOrigin: 'employee',
       inn: input.inn,
       phone: input.phone,
       email: input.email,

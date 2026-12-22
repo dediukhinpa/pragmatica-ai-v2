@@ -21,6 +21,7 @@ import {
   webMarkNote,
   webMarkOf,
   type WebMarkField,
+  CATEGORIES_FIELD_LABEL,
 } from '../../kit/domain/supplier-card';
 import {
   LOCATION_KIND_LABELS,
@@ -473,7 +474,7 @@ export function describeSupplierCard(card: SupplierCard, header: string): string
   }
   // Бренды и регионы скрыты (EMPLOYEE_HIDDEN_CARD_KEYS): остаются только товарные группы.
   if (card.supplies.categories.length > 0) {
-    lines.push(`Категории: ${card.supplies.categories.join(', ')}`);
+    lines.push(`${CATEGORIES_FIELD_LABEL}: ${card.supplies.categories.join(', ')}`);
   }
   const terms: Array<[string, string | undefined]> = [
     ['Оплата', card.terms.payment],

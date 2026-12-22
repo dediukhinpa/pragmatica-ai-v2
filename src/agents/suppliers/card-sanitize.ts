@@ -20,6 +20,7 @@ import {
   type SupplierCard,
   type SupplierContact,
   type SupplierTerms,
+  CATEGORIES_FIELD_LABEL,
 } from '../../kit/domain/supplier-card';
 import { SUPPLIER_FULL_TEXT_FIELDS } from '../../kit/domain/supplier-card-full';
 import {
@@ -91,7 +92,11 @@ const TERM_LABELS: Readonly<Record<keyof SupplierTerms, string>> = {
   discounts: 'Скидки',
 };
 
-const LIST_LABELS = { categories: 'Категории', brands: 'Бренды', regions: 'Регионы' } as const;
+const LIST_LABELS = {
+  categories: CATEGORIES_FIELD_LABEL,
+  brands: 'Бренды',
+  regions: 'Регионы',
+} as const;
 
 /** Накопитель предупреждений без повторов. */
 class Warnings {

@@ -81,6 +81,7 @@ import {
   readFullColumns,
   replaceFullLists,
 } from './supplier-card-full';
+import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
 
 const supplierRow = z
   .object({
@@ -186,6 +187,7 @@ const duplicateRow = z.object({
   name: z.string(),
   inn: z.string().nullable(),
   email: z.string().nullable(),
+  unclear_name: z.string().nullable(),
   contact_emails: z.string(),
 });
 
@@ -699,7 +701,7 @@ export class PostgresSupplierRepository implements SupplierRepository {
           .filter((token) => token !== ''),
       ),
     ];
-    const select = `SELECT s.id, s.name, s.inn, s.email,
+    const select = `SELECT s.id, s.name, s.inn, s.email, s.unclear_name,
          COALESCE((SELECT jsonb_agg(lower(c.email)) FROM supplier_contacts c
                    WHERE c.supplier_id = s.id AND c.email IS NOT NULL), '[]'::jsonb)::text
            AS contact_emails
@@ -724,13 +726,15 @@ export class PostgresSupplierRepository implements SupplierRepository {
         ...(await this.db.query(
           `${select}
            WHERE ${exclude(2)}
-             AND replace(lower(s.name), 'ё', 'е') LIKE '%' || $1::text || '%'
+             AND (replace(lower(s.name), 'ё', 'е') LIKE '%' || $1::text || '%'
+               OR replace(lower(s.unclear_name), 'ё', 'е') LIKE '%' || $1::text || '%')
            ORDER BY s.name, s.id LIMIT ${DUPLICATE_SCAN_LIMIT}`,
           [likeEscape(token), candidate.id ?? null],
         )),
       );
     }
     const matches = new Map<string, DuplicateMatch>();
+    const past = new Map<string, { supplierId: string; name: string }>();
     const candidates = [
       ...parseRows(duplicateRow, exactRows),
       ...parseRows(duplicateRow, nameRows),
@@ -746,11 +750,13 @@ export class PostgresSupplierRepository implements SupplierRepository {
       });
       const reasons = duplicateReasons(wanted, keys);
       const [reason] = reasons;
+      const renamed = { name: row.name, unclearName: row.unclear_name ?? undefined };
+      if (matchesPastName(wanted, renamed)) past.set(row.id, { supplierId: row.id, name: row.name });
       if (reason !== undefined) {
         matches.set(row.id, { supplierId: row.id, name: row.name, reason, reasons });
       }
     }
-    return sortDuplicates([...matches.values()]);
+    return sortDuplicates(withPastNameMatches([...matches.values()], [...past.values()]));
   }
 
   async addNote(supplierId: string, input: SupplierNote): Promise<void> {

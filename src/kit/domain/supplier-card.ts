@@ -147,6 +147,12 @@ export interface SupplierNote {
   createdAt: string;
 }
 
+/**
+ * Подпись поля `categories` всюду, где его видит сотрудник (пакет 86, R8). Прежние названия
+ * («Категории», «Товарные группы») понимаются на входе (`supplier-template`).
+ */
+export const CATEGORIES_FIELD_LABEL = 'Виды товарных групп работы / производства';
+
 /** Что поставляет: списки коротких строк. */
 export interface SupplierSupplies {
   categories: string[];
@@ -662,6 +668,52 @@ export function hasUnclearName(card: Pick<Supplier, 'name' | 'unclearName'>): bo
   return unclearNameKey(card.name) === unclearNameKey(card.unclearName);
 }
 
+/**
+ * `name` - прежнее название переименованной карточки (`unclearName` после переименования):
+ * псевдоним для папки, файла и старой выгрузки; карточку им не называют.
+ */
+export function isPastUnclearName(
+  card: Pick<Supplier, 'name' | 'unclearName'>,
+  name: string,
+): boolean {
+  if (card.unclearName === undefined || hasUnclearName(card)) return false;
+  return normalizeSupplierName(name) === normalizeSupplierName(card.unclearName);
+}
+
+/** Совпадает ли название кандидата с прежним названием карточки. */
+export function matchesPastName(
+  wanted: DuplicateKeys,
+  card: Pick<Supplier, 'name' | 'unclearName'>,
+): boolean {
+  if (card.unclearName === undefined || hasUnclearName(card)) return false;
+  const past = findDuplicateKeys({ name: card.unclearName });
+  return duplicateReasons({ ...wanted, inn: undefined, emails: [] }, past).includes('name');
+}
+
+/**
+ * Добавить совпадения по прежним названиям. Они слабее настоящего названия: если по названию
+ * уже нашлась карточка, псевдонимы не учитываются.
+ */
+export function withPastNameMatches(
+  matches: readonly DuplicateMatch[],
+  past: readonly { supplierId: string; name: string }[],
+): DuplicateMatch[] {
+  if (past.length === 0 || matches.some((match) => match.reasons.includes('name'))) {
+    return sortDuplicates(matches);
+  }
+  const all = new Map(matches.map((match) => [match.supplierId, match]));
+  for (const { supplierId, name } of past) {
+    const known = all.get(supplierId);
+    all.set(
+      supplierId,
+      known === undefined
+        ? { supplierId, name, reason: 'name', reasons: ['name'] }
+        : { ...known, reasons: [...known.reasons, 'name'] },
+    );
+  }
+  return sortDuplicates([...all.values()]);
+}
+
 /** Основа идентификатора карточки: ИНН, а без него нормализованное название. */
 export function supplierCardIdSeed(input: { name: string; inn?: string | undefined }): string {
   const inn = input.inn === undefined ? '' : normalizeInn(input.inn);
@@ -876,7 +928,7 @@ export function validateSupplierCard(card: SupplierCard): ValidationIssue[] {
       pushIssue(issues, 'contact_role_multiple', message);
     }
   }
-  checkList(issues, card.supplies.categories, 'Категории', 'categories');
+  checkList(issues, card.supplies.categories, CATEGORIES_FIELD_LABEL, 'categories');
   checkList(issues, card.supplies.brands, 'Бренды', 'brands');
   checkList(issues, card.supplies.regions, 'Регионы', 'regions');
   for (const key of Object.keys(TERM_LABELS) as Array<keyof SupplierTerms>) {

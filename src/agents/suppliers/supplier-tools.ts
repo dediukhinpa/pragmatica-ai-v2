@@ -72,6 +72,8 @@ import {
 } from '../order-calc/suspicious-file-card';
 import { cardsBySimilarName, similarSupplyValues } from './supplier-near-name';
 import { enforceSourceProvenance, rejectedNotice } from './source-provenance';
+import { confirmsUnclearName } from './card-fields';
+import { UNCLEAR_MARK_TEXT } from './card-cells';
 
 /**
  * Инструменты подготовки карточек. Ни один из них не пишет в базу: «подготовить» только создаёт
@@ -745,7 +747,8 @@ export async function prepareEditRequest(
       duplicates: [],
     };
   }
-  if (contentHash(card) === contentHash(existing)) {
+  const confirms = confirmsUnclearName(existing, input.changes);
+  if (!confirms && contentHash(card) === contentHash(existing)) {
     return {
       status: 'no_changes',
       message: 'Переданные значения совпадают с карточкой: менять нечего.',
@@ -775,6 +778,9 @@ export async function prepareEditRequest(
           `Карточка «${existing.name}» после правки (как будет сохранена):`,
         ),
         ...(matches.length > 0 ? ['', describeDuplicates(matches)] : []),
+        ...(confirms
+          ? ['', `Название подтверждено: пометка «${UNCLEAR_MARK_TEXT}» будет снята.`]
+          : []),
         '',
         'Сохранить изменения?',
         cardHint(editActions),

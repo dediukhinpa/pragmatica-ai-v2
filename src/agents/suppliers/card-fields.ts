@@ -16,6 +16,8 @@ import {
   type SupplierContact,
   type SupplierStatus,
   type SupplierTerms,
+  hasUnclearName,
+  isPastUnclearName,
 } from '../../kit/domain/supplier-card';
 import {
   SUPPLIER_FULL_KEYS,
@@ -433,6 +435,25 @@ function versionTime(nowIso: string, previous: string | undefined): string {
   const now = Date.parse(nowIso);
   if (Number.isNaN(before) || Number.isNaN(now) || now > before) return nowIso;
   return new Date(before + VERSION_STEP_MS).toISOString();
+}
+
+/**
+ * Поля из файла или «обновить существующую» без прежнего названия: переименованную карточку
+ * старая выгрузка назад не называет (пакет 86).
+ */
+export function keepRenamedName(
+  existing: SupplierCard,
+  fields: SupplierCardFields,
+): SupplierCardFields {
+  if (fields.name === undefined || !isPastUnclearName(existing, fields.name)) return fields;
+  const { name: _past, ...rest } = fields;
+  return rest;
+}
+
+/** Сотрудник явно назвал в правке то же название, что помечено: это подтверждение. */
+export function confirmsUnclearName(card: SupplierCard, fields: SupplierCardFields): boolean {
+  if (fields.name === undefined || !hasUnclearName(card)) return false;
+  return hasUnclearName({ name: fields.name, unclearName: card.unclearName });
 }
 
 /**

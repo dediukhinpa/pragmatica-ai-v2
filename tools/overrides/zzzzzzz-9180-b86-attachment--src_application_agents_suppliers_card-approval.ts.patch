@@ -1,0 +1,15 @@
+--- src/application/agents/suppliers/card-approval.ts
++++ src/application/agents/suppliers/card-approval.ts
+@@ -381,7 +381,11 @@
+       // Этап 177: неверные значения очищаются до записи (репозиторий проверяет те же правила
+       // и отказал бы), сотрудник получает предупреждения. Отказ остаётся без названия.
+       const sanitized = sanitizeSupplierCard(built.card);
+-      const card = sanitized.card;
++      // Пакет 86: пометка равна названию после очистки и ставится только новой карточке.
++      const card =
++        built.isNew && request.unclearName === true
++          ? { ...sanitized.card, unclearName: sanitized.card.name }
++          : sanitized.card;
+       const issues = validateSupplierCard(card);
+       if (issues.length > 0) {
+         await this.close(loaded, 'blocked');

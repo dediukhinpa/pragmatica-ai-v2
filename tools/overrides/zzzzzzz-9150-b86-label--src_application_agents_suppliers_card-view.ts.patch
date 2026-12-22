@@ -1,0 +1,29 @@
+--- src/application/agents/suppliers/card-view.ts
++++ src/application/agents/suppliers/card-view.ts
+@@ -1,5 +1,16 @@
+ import { DOCUMENT_FLOW_LABELS, MATERIAL_KIND_LABELS, MATERIAL_KINDS, PACKAGING_KIND_LABELS, PACKAGING_PRICING_LABELS, SUPPLIER_FULL_TEXT_FIELDS, SUPPLIER_KIND_LABELS, TRAINING_FORMAT_LABELS, type SupplierFullParts, type SupplierFullTextKey, type SupplierTurnoverYear } from '../../../domain/supplier-card-full';
+-import { CONTACT_ROLE_LABELS, DUPLICATE_REASON_LABELS, statusesLabel, type DuplicateMatch, type SupplierCard, type SupplierContact, webMarkNote, webMarkOf, type WebMarkField } from '../../../domain/supplier-card';
++import {
++  CONTACT_ROLE_LABELS,
++  DUPLICATE_REASON_LABELS,
++  statusesLabel,
++  type DuplicateMatch,
++  type SupplierCard,
++  type SupplierContact,
++  webMarkNote,
++  webMarkOf,
++  type WebMarkField,
++  CATEGORIES_FIELD_LABEL,
++} from '../../../domain/supplier-card';
+ import { LOCATION_KIND_LABELS, LOCATION_TEXT_FIELDS, LOCATION_TEXT_KEYS, OFFERING_KIND_LABELS, OFFERING_TEXT_FIELDS, OFFERING_TEXT_KEYS, type SupplierLocation, type SupplierOffering } from '../../../domain/supplier-card-extra';
+ import { REQUISITE_FIELDS, REQUISITE_LABELS } from '../../../domain/requisites';
+ import { VAT_MODE_LABELS } from '../../../domain/supplier-card-values';
+@@ -442,7 +453,7 @@
+   }
+   // Бренды и регионы скрыты (EMPLOYEE_HIDDEN_CARD_KEYS): остаются только товарные группы.
+   if (card.supplies.categories.length > 0) {
+-    lines.push(`Категории: ${card.supplies.categories.join(', ')}`);
++    lines.push(`${CATEGORIES_FIELD_LABEL}: ${card.supplies.categories.join(', ')}`);
+   }
+   const terms: Array<[string, string | undefined]> = [
+     ['Оплата', card.terms.payment],

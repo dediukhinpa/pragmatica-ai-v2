@@ -1,7 +1,13 @@
 import { isDomainError } from '@business-ai/core';
 import { validateSupplierCard, type SupplierCard } from '../../kit/domain/supplier-card';
 import { sanitizeSupplierCard } from './card-sanitize';
-import { applyFieldsToCard, cardFromFields, newCardId, type CardBuildContext } from './card-fields';
+import {
+  applyFieldsToCard,
+  cardFromFields,
+  keepRenamedName,
+  newCardId,
+  type CardBuildContext,
+} from './card-fields';
 import { cardFollowUps } from './card-follow-ups';
 import type { SupplierBatchRequest, SupplierBatchRow } from './card-request';
 import type { SupplierCardsDeps } from './deps';
@@ -186,7 +192,10 @@ async function updateRow(
     return { row: row.row, code: BATCH_CODE_NO_CHANGES };
   }
   const sanitized =
-    form ?? sanitizeSupplierCard(applyFieldsToCard(existing, row.fields, context));
+    form ??
+    sanitizeSupplierCard(
+      applyFieldsToCard(existing, keepRenamedName(existing, row.fields), context),
+    );
   const card = sanitized.card;
   if (validateSupplierCard(card).length > 0) {
     return { row: row.row, code: BATCH_CODE_INVALID };

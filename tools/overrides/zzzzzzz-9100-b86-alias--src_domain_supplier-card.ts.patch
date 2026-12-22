@@ -1,0 +1,55 @@
+--- src/domain/supplier-card.ts
++++ src/domain/supplier-card.ts
+@@ -651,6 +651,52 @@
+   return unclearNameKey(card.name) === unclearNameKey(card.unclearName);
+ }
+ 
++/**
++ * `name` - прежнее название переименованной карточки (`unclearName` после переименования):
++ * псевдоним для папки, файла и старой выгрузки; карточку им не называют.
++ */
++export function isPastUnclearName(
++  card: Pick<Supplier, 'name' | 'unclearName'>,
++  name: string,
++): boolean {
++  if (card.unclearName === undefined || hasUnclearName(card)) return false;
++  return normalizeSupplierName(name) === normalizeSupplierName(card.unclearName);
++}
++
++/** Совпадает ли название кандидата с прежним названием карточки. */
++export function matchesPastName(
++  wanted: DuplicateKeys,
++  card: Pick<Supplier, 'name' | 'unclearName'>,
++): boolean {
++  if (card.unclearName === undefined || hasUnclearName(card)) return false;
++  const past = findDuplicateKeys({ name: card.unclearName });
++  return duplicateReasons({ ...wanted, inn: undefined, emails: [] }, past).includes('name');
++}
++
++/**
++ * Добавить совпадения по прежним названиям. Они слабее настоящего названия: если по названию
++ * уже нашлась карточка, псевдонимы не учитываются.
++ */
++export function withPastNameMatches(
++  matches: readonly DuplicateMatch[],
++  past: readonly { supplierId: string; name: string }[],
++): DuplicateMatch[] {
++  if (past.length === 0 || matches.some((match) => match.reasons.includes('name'))) {
++    return sortDuplicates(matches);
++  }
++  const all = new Map(matches.map((match) => [match.supplierId, match]));
++  for (const { supplierId, name } of past) {
++    const known = all.get(supplierId);
++    all.set(
++      supplierId,
++      known === undefined
++        ? { supplierId, name, reason: 'name', reasons: ['name'] }
++        : { ...known, reasons: [...known.reasons, 'name'] },
++    );
++  }
++  return sortDuplicates([...all.values()]);
++}
++
+ /** Основа идентификатора карточки: ИНН, а без него нормализованное название. */
+ export function supplierCardIdSeed(input: { name: string; inn?: string | undefined }): string {
+   const inn = input.inn === undefined ? '' : normalizeInn(input.inn);

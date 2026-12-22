@@ -9,6 +9,9 @@ import {
 } from '../suppliers/confirm-card-right';
 import { cardFollowUps } from '../suppliers/card-follow-ups';
 import { createAutoSupplierCard } from '../suppliers/draft-card';
+import { normalizeSupplierName } from '../../kit/domain/shortlist';
+import { priceFileSupplierName } from './disk-sync-file-name';
+import { supplierFolderCandidates } from './disk-sync-supplier';
 import { assertMayWritePrices } from '../../price-write-right';
 import { PRICES_AGENT_ID, responsibleThread, type PricesDeps } from './deps';
 import {
@@ -33,6 +36,16 @@ const inputSchema = z.object({
   inn: z.string().min(1).max(FIELD_MAX).optional(),
 });
 type AnswerInput = z.infer<typeof inputSchema>;
+
+/** Совпадает ли название с тем, что даёт имя файла или папки (его и предлагал вопрос). */
+function isNameFromPath(deps: PricesDeps, name: string, path: string): boolean {
+  const wanted = normalizeSupplierName(name);
+  const offered = [
+    priceFileSupplierName(path),
+    ...supplierFolderCandidates(path, deps.staleScan?.prefixes ?? []),
+  ];
+  return offered.some((item) => item !== null && normalizeSupplierName(item) === wanted);
+}
 
 const outputSchema = z.object({
   supplierId: z.string(),
@@ -172,7 +185,14 @@ export const answerPriceFileSupplier = defineTool<AnswerInput, AnswerOutput, Pri
       await assertMayCreateCard(deps, context);
       const draft = await createAutoSupplierCard(
         deps.suppliers,
-        { name: input.newSupplierName ?? '', inn: input.inn },
+        {
+          name: input.newSupplierName ?? '',
+          inn: input.inn,
+          // Согласие с названием из пути файла - это всё ещё название из файла.
+          nameOrigin: isNameFromPath(deps, input.newSupplierName ?? '', target.path)
+            ? 'folder_or_file'
+            : 'employee',
+        },
         {
           userId: PRICES_AGENT_ID,
           nowIso: deps.clock.now().toISOString(),

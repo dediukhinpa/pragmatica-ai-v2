@@ -63,6 +63,7 @@ import {
   SEMANTIC_MIN_COSINE,
   fuseRanked,
 } from '../../domain/semantic-suppliers';
+import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
 
 /** Запись поставщика в памяти: столбцы `suppliers` и части карточки рядом, как в БД. */
 interface SupplierRecord {
@@ -426,6 +427,7 @@ export class MemorySupplierRepository implements SupplierRepository {
   async findDuplicates(candidate: DuplicateCandidate): Promise<DuplicateMatch[]> {
     const wanted = findDuplicateKeys(candidate);
     const matches: DuplicateMatch[] = [];
+    const past: { supplierId: string; name: string }[] = [];
     for (const [id, record] of this.items) {
       if (id === candidate.id) continue;
       const card = this.cardOf(record);
@@ -433,8 +435,9 @@ export class MemorySupplierRepository implements SupplierRepository {
       const reasons = duplicateReasons(wanted, keys);
       const [reason] = reasons;
       if (reason !== undefined) matches.push({ supplierId: id, name: card.name, reason, reasons });
+      if (matchesPastName(wanted, card)) past.push({ supplierId: id, name: card.name });
     }
-    return sortDuplicates(matches);
+    return sortDuplicates(withPastNameMatches(matches, past));
   }
 
   async addNote(supplierId: string, input: SupplierNote): Promise<void> {

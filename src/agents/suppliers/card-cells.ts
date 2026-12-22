@@ -1,3 +1,4 @@
+import { needsNameClarification } from '../order-calc/suspicious-file-card';
 import {
   DOCUMENT_FLOW_LABELS,
   PACKAGING_KIND_LABELS,
@@ -194,4 +195,16 @@ const READERS: Readonly<Record<SupplierColumnKey, CellReader>> = {
 export function cardCellValue(card: SupplierCard, key: SupplierColumnKey): TableCell {
   const value = READERS[key](card);
   return typeof value === 'string' ? value.slice(0, EXCEL_CELL_MAX_CHARS) : value;
+}
+
+/**
+ * Отметка «название надо уточнить» в файлах для сотрудника (пакет 86): выгрузка базы и анкета.
+ * Загрузка файла эту колонку не читает.
+ */
+export const UNCLEAR_COLUMN_HEADER = 'Пометка';
+export const UNCLEAR_MARK_TEXT = 'название надо уточнить';
+
+/** Текст ячейки карточки: пусто, если название уточнять не надо. */
+export function unclearCell(card: SupplierCard): string {
+  return needsNameClarification(card) ? UNCLEAR_MARK_TEXT : '';
 }
