@@ -2285,6 +2285,7 @@ measure() {
     -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro" \
     -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro" \
     -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro" \
+    -v "$SRC/src/agents/shared/supplier-name-index.ts:/app/project/src/agents/shared/supplier-name-index.ts:ro" \
     -v "$SRC/src/agents/shared/bitrix-link.ts:/app/project/src/agents/shared/bitrix-link.ts:ro" \
     -v "$SRC/src/agents/suppliers/bitrix-company.ts:/app/project/src/agents/suppliers/bitrix-company.ts:ro" \
     -v "$SRC/src/agents/suppliers/deps.ts:/app/project/src/agents/suppliers/deps.ts:ro" \
@@ -2445,6 +2446,7 @@ measure() {
     -v "$SRC/src/agents/site-export/reopen-last-workbook.ts:/app/project/src/agents/site-export/reopen-last-workbook.ts:ro" \
     -v "$SRC/src/agents/site-export/catalog-photos-auto.ts:/app/project/src/agents/site-export/catalog-photos-auto.ts:ro" \
     -v "$SRC/src/agents/site-export/cell-text.ts:/app/project/src/agents/site-export/cell-text.ts:ro" \
+    -v "$SRC/src/agents/order-calc/supplier-card-offer.ts:/app/project/src/agents/order-calc/supplier-card-offer.ts:ro" \
     -v "$SRC/src/agents/order-calc/chat-file-bytes.ts:/app/project/src/agents/order-calc/chat-file-bytes.ts:ro" \
     -v "$SRC/src/reject-intent.ts:/app/project/src/reject-intent.ts:ro" \
     -v "$SRC/src/reply-grounding.ts:/app/project/src/reply-grounding.ts:ro" \
@@ -2539,8 +2541,16 @@ measure() {
     -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
     -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
+    -v "$SRC/src/agents/prices/answer-price-file-supplier.ts:/app/project/src/agents/prices/answer-price-file-supplier.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
     -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro" \
+    -v "$SRC/src/agents/suppliers/attachment-create.ts:/app/project/src/agents/suppliers/attachment-create.ts:ro" \
+    -v "$SRC/src/agents/suppliers/card-approval.ts:/app/project/src/agents/suppliers/card-approval.ts:ro" \
+    -v "$SRC/src/agents/suppliers/card-enrichment.ts:/app/project/src/agents/suppliers/card-enrichment.ts:ro" \
+    -v "$SRC/src/agents/suppliers/card-request.ts:/app/project/src/agents/suppliers/card-request.ts:ro" \
+    -v "$SRC/src/agents/suppliers/card-sanitize.ts:/app/project/src/agents/suppliers/card-sanitize.ts:ro" \
+    -v "$SRC/src/agents/suppliers/draft-card.ts:/app/project/src/agents/suppliers/draft-card.ts:ro" \
+    -v "$SRC/src/agents/suppliers/supplier-lookup-offer.ts:/app/project/src/agents/suppliers/supplier-lookup-offer.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
@@ -2897,6 +2907,7 @@ measure() {
     -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro" \
     -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro" \
     -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro" \
+    -v "$SRC/src/agents/shared/supplier-name-index.ts:/app/project/src/agents/shared/supplier-name-index.ts:ro" \
     -v "$SRC/src/agents/shared/bitrix-link.ts:/app/project/src/agents/shared/bitrix-link.ts:ro" \
     -v "$SRC/src/agents/suppliers/bitrix-company.ts:/app/project/src/agents/suppliers/bitrix-company.ts:ro" \
     -v "$SRC/src/agents/suppliers/deps.ts:/app/project/src/agents/suppliers/deps.ts:ro" \
@@ -3057,6 +3068,7 @@ measure() {
     -v "$SRC/src/agents/site-export/reopen-last-workbook.ts:/app/project/src/agents/site-export/reopen-last-workbook.ts:ro" \
     -v "$SRC/src/agents/site-export/catalog-photos-auto.ts:/app/project/src/agents/site-export/catalog-photos-auto.ts:ro" \
     -v "$SRC/src/agents/site-export/cell-text.ts:/app/project/src/agents/site-export/cell-text.ts:ro" \
+    -v "$SRC/src/agents/order-calc/supplier-card-offer.ts:/app/project/src/agents/order-calc/supplier-card-offer.ts:ro" \
     -v "$SRC/src/agents/order-calc/chat-file-bytes.ts:/app/project/src/agents/order-calc/chat-file-bytes.ts:ro" \
     -v "$SRC/src/reject-intent.ts:/app/project/src/reject-intent.ts:ro" \
     -v "$SRC/src/reply-grounding.ts:/app/project/src/reply-grounding.ts:ro" \
@@ -3151,8 +3163,16 @@ measure() {
     -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro" \
     -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro" \
     -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
+    -v "$SRC/src/agents/prices/answer-price-file-supplier.ts:/app/project/src/agents/prices/answer-price-file-supplier.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
     -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro" \
+    -v "$SRC/src/agents/suppliers/attachment-create.ts:/app/project/src/agents/suppliers/attachment-create.ts:ro" \
+    -v "$SRC/src/agents/suppliers/card-approval.ts:/app/project/src/agents/suppliers/card-approval.ts:ro" \
+    -v "$SRC/src/agents/suppliers/card-enrichment.ts:/app/project/src/agents/suppliers/card-enrichment.ts:ro" \
+    -v "$SRC/src/agents/suppliers/card-request.ts:/app/project/src/agents/suppliers/card-request.ts:ro" \
+    -v "$SRC/src/agents/suppliers/card-sanitize.ts:/app/project/src/agents/suppliers/card-sanitize.ts:ro" \
+    -v "$SRC/src/agents/suppliers/draft-card.ts:/app/project/src/agents/suppliers/draft-card.ts:ro" \
+    -v "$SRC/src/agents/suppliers/supplier-lookup-offer.ts:/app/project/src/agents/suppliers/supplier-lookup-offer.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro" \
     -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro" \
     -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro" \
@@ -3422,6 +3442,7 @@ MOUNTS=(
   -v "$SRC/src/adapters/bitrix24-company-card.ts:/app/project/src/adapters/bitrix24-company-card.ts:ro"
   -v "$SRC/src/adapters/crm-supplier-ports.ts:/app/project/src/adapters/crm-supplier-ports.ts:ro"
   -v "$SRC/src/adapters/supplier-bitrix-link-store.ts:/app/project/src/adapters/supplier-bitrix-link-store.ts:ro"
+  -v "$SRC/src/agents/shared/supplier-name-index.ts:/app/project/src/agents/shared/supplier-name-index.ts:ro"
   -v "$SRC/src/agents/shared/bitrix-link.ts:/app/project/src/agents/shared/bitrix-link.ts:ro"
   -v "$SRC/src/agents/suppliers/bitrix-company.ts:/app/project/src/agents/suppliers/bitrix-company.ts:ro"
   -v "$SRC/src/agents/suppliers/deps.ts:/app/project/src/agents/suppliers/deps.ts:ro"
@@ -3582,6 +3603,7 @@ MOUNTS=(
   -v "$SRC/src/agents/site-export/reopen-last-workbook.ts:/app/project/src/agents/site-export/reopen-last-workbook.ts:ro"
   -v "$SRC/src/agents/site-export/catalog-photos-auto.ts:/app/project/src/agents/site-export/catalog-photos-auto.ts:ro"
   -v "$SRC/src/agents/site-export/cell-text.ts:/app/project/src/agents/site-export/cell-text.ts:ro"
+  -v "$SRC/src/agents/order-calc/supplier-card-offer.ts:/app/project/src/agents/order-calc/supplier-card-offer.ts:ro"
   -v "$SRC/src/agents/order-calc/chat-file-bytes.ts:/app/project/src/agents/order-calc/chat-file-bytes.ts:ro"
   -v "$SRC/src/reject-intent.ts:/app/project/src/reject-intent.ts:ro"
   -v "$SRC/src/reply-grounding.ts:/app/project/src/reply-grounding.ts:ro"
@@ -3676,8 +3698,16 @@ MOUNTS=(
   -v "$SRC/src/kit/adapters/postgres/price-repository.ts:/app/project/src/kit/adapters/postgres/price-repository.ts:ro"
   -v "$SRC/src/kit/ports/repositories.owned.ts:/app/project/src/kit/ports/repositories.owned.ts:ro"
   -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro"
+  -v "$SRC/src/agents/prices/answer-price-file-supplier.ts:/app/project/src/agents/prices/answer-price-file-supplier.ts:ro"
   -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro"
   -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro"
+  -v "$SRC/src/agents/suppliers/attachment-create.ts:/app/project/src/agents/suppliers/attachment-create.ts:ro"
+  -v "$SRC/src/agents/suppliers/card-approval.ts:/app/project/src/agents/suppliers/card-approval.ts:ro"
+  -v "$SRC/src/agents/suppliers/card-enrichment.ts:/app/project/src/agents/suppliers/card-enrichment.ts:ro"
+  -v "$SRC/src/agents/suppliers/card-request.ts:/app/project/src/agents/suppliers/card-request.ts:ro"
+  -v "$SRC/src/agents/suppliers/card-sanitize.ts:/app/project/src/agents/suppliers/card-sanitize.ts:ro"
+  -v "$SRC/src/agents/suppliers/draft-card.ts:/app/project/src/agents/suppliers/draft-card.ts:ro"
+  -v "$SRC/src/agents/suppliers/supplier-lookup-offer.ts:/app/project/src/agents/suppliers/supplier-lookup-offer.ts:ro"
   -v "$SRC/src/agents/suppliers/mail-proposal-decision.ts:/app/project/src/agents/suppliers/mail-proposal-decision.ts:ro"
   -v "$SRC/src/agents/suppliers/mail-proposals.ts:/app/project/src/agents/suppliers/mail-proposals.ts:ro"
   -v "$SRC/src/assembly/site-budget-guard.ts:/app/project/src/assembly/site-budget-guard.ts:ro"
