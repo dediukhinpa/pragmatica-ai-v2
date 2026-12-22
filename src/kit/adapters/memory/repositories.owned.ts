@@ -8,8 +8,7 @@ import {
   normalizeInn,
   parseSupplierNote,
   prepareCardForWrite,
-  matchesPastName,
-  withPastNameMatches,
+  sortDuplicates,
   SUPPLIER_NOTES_READ_LIMIT,
   type DuplicateCandidate,
   type DuplicateMatch,
@@ -17,6 +16,7 @@ import {
   type SupplierCardParts,
   type SupplierNote,
 } from '../../domain/supplier-card';
+import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
 import { DomainError } from '@business-ai/core';
 import { normalizeSku, priceItemKey } from '../../domain/price-diff';
 import { NewerPriceVersionError, PriceBaseChangedError } from '../../domain/errors.owned';
@@ -428,7 +428,7 @@ export class MemorySupplierRepository implements SupplierRepository {
       if (reason !== undefined) matches.push({ supplierId: id, name: card.name, reason, reasons });
       if (matchesPastName(wanted, card)) past.push({ supplierId: id, name: card.name });
     }
-    return withPastNameMatches(matches, past);
+    return sortDuplicates(withPastNameMatches(matches, past));
   }
 
   async addNote(supplierId: string, input: SupplierNote): Promise<void> {

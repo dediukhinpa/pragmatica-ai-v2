@@ -1,39 +1,13 @@
 --- src/adapters/postgres/supplier-repository.ts
 +++ src/adapters/postgres/supplier-repository.ts
-@@ -1,5 +1,31 @@
+@@ -1,5 +1,6 @@
  import { z } from 'zod';
--import { cardFromParts, CONTACT_ROLES, duplicateReasons, findDuplicateKeys, normalizeEmail, normalizeInn, parseSupplierNote, prepareCardForWrite, primaryStatus, sortDuplicates, SUPPLIER_CARD_SOURCES, SUPPLIER_NOTES_READ_LIMIT, SUPPLIER_STATUSES, MAX_CONTACT_NAME_LENGTH, WEB_FILL_SOURCE_PREFIX, webMarkSchema, type WebMark, MAX_EMAIL_LENGTH, type DuplicateCandidate, type DuplicateMatch, type SupplierCard, type SupplierContact, type SupplierNote, type SupplierStatus } from '../../domain/supplier-card';
-+import {
-+  cardFromParts,
-+  CONTACT_ROLES,
-+  duplicateReasons,
-+  findDuplicateKeys,
-+  normalizeEmail,
-+  normalizeInn,
-+  parseSupplierNote,
-+  prepareCardForWrite,
-+  primaryStatus,
-+  matchesPastName,
-+  withPastNameMatches,
-+  SUPPLIER_CARD_SOURCES,
-+  SUPPLIER_NOTES_READ_LIMIT,
-+  SUPPLIER_STATUSES,
-+  MAX_CONTACT_NAME_LENGTH,
-+  WEB_FILL_SOURCE_PREFIX,
-+  webMarkSchema,
-+  type WebMark,
-+  MAX_EMAIL_LENGTH,
-+  type DuplicateCandidate,
-+  type DuplicateMatch,
-+  type SupplierCard,
-+  type SupplierContact,
-+  type SupplierNote,
-+  type SupplierStatus,
-+} from '../../domain/supplier-card';
+ import { cardFromParts, CONTACT_ROLES, duplicateReasons, findDuplicateKeys, normalizeEmail, normalizeInn, parseSupplierNote, prepareCardForWrite, primaryStatus, sortDuplicates, SUPPLIER_CARD_SOURCES, SUPPLIER_NOTES_READ_LIMIT, SUPPLIER_STATUSES, MAX_CONTACT_NAME_LENGTH, WEB_FILL_SOURCE_PREFIX, webMarkSchema, type WebMark, MAX_EMAIL_LENGTH, type DuplicateCandidate, type DuplicateMatch, type SupplierCard, type SupplierContact, type SupplierNote, type SupplierStatus } from '../../domain/supplier-card';
++import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
  import { DomainError } from '@business-ai/core';
  import { WORD_START_SEPARATORS, wordStartPattern } from '../../domain/product-search';
  import { categoryGroupConditions, categoryGroupOf, type CategoryGroup } from '../../domain/category-groups';
-@@ -126,6 +152,7 @@
+@@ -126,6 +127,7 @@
    name: z.string(),
    inn: z.string().nullable(),
    email: z.string().nullable(),
@@ -41,7 +15,7 @@
    contact_emails: z.string(),
  });
  
-@@ -628,7 +655,7 @@
+@@ -628,7 +630,7 @@
            .filter((token) => token !== ''),
        ),
      ];
@@ -50,7 +24,7 @@
           COALESCE((SELECT jsonb_agg(lower(c.email)) FROM supplier_contacts c
                     WHERE c.supplier_id = s.id AND c.email IS NOT NULL), '[]'::jsonb)::text
             AS contact_emails
-@@ -653,13 +680,15 @@
+@@ -653,13 +655,15 @@
          ...(await this.db.query(
            `${select}
             WHERE ${exclude(2)}
@@ -67,7 +41,7 @@
      const candidates = [
        ...parseRows(duplicateRow, exactRows),
        ...parseRows(duplicateRow, nameRows),
-@@ -675,11 +704,13 @@
+@@ -675,11 +679,13 @@
        });
        const reasons = duplicateReasons(wanted, keys);
        const [reason] = reasons;
@@ -78,7 +52,7 @@
        }
      }
 -    return sortDuplicates([...matches.values()]);
-+    return withPastNameMatches([...matches.values()], [...past.values()]);
++    return sortDuplicates(withPastNameMatches([...matches.values()], [...past.values()]));
    }
  
    async addNote(supplierId: string, input: SupplierNote): Promise<void> {

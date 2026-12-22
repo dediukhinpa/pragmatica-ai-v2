@@ -9,8 +9,7 @@ import {
   parseSupplierNote,
   prepareCardForWrite,
   primaryStatus,
-  matchesPastName,
-  withPastNameMatches,
+  sortDuplicates,
   SUPPLIER_CARD_SOURCES,
   SUPPLIER_NOTES_READ_LIMIT,
   SUPPLIER_STATUSES,
@@ -26,6 +25,7 @@ import {
   type SupplierNote,
   type SupplierStatus,
 } from '../../domain/supplier-card';
+import { matchesPastName, withPastNameMatches } from '../../domain/supplier-card';
 import { DomainError } from '@business-ai/core';
 import { WORD_START_SEPARATORS, wordStartPattern } from '../../domain/product-search';
 import {
@@ -740,7 +740,7 @@ export class PostgresSupplierRepository implements SupplierRepository {
         matches.set(row.id, { supplierId: row.id, name: row.name, reason, reasons });
       }
     }
-    return withPastNameMatches([...matches.values()], [...past.values()]);
+    return sortDuplicates(withPastNameMatches([...matches.values()], [...past.values()]));
   }
 
   async addNote(supplierId: string, input: SupplierNote): Promise<void> {
