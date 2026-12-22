@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import {
   MemoryAccessPolicy,
+  MemoryBotFileRegistry,
   MemoryFileSource,
+  MemoryIntakeStore,
   MemoryScheduler,
   MemoryTableExporter,
   createPgClient,
@@ -18,6 +20,7 @@ import { answerPriceFileSupplier } from '../../src/agents/prices/answer-price-fi
 import { exactNameMatches } from '../../src/agents/prices/disk-sync-file-name';
 import { buildSupplierNameIndex } from '../../src/agents/shared/supplier-name-index';
 import { createAutoSupplierCard } from '../../src/agents/suppliers/draft-card';
+import { createSupplierFromAttachment } from '../../src/agents/suppliers/attachment-create';
 import { exportSuppliers } from '../../src/agents/suppliers/export-suppliers';
 import { issueSupplierUpdateForm } from '../../src/agents/suppliers/update-form-tool';
 import { importSuppliersFile } from '../../src/agents/suppliers/import-suppliers-file';
@@ -35,7 +38,10 @@ import {
   matchPortfolioSupplier,
 } from '../../src/portfolio-match';
 import { diskMaterialsOf } from '../../src/supplier-disk-materials';
-import { ACTION_EXPORT_SUPPLIERS } from '../../src/kit/domain/access.owned';
+import {
+  ACTION_CONFIRM_SUPPLIER_CARD,
+  ACTION_EXPORT_SUPPLIERS,
+} from '../../src/kit/domain/access.owned';
 import { MemorySupplierRepository } from '../../src/kit/adapters/memory/repositories.owned';
 import { PostgresSupplierRepository } from '../../src/kit/adapters/postgres/supplier-repository';
 import { hasUnclearName, type SupplierCard } from '../../src/kit/domain/supplier-card';
@@ -503,5 +509,67 @@ describe('R4: CRM', () => {
     const result = await runSupplierCrmPass(world.deps, OPTIONS);
     expect(result.created).toBe(0);
     expect((await only()).map((item) => item.name)).toEqual([NEW]);
+  });
+});
+
+describe('R6: карточка из вложения и название из имени файла', () => {
+  const FILE = 'Прайс_Тейсти Стори_каталог 01.12.2026.xlsx';
+  const FROM_FILE = 'тейсти стори';
+
+  async function attach(
+    input: { name: string; inn?: string; sourceText?: string; messageText?: string },
+    via: 'chat' | 'intake' = 'chat',
+    file: string = FILE,
+  ): Promise<SupplierCard | undefined> {
+    const world = buildSupplierWorld();
+    const access = new MemoryAccessPolicy();
+    const context = turnContext(USER_A, THREAD_A);
+    access.allow({ userId: USER_A, botId: context.agentId, action: ACTION_CONFIRM_SUPPLIER_CARD });
+    world.deps.access = access;
+    const botFiles = new MemoryBotFileRegistry({ clock: world.deps.clock });
+    const intake = new MemoryIntakeStore();
+    if (via === 'chat') botFiles.remember(THREAD_A, { botId: 1, fileId: 1, name: file });
+    else await intake.put(THREAD_A, file, encode('a;b'));
+    const host = { ...world.host, botFiles, intake };
+    const out = await createSupplierFromAttachment.execute(input, host, context);
+    expect(out.status).toBe('created');
+    return (await world.suppliers.searchCards({ limit: 10 }))[0];
+  }
+
+  const unclear = (saved: SupplierCard | undefined): boolean =>
+    saved !== undefined && hasUnclearName(saved);
+
+  const HEADER = `Из вложений: ${FILE}\nПлед - 100 руб.`;
+
+  test('название из имени файла ставит пометку (файл чата и принятый файл)', async () => {
+    const input = { name: FROM_FILE, sourceText: HEADER };
+    expect(unclear(await attach(input))).toBe(true);
+    const csv = FILE.replace('.xlsx', '.csv');
+    expect(unclear(await attach(input, 'intake', csv))).toBe(true);
+  });
+
+  test('название из текста документа или от сотрудника - без пометки', async () => {
+    const inText = { name: FROM_FILE, sourceText: `${HEADER}\nКомпания «Тейсти Стори»` };
+    expect(unclear(await attach(inText))).toBe(false);
+    const said = { name: FROM_FILE, sourceText: HEADER, messageText: 'это Тейсти Стори' };
+    expect(unclear(await attach(said))).toBe(false);
+  });
+
+  test('есть ИНН или форма юрлица - без пометки', async () => {
+    const withInn = {
+      name: FROM_FILE,
+      inn: INN_ALPHA,
+      sourceText: HEADER,
+      messageText: `ИНН ${INN_ALPHA}`,
+    };
+    expect(unclear(await attach(withInn))).toBe(false);
+    const file = 'ООО Тейсти Стори прайс.xlsx';
+    const legal = { name: `ООО ${FROM_FILE}`, sourceText: `Из вложений: ${file}` };
+    expect(unclear(await attach(legal, 'chat', file))).toBe(false);
+  });
+
+  test('название не из имени вложения - без пометки', async () => {
+    const other = { name: 'Ромашка', sourceText: 'Из вложений: Ромашка.jpg' };
+    expect(unclear(await attach(other))).toBe(false);
   });
 });

@@ -27,6 +27,10 @@ import {
   type RejectedValue,
 } from './source-provenance';
 import { prepareFieldsSchema, turnScope } from './supplier-tools';
+import type { BotFileRegistry, IntakeStore } from '@business-ai/core';
+import { startsWithLegalForm } from '../../kit/domain/supplier-legal-form';
+import type { SupplierCard } from '../../kit/domain/supplier-card';
+import { normalizedNameWords, priceFileSupplierName } from '../prices/disk-sync-file-name';
 
 /**
  * Автозаведение карточки поставщика из вложения сотрудника (карточка предприятия, реквизиты).
@@ -119,10 +123,64 @@ function cutText(text: string | undefined, warnings: string[]): string | undefin
   return text.slice(0, MAX_ATTACHMENT_TEXT_LENGTH);
 }
 
+/** Откуда код узнаёт имена вложений треда: файлы чата и принятые файлы. */
+type AttachmentHost = SupplierCardsHost & {
+  botFiles?: BotFileRegistry | undefined;
+  intake?: IntakeStore | undefined;
+};
+
+/** Заголовок раздела прочитанного вложения: имя файла в нём - не текст документа. */
+const ATTACHMENT_HEADER_RE = /^.*Из вложени[йя].*$/gimu;
+
+async function attachmentNames(host: AttachmentHost, threadId: string): Promise<string[]> {
+  const chat = (host.botFiles?.recent(threadId) ?? []).map((file) => file.name ?? '');
+  const stored = (await host.intake?.list(threadId)) ?? [];
+  return [...chat, ...stored.map((entry) => entry.fileName)].filter((name) => name !== '');
+}
+
+/** Название для сравнения: очищено так же, как имя файла прайса; слова через пробел. */
+function comparableName(name: string): string {
+  return normalizedNameWords(priceFileSupplierName(name) ?? name).join(' ');
+}
+
+/** Название есть в тексте документа или в словах сотрудника (имена самих файлов не в счёт). */
+function isStatedInText(name: string, texts: readonly string[], files: readonly string[]): boolean {
+  const plain = files.reduce(
+    (text, file) => text.replaceAll(file, '\n'),
+    texts.join('\n').replace(ATTACHMENT_HEADER_RE, ''),
+  );
+  return ` ${normalizedNameWords(plain).join(' ')} `.includes(` ${name} `);
+}
+
+/**
+ * Пакет 86, R6: название взято из имени вложения и подтвердить его нечем - нет формы юрлица,
+ * ИНН, сайта, контакта, и в тексте документа его нет.
+ */
+function isNameFromFile(
+  card: SupplierCard,
+  files: readonly string[],
+  texts: readonly string[],
+): boolean {
+  const bare = card.inn === undefined && card.website === undefined && card.contacts.length === 0;
+  if (!bare || startsWithLegalForm(card.name)) return false;
+  const name = comparableName(card.name);
+  const fromFile = files.some((file) => {
+    const cleaned = priceFileSupplierName(file);
+    return cleaned !== null && normalizedNameWords(cleaned).join(' ') === name;
+  });
+  return fromFile && !isStatedInText(name, texts, files);
+}
+
 /** Запрос на запись без показа: ход сотрудника уже есть, вопрос ему не нужен. */
 async function storeRequest(
   deps: SupplierCardsDeps,
-  parts: { agentId: string; userId: string; threadId: string; fields: SupplierCardFields },
+  parts: {
+    agentId: string;
+    userId: string;
+    threadId: string;
+    fields: SupplierCardFields;
+    unclearName: boolean;
+  },
 ): Promise<string> {
   const requestedAt = deps.clock.now().toISOString();
   const token = stableHash(['scard-att', parts.userId, parts.threadId, parts.fields, requestedAt]);
@@ -131,6 +189,7 @@ async function storeRequest(
     mode: 'create',
     duplicateIds: [],
     fields: parts.fields,
+    ...(parts.unclearName ? { unclearName: true } : {}),
     source: 'chat',
     token,
     agentId: parts.agentId,
@@ -144,7 +203,7 @@ async function storeRequest(
 }
 
 /** Завести карточку из вложения без вопросов или вернуть уточнение для сотрудника. */
-export const createSupplierFromAttachment = defineTool<Input, Output, SupplierCardsHost>({
+export const createSupplierFromAttachment = defineTool<Input, Output, AttachmentHost>({
   name: 'createSupplierFromAttachment',
   description:
     'Завести карточку НОВОГО поставщика из вложения сотрудника (карточка предприятия, ' +
@@ -233,6 +292,11 @@ export const createSupplierFromAttachment = defineTool<Input, Output, SupplierCa
       userId: scope.userId,
       threadId: scope.chatThreadId,
       fields,
+      unclearName: isNameFromFile(
+        card,
+        await attachmentNames(host, scope.chatThreadId),
+        [rawSource ?? '', rawMessage ?? ''],
+      ),
     });
     const outcome = await createSupplierCardService(deps).press({
       token,
