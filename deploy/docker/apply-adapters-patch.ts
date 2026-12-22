@@ -73,7 +73,7 @@ function shapeWord(value: unknown): string {
 
 /** Имена ключей объекта; не объект - имя его типа. Значения не читаются. */
 function shapeKeys(value: unknown): string {
-  if (Array.isArray(value)) return '<array>';
+  if (Array.isArray(value)) return '<array:' + value.length + '>';
   if (value === null) return '<null>';
   if (!isRecord(value)) return '<' + typeof value + '>';
   return Object.keys(value).slice(0, SHAPE_MAX_KEYS).map(shapeName).join(',');
@@ -165,6 +165,17 @@ function looseFlag(value: unknown): boolean | null {
 }
 
 /**
+ * chat нажатия: объект как есть; массив (так PHP отдаёт пустой объект) - первый объект с
+ * dialogId внутри, иначе пустой объект (диалог - личный чат нажавшего). Прочее - null.
+ */
+function looseChat(value: unknown): Record<string, unknown> | null {
+  if (isRecord(value)) return value;
+  if (!Array.isArray(value)) return null;
+  const inner = value.find((item) => isRecord(item) && item.dialogId !== undefined);
+  return isRecord(inner) ? inner : {};
+}
+
+/**
  * Терпимый разбор нажатия кнопки, когда строгая схема не прошла: контекст keyboard, команда
  * кнопок и params вида кнопки проекта. Права и тред проверяет обработчик проекта. Не
  * приводится - прежнее malformed.
@@ -172,8 +183,9 @@ function looseFlag(value: unknown): boolean | null {
 function looseButton(route: BotRoute, eventId: number, data: unknown): MappedEvent {
   const malformed: MappedEvent = { kind: 'ignored', reason: 'malformed' };
   if (!isRecord(data)) return malformed;
-  const { command, chat, user } = data;
-  if (!isRecord(command) || !isRecord(chat) || !isRecord(user)) return malformed;
+  const { command, user } = data;
+  const chat = looseChat(data.chat);
+  if (!isRecord(command) || chat === null || !isRecord(user)) return malformed;
   if (command.context !== KEYBOARD_CONTEXT) return malformed;
   if (typeof command.command !== 'string') return malformed;
   if (normalizeCommandName(command.command) !== buttonCommand()) return malformed;
@@ -184,11 +196,14 @@ function looseButton(route: BotRoute, eventId: number, data: unknown): MappedEve
   const rawUser = user.id;
   const userNumber =
     typeof rawUser === 'string' || typeof rawUser === 'number' ? positiveInt(rawUser) : null;
-  const rawDialog = chat.dialogId;
   if (userNumber === null) return malformed;
+  // .84e: chat массивом без диалога (бой 22.12: Битрикс24 прислал chat массивом) - нажатие
+  // из личного чата нажавшего; объект chat без dialogId - по-прежнему malformed.
+  const arrayChat = Array.isArray(data.chat) && chat.dialogId === undefined;
+  const rawDialog = arrayChat ? userNumber : chat.dialogId;
   if (typeof rawDialog !== 'string' && typeof rawDialog !== 'number') return malformed;
   const dialogId = String(rawDialog).trim();
-  const rawType = chat.type;
+  const rawType = arrayChat ? PRIVATE_CHAT_TYPE : chat.type;
   if (rawType !== undefined && rawType !== null && typeof rawType !== 'string') return malformed;
   const isBot = looseFlag(user.bot);
   if (dialogId === '' || isBot === null) return malformed;

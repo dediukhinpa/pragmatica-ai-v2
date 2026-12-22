@@ -2178,6 +2178,7 @@ measure() {
     -v "$SRC/src/web-budget.ts:/app/project/src/web-budget.ts:ro" \
     -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
     -v "$SRC/src/web-hit-select.ts:/app/project/src/web-hit-select.ts:ro" \
+    -v "$SRC/src/min-order-price.ts:/app/project/src/min-order-price.ts:ro" \
     -v "$SRC/src/wide-web-search.ts:/app/project/src/wide-web-search.ts:ro" \
     -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
     -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
@@ -2685,6 +2686,7 @@ docker run --rm --network "container:$APP" --memory 512m --user "$(id -u):$(id -
   -v "$SRC/src/kit/domain/request-forms.ts:/app/project/src/kit/domain/request-forms.ts:ro" \
   -v "$SRC/src/kit/domain/shortlist-compare.ts:/app/project/src/kit/domain/shortlist-compare.ts:ro" \
   -v "$SRC/src/price-unit-evidence.ts:/app/project/src/price-unit-evidence.ts:ro" \
+  -v "$SRC/src/min-order-price.ts:/app/project/src/min-order-price.ts:ro" \
   -v "$out:/out" --entrypoint bun "$IMG" \
   eval/pseudonymizer-damage/measure.ts --out /out --run "$RUN" --limit 30 --max-texts 500
 ```
@@ -2781,6 +2783,7 @@ measure() {
     -v "$SRC/src/web-budget.ts:/app/project/src/web-budget.ts:ro" \
     -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
     -v "$SRC/src/web-hit-select.ts:/app/project/src/web-hit-select.ts:ro" \
+    -v "$SRC/src/min-order-price.ts:/app/project/src/min-order-price.ts:ro" \
     -v "$SRC/src/wide-web-search.ts:/app/project/src/wide-web-search.ts:ro" \
     -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
     -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \
@@ -3307,6 +3310,7 @@ MOUNTS=(
   -v "$SRC/src/web-budget.ts:/app/project/src/web-budget.ts:ro" \
   -v "$SRC/src/web-search-turn.ts:/app/project/src/web-search-turn.ts:ro" \
   -v "$SRC/src/web-hit-select.ts:/app/project/src/web-hit-select.ts:ro" \
+  -v "$SRC/src/min-order-price.ts:/app/project/src/min-order-price.ts:ro" \
   -v "$SRC/src/wide-web-search.ts:/app/project/src/wide-web-search.ts:ro" \
   -v "$SRC/src/main-warehouses.ts:/app/project/src/main-warehouses.ts:ro" \
   -v "$SRC/src/kit/domain/web-candidate.ts:/app/project/src/kit/domain/web-candidate.ts:ro" \

@@ -71,6 +71,7 @@ export const PSEUDO_MEASURE_FILES: readonly string[] = [
   'src/candidate-verdict-recheck.ts',
   'src/web-search-turn.ts',
   'src/wide-web-search.ts',
+  'src/min-order-price.ts',
   'src/kit/adapters/postgres/supplier-semantic.ts',
   'src/kit/domain/semantic-suppliers.ts',
 ];

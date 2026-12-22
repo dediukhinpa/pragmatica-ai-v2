@@ -1,0 +1,29 @@
+--- src/domain/shortlist.ts
++++ src/domain/shortlist.ts
+@@ -845,7 +845,8 @@
+ }
+ 
+ /** Почта целиком (адрес, не домен): общий домен, публичный или свой, признаком не является. */
+-const CONTACT_EMAIL = /[\p{L}\d._%+-]+@[\p{L}\d-]+(?:\.[\p{L}\d-]+)+/gu;
++const CONTACT_EMAIL =
++  /(?<![\p{L}\d._%+-])[\p{L}\d._%+-]{1,64}@[\p{L}\d-]{1,63}(?:\.[\p{L}\d-]{1,63}){1,4}/gu;
+ /** Ссылки: цифры из адреса страницы телефоном не считаются. */
+ const CONTACT_URL = /https?:\/\/\S+/giu;
+ /** Цифры номера с пробелами, скобками, точками и дефисами; запятая разделяет номера. */
+@@ -877,11 +878,15 @@
+   return owners;
+ }
+ 
+-/** Единственная карточка базы по контактам кандидата; разные карточки - ни одной. */
++/**
++ * Единственная карточка базы по контактам кандидата; разные карточки - ни одной. Страница
++ * площадки, портала или агрегатора не связывается: контакт и цены там могут быть чужими.
++ */
+ function contactOwnerOf(
+   candidate: SupplierCandidate,
+   owners: ReadonlyMap<string, string | null>,
+ ): string | undefined {
++  if (ownSiteDomain(candidate.reference) === undefined) return undefined;
+   const found = new Set(contactKeys(candidate).flatMap((key) => owners.get(key) ?? []));
+   const [only] = found;
+   return found.size === 1 ? only : undefined;

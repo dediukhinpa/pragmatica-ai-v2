@@ -36,6 +36,7 @@ import {
   type CandidateVerdict,
 } from '../../candidate-verdict';
 import { UNIT_UNCLEAR_NOTE, unitUnclearOnPage } from '../../price-unit-evidence';
+import { withoutMinOrderPrices } from '../../min-order-price';
 import { loadCompleteness } from './state';
 import type { OrderCalcDeps, WebEnrichBudget } from './deps';
 import { pageFactsCoverKeyFields, readCandidatePageTexts } from './web-page-facts';
@@ -297,7 +298,9 @@ export function webPricesFields(
 ): Pick<SupplierCandidate, 'webPrice' | 'webPrices'> {
   const byKey = new Map(positions.map((name) => [itemKey(name), name]));
   const taken = new Set<string>();
-  const prices = (facts.prices ?? []).flatMap((price) => {
+  // Минимальная сумма заказа, прочитанная как цена, ценой не является (пакет 224).
+  const named = withoutMinOrderPrices(facts.prices ?? [], pageTexts);
+  const prices = named.flatMap((price) => {
     const item =
       (price.item === undefined ? undefined : byKey.get(itemKey(price.item))) ??
       positionOfPrice(price, positions);
@@ -331,7 +334,9 @@ export function webPricesFields(
     return { ...rest, qualifier: 'from' as const, note };
   });
   if (checked.length > 0) return { webPrices: checked };
-  return facts.price === undefined ? {} : { webPrice: facts.price };
+  const [single] =
+    facts.price === undefined ? [] : withoutMinOrderPrices([facts.price], pageTexts);
+  return single === undefined ? {} : { webPrice: single };
 }
 
 /** Выполнить вызов модели с пределом ожидания; по таймауту запрос отменяется. */
@@ -769,7 +774,7 @@ export async function enrichWebCandidates(
         pageFields.webPrices === undefined &&
         pageFields.webPrice === undefined &&
         siteVerdict?.verdict !== 'foreign'
-          ? snippetPricesOf([hit.title, hit.snippet], positions)
+          ? withoutMinOrderPrices(snippetPricesOf([hit.title, hit.snippet], positions), allTexts)
           : [];
       const priceFields = fromSnippet.length > 0 ? { webPrices: fromSnippet } : pageFields;
       // Модель могла вернуть заметку не о сроке («ожидалась в сентябре 2025») - не показываем.
