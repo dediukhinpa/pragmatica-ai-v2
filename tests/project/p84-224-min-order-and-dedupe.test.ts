@@ -65,6 +65,7 @@ describe('минимальная сумма заказа не цена', () => {
       name: 'Типография',
       sources: ['web' as const],
       score: 1,
+      references: [],
       webPrices: [price(100000)],
       webDetails: [
         {

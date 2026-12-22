@@ -397,6 +397,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/web-budget.ts',
   'src/web-search-turn.ts',
   'src/web-hit-select.ts',
+  'src/min-order-price.ts',
   'src/wide-web-search.ts',
 ];
 
