@@ -341,6 +341,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/assembly/model-stream-diag.ts',
   'src/assembly/pdf-layout-client.ts',
   'src/assembly/pdf-page-subset.ts',
+  'src/assembly/price-copy-tools.ts',
   'src/assembly/price-file-copy.ts',
   'src/price-sheet-tool.ts',
   'src/price-sheet/fill.ts',

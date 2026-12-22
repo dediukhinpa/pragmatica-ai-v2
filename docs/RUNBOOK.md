@@ -2517,6 +2517,7 @@ measure() {
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/pdf-layout-client.ts:/app/project/src/assembly/pdf-layout-client.ts:ro" \
     -v "$SRC/src/assembly/pdf-page-subset.ts:/app/project/src/assembly/pdf-page-subset.ts:ro" \
+    -v "$SRC/src/assembly/price-copy-tools.ts:/app/project/src/assembly/price-copy-tools.ts:ro" \
     -v "$SRC/src/assembly/price-file-copy.ts:/app/project/src/assembly/price-file-copy.ts:ro" \
     -v "$SRC/src/price-sheet-tool.ts:/app/project/src/price-sheet-tool.ts:ro" \
     -v "$SRC/src/price-sheet/fill.ts:/app/project/src/price-sheet/fill.ts:ro" \
@@ -3128,6 +3129,7 @@ measure() {
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/pdf-layout-client.ts:/app/project/src/assembly/pdf-layout-client.ts:ro" \
     -v "$SRC/src/assembly/pdf-page-subset.ts:/app/project/src/assembly/pdf-page-subset.ts:ro" \
+    -v "$SRC/src/assembly/price-copy-tools.ts:/app/project/src/assembly/price-copy-tools.ts:ro" \
     -v "$SRC/src/assembly/price-file-copy.ts:/app/project/src/assembly/price-file-copy.ts:ro" \
     -v "$SRC/src/price-sheet-tool.ts:/app/project/src/price-sheet-tool.ts:ro" \
     -v "$SRC/src/price-sheet/fill.ts:/app/project/src/price-sheet/fill.ts:ro" \
@@ -3652,6 +3654,7 @@ MOUNTS=(
   -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro"
   -v "$SRC/src/assembly/pdf-layout-client.ts:/app/project/src/assembly/pdf-layout-client.ts:ro"
   -v "$SRC/src/assembly/pdf-page-subset.ts:/app/project/src/assembly/pdf-page-subset.ts:ro"
+  -v "$SRC/src/assembly/price-copy-tools.ts:/app/project/src/assembly/price-copy-tools.ts:ro"
   -v "$SRC/src/assembly/price-file-copy.ts:/app/project/src/assembly/price-file-copy.ts:ro"
   -v "$SRC/src/price-sheet-tool.ts:/app/project/src/price-sheet-tool.ts:ro"
   -v "$SRC/src/price-sheet/fill.ts:/app/project/src/price-sheet/fill.ts:ro"
