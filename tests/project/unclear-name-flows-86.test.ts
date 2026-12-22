@@ -181,7 +181,10 @@ describe('R5: синхронизация диска после переимен�
     const target =
       before === undefined
         ? await renamed(deps.suppliers)
-        : await deps.suppliers.saveCard({ ...(await stored(deps.suppliers, before.id)), name: NEW });
+        : await deps.suppliers.saveCard({
+            ...(await stored(deps.suppliers, before.id)),
+            name: NEW,
+          });
     const total = await count();
     for (const path of [`${folder}/${FILE}`, `${folder}/${OTHER_DATE}`]) {
       put(path);
@@ -347,7 +350,8 @@ describe('R2: выгрузка и анкета', () => {
   };
 
   async function exported(): Promise<string[][]> {
-    await exportSuppliers.execute({ fields: ['название', 'инн'] }, world.host, turnContext(USER_A, THREAD_A));
+    const context = turnContext(USER_A, THREAD_A);
+    await exportSuppliers.execute({ fields: ['название', 'инн'] }, world.host, context);
     const [sheet] = exporter.sheets;
     return [
       [...(sheet?.columns ?? [])],
