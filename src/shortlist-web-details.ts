@@ -25,6 +25,7 @@ import { codeOf } from './agents/order-calc/web-enrichment';
 import { siteHostOf } from './agents/order-calc/web-page-facts';
 import { articleLinkOnSite, articleSiteDomain } from './kit/domain/article-link';
 import type { MarketPriceSample, SiteStock } from './kit/domain/market-price';
+import { withoutMinOrderPrices } from './min-order-price';
 import { SHORTLIST_MAX_SIZE, type ShortlistEntry, webPricesOf } from './kit/domain/shortlist';
 import {
   technologiesOf,
@@ -447,6 +448,24 @@ function productWanted(entry: ShortlistEntry, wanted: OfferingRequest): boolean 
     // Уже найденная карточка повторно не ищется (файл карточек дозаполняет тот же список).
     !(entry.webDetails ?? []).some((detail) => detail.kind === 'product')
   );
+}
+
+/**
+ * Цены сайта, равные минимальной сумме из условия «мин. заказ» той же карточки, снимаются:
+ * строка остаётся в списке без цены (пакет 224).
+ */
+export function withoutMinOrderWebPrices(entry: ShortlistEntry): ShortlistEntry {
+  const terms = (entry.webDetails ?? [])
+    .filter((detail) => detail.kind === 'minOrder')
+    .map((detail) => detail.quote);
+  if (terms.length === 0) return entry;
+  const all = webPricesOf(entry);
+  const kept = withoutMinOrderPrices(all, terms);
+  if (kept.length === all.length) return entry;
+  const { webPrice: _single, webPrices: _many, webPriceLead, ...rest } = entry;
+  return kept.length === 0
+    ? rest
+    : { ...rest, webPrices: kept, ...(webPriceLead === undefined ? {} : { webPriceLead }) };
 }
 
 /**
@@ -1645,7 +1664,7 @@ export function createShortlistWebDetails(
           ? productFacts.get(entry.supplierId)
           : undefined;
       const siteBlock = block ?? (fact === 'unreadable' ? ('unread' as const) : undefined);
-      return {
+      return withoutMinOrderWebPrices({
         ...withSiteStock(
           withArticleLinks(entry, linksFound.get(entry.supplierId)),
           stockFound.get(entry.supplierId),
@@ -1654,7 +1673,7 @@ export function createShortlistWebDetails(
         ...(reason === undefined ? {} : { unchecked: reason }),
         ...(siteBlock === undefined ? {} : { siteBlocked: siteBlock }),
         ...(fact === 'missing' ? { siteProductMissing: true as const } : {}),
-      };
+      });
     });
   };
   return { industryDomains: industry?.domains ?? [], add };

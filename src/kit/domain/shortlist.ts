@@ -38,6 +38,7 @@ import type { WebPrice } from './web-candidate';
 import { registrableDomain, type ValidationIssue } from '@business-ai/core';
 import { isMarketplaceSite } from './marketplace-sites';
 import { isPortalHost } from './supplier-registry';
+import { normalizePhone } from './supplier-card';
 
 /**
  * Источники поиска поставщиков (параллельно, по ТЗ процесса 1). `telegram` - закрытый
@@ -843,6 +844,49 @@ function siteOwners(
   return owners;
 }
 
+/** Почта целиком (адрес, не домен): общий домен, публичный или свой, признаком не является. */
+const CONTACT_EMAIL = /[\p{L}\d._%+-]+@[\p{L}\d-]+(?:\.[\p{L}\d-]+)+/gu;
+/** Ссылки: цифры из адреса страницы телефоном не считаются. */
+const CONTACT_URL = /https?:\/\/\S+/giu;
+/** Цифры номера с пробелами, скобками, точками и дефисами; запятая разделяет номера. */
+const CONTACT_PHONE = /(?<![\p{L}\d])\+?\d(?:[ \u00a0().‑–-]{0,3}\d){8,}(?!\d)/gu;
+/** Полный российский номер после приведения; короткие и неполные не сравниваются. */
+const FULL_PHONE = /^\+7[3-689]\d{9}$/u;
+
+/** Ключи связи по контактам: точные адреса почты и полные номера телефонов. */
+function contactKeys(candidate: SupplierCandidate): string[] {
+  const text = `${candidate.email ?? ''} ; ${candidate.contacts ?? ''}`.replace(CONTACT_URL, ' ');
+  const emails = (text.match(CONTACT_EMAIL) ?? []).map((email) => email.toLowerCase());
+  const phones = (text.replace(CONTACT_EMAIL, ' ').match(CONTACT_PHONE) ?? [])
+    .map((phone) => normalizePhone(phone))
+    .filter((phone) => FULL_PHONE.test(phone));
+  return [...new Set([...emails, ...phones])];
+}
+
+/** Контакт -> карточка базы, у которой он записан; контакт у нескольких карточек - `null`. */
+function contactOwners(candidates: readonly SupplierCandidate[]): Map<string, string | null> {
+  const owners = new Map<string, string | null>();
+  for (const candidate of candidates) {
+    const id = candidate.supplierId;
+    if (id === undefined) continue;
+    for (const key of contactKeys(candidate)) {
+      const current = owners.get(key);
+      owners.set(key, current === undefined || current === id ? id : null);
+    }
+  }
+  return owners;
+}
+
+/** Единственная карточка базы по контактам кандидата; разные карточки - ни одной. */
+function contactOwnerOf(
+  candidate: SupplierCandidate,
+  owners: ReadonlyMap<string, string | null>,
+): string | undefined {
+  const found = new Set(contactKeys(candidate).flatMap((key) => owners.get(key) ?? []));
+  const [only] = found;
+  return found.size === 1 ? only : undefined;
+}
+
 /** Скобки без вложенных скобок. */
 const PAREN_RE = /\(([^()]*)\)/gu;
 /** «ТМ Бренд», «торговая марка Бренд» в скобках. */
@@ -1057,6 +1101,8 @@ export function mergeCandidates(
     pairs.map((pair) => pair.candidate),
     options.sharedSiteDomains ?? new Set(),
   );
+  // Сайт у карточки и в интернете бывает разным: тогда связывает точный телефон или почта.
+  const ownerOfContact = contactOwners(pairs.map((pair) => pair.candidate));
   for (const { source, candidate } of pairs) {
     const normalized = normalizeSupplierName(candidate.name);
     const siteOwner =
@@ -1071,6 +1117,7 @@ export function mergeCandidates(
       candidate.supplierId ??
       siteOwner ??
       (doubtful ? undefined : byName.get(normalized)?.supplierId) ??
+      (source === 'web' ? contactOwnerOf(candidate, ownerOfContact) : undefined) ??
       options.externalId(normalized);
     let group = groups.get(supplierId);
     if (group === undefined) {
