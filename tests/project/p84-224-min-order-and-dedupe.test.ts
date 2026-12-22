@@ -111,7 +111,34 @@ const merge = (cards: SupplierCandidate[], found: SupplierCandidate[]) =>
     { limit: 10, externalId: (name) => `ext-${name}` },
   ).entries;
 
+describe('минимальный заказ: замечания ревью', () => {
+  it.each([
+    'Минимальный заказ отсутствует, цена от 35 руб.',
+    'Мин. заказ не ограничен, ручка 35 руб',
+    'Без минимального заказа ручка за 35 руб.',
+    'Минимальный заказ любой: ручка 35 руб.',
+  ])('настоящая цена остаётся: %s', (text) => {
+    expect(withoutMinOrderPrices([price(35)], [text])).toHaveLength(1);
+  });
+
+  it.each([
+    ['Минимальная сумма заказа 5.000 руб.', 5000],
+    ['Минимальная сумма первого заказа для юр. лиц составляет 5 000 руб.', 5000],
+    ['Минимальный заказ на сумму от 10 тыс. руб.', 10000],
+    ['Мин. сумма заказа: 3000 ₽', 3000],
+  ])('сумма заказа снимается: %s', (text, sum) => {
+    expect(withoutMinOrderPrices([price(sum)], [text])).toHaveLength(0);
+    expect(withoutMinOrderPrices([price(5)], [text])).toHaveLength(1);
+  });
+});
+
 describe('связь интернета с карточкой базы по контактам', () => {
+  it('страница площадки с тем же телефоном к карточке не присоединяется', () => {
+    for (const reference of ['https://www.ozon.ru/seller/1/', 'https://pulscen.ru/firms/1']) {
+      expect(merge([base('s1')], [web({ name: 'Чужая', reference })])).toHaveLength(2);
+    }
+  });
+
   it('телефон в другой записи: одна строка с данными и лучшим вердиктом', () => {
     const verdict = { verdict: 'same' as const, source: 'batch' as const, traits: [] };
     const entries = merge([base('s1')], [web({ verdict, webPrices: [price(180)] })]);

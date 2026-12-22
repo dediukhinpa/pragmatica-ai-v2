@@ -6,16 +6,27 @@
 
 /** Фразы: перевод строки, разделители, конец предложения перед заглавной буквой. */
 const SEGMENT_SPLIT = /\n|[|•;]|(?<=[.!?])\s+(?=[A-ZА-ЯЁ])/u;
-/** Число с разрядами через пробел или слитно, с дробной частью. */
-const NUMBER = '(\\d{1,3}(?:[ \\u00a0\\u202f]\\d{3})+|\\d+)(?:[.,](\\d{1,2}))?';
+/** Число с разрядами через пробел, точку («5.000») или слитно, с дробной частью. */
+const NUMBER = '(\\d{1,3}(?:[ .\\u00a0\\u202f]\\d{3})+(?!\\d)|\\d+)(?:[.,](\\d{1,2}))?';
 /** «тыс», «тысяч», «т.р.» после числа. */
 const THOUSANDS = '(?:[\\s\\u00a0]*(тыс(?:яч\\p{L}*|\\.)?|т\\.\\s?р\\.?))?';
 /** Знак рубля после числа. */
 const CURRENCY = '(?:[\\s\\u00a0]*(₽|руб(?:л\\p{L}*)?\\.?|р\\.|р(?!\\p{L})))?';
 const MONEY = `${NUMBER}(?!\\d)${THOUSANDS}${CURRENCY}`;
-/** «Минимальная сумма заказа ...», «мин. заказ ...»: до числа - слова без цифр. */
+/**
+ * Слова между «минимальная сумма» и числом. Список закрытый: «минимальный заказ отсутствует,
+ * цена от 35 руб.» суммой заказа не является, иначе снималась бы настоящая цена.
+ */
+const MIN_GAP =
+  '(?:[\\s:()–—-]{1,4}(?:заказ\\p{L}*|сумм\\p{L}*|парти\\p{L}*|на|от|в|размере|составляет|равна|' +
+  'это|по|для|при|перв\\p{L}*|опт\\p{L}*|покупк\\p{L}*|доставк\\p{L}*|' +
+  'юр\\p{L}*\\.?|физ\\p{L}*\\.?|лиц\\p{L}*|' +
+  'не|менее|всего|сайте|изготовлени\\p{L}*|производств\\p{L}*|нанесени\\p{L}*)(?!\\p{L})){0,8}' +
+  '[\\s:()–—-]{0,4}';
+/** «Минимальная сумма заказа ...», «мин. заказ ...»; «без минимального заказа» не в счёт. */
 const EXPLICIT_MIN = new RegExp(
-  '(?<!\\p{L})(?:минимальн\\p{L}*|мин\\.)\\s*(?:сумм|заказ|парти)\\p{L}*[^\\d.!?]{0,40}?' + MONEY,
+  '(?<!\\p{L})(?<!(?:без|нет)\\s)(?:минимальн\\p{L}*|мин\\.)\\s*(?:сумм|заказ|парти)\\p{L}*' +
+    MIN_GAP + MONEY,
   'giu',
 );
 /** «Заказ от 5 000 ₽», «заказы принимаем на сумму от 3 000 руб.». */
@@ -34,7 +45,7 @@ const THOUSAND = 1000;
 const AMOUNT_EPSILON = 0.005;
 
 function amountOf(match: RegExpMatchArray): number {
-  const whole = (match[1] ?? '').replace(/[\s\u00a0\u202f]/gu, '');
+  const whole = (match[1] ?? '').replace(/[\s.\u00a0\u202f]/gu, '');
   const value = Number(`${whole}${match[2] === undefined ? '' : `.${match[2]}`}`);
   return match[3] === undefined ? value : value * THOUSAND;
 }
@@ -76,9 +87,13 @@ function isNamedPerUnit(amount: number, texts: readonly string[]): boolean {
 export function withoutMinOrderPrices<
   T extends { amount: number; note?: string | undefined; offer?: string | undefined },
 >(prices: readonly T[], texts: readonly string[] = []): T[] {
+  if (prices.length === 0) return [];
+  // Текст страницы разбирается один раз на все цены: он бывает в сотни килобайт.
+  const shared = minOrderSumsOf(texts);
   return prices.filter((price) => {
-    const own = [price.note ?? '', price.offer ?? '', ...texts];
-    const isSum = minOrderSumsOf(own).some(
+    const named = [price.note ?? '', price.offer ?? ''];
+    const own = [...named, ...texts];
+    const isSum = [...minOrderSumsOf(named), ...shared].some(
       (sum) => Math.abs(sum - price.amount) < AMOUNT_EPSILON,
     );
     return !isSum || isNamedPerUnit(price.amount, own);

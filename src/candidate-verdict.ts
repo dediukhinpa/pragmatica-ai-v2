@@ -97,6 +97,12 @@ export function unknownVerdict(source: VerdictSource = 'failure'): CandidateVerd
 
 /** Состояние признака от модели: «следует из вида товара»; в вердикте хранится как confirmed. */
 export const TRAIT_STATE_IMPLIED = 'implied';
+/**
+ * Признак исполнения, который из вида товара не следует: с числом (размер, объём, формат),
+ * про цвет или объём, либо деталь с предлогом («с объёмными шапками», «без крышки», «из дерева»).
+ */
+const EXECUTION_TRAIT =
+  /\d|(?<!\p{L})(?:цвет|объ[её]м(?:ом|а|у)?(?!\p{L}))|^\s*(?:с|со|без|из|под)\s/iu;
 
 const isVerdictValue = (value: string): value is VerdictValue =>
   (SHORTLIST_VERDICTS as readonly string[]).includes(value);
@@ -287,7 +293,10 @@ function traitStates(
       // implied («следует из вида товара») засчитывается как подтверждение, кроме цвета и
       // объёма: это особенность исполнения, там нужно прямое подтверждение (иначе absent).
       const group = groupOf(trait);
-      const strict = group === COLOR_TRAIT_SUFFIX || group === VOLUME_TRAIT_SUFFIX;
+      const strict =
+        group === COLOR_TRAIT_SUFFIX ||
+        group === VOLUME_TRAIT_SUFFIX ||
+        EXECUTION_TRAIT.test(trait);
       state = strict ? 'absent' : 'confirmed';
     } else if (only !== undefined && isTraitState(only.state)) {
       state = only.state;
