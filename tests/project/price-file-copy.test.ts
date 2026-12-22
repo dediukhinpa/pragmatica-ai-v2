@@ -470,3 +470,37 @@ describe('createPriceFileCopy: заголовок со словом цены н�
   });
 });
 
+describe('createPriceFileCopy: названы столбцы (жалоба 21.12)', () => {
+  /** Шапка в двух строках, справа цена за штуку без подписи: её прежний код тоже умножал. */
+  const table = [
+    ['№', 'ПРАЙС ЛИСТ', '', '', ''],
+    ['', 'Вес', 'Цена с НДС, руб.', 'РРЦ с НДС', ''],
+    ['1', 'Колбаса', '921 ₽', '1031', '75 ₽'],
+    ['2', 'Паштет', '220 ₽', '3472', '18 ₽'],
+  ];
+
+  test('меняется только названный столбец, соседние цены прежние', async () => {
+    const path = await putDocx();
+    const out = await createPriceFileCopy.execute(
+      { path, multiplier: 2, priceColumns: ['РРЦ с НДС'] },
+      { ...deps, parser: parserOf([table]) },
+      ctx,
+    );
+    expect(out.changed).toBe(2);
+    expect(out.changedColumns).toEqual(['РРЦ с НДС']);
+    expect(sentFiles[0]?.text).toContain('921 ₽;2062;75 ₽');
+  });
+
+  test('xlsx с названными столбцами отправляется в правку на месте, копии нет', async () => {
+    const { path } = await deps.intake.put(
+      EMPLOYEE_THREAD, 'прайс.xlsx', new TextEncoder().encode('PK\u0003\u0004'),
+    );
+    const out = await createPriceFileCopy.execute(
+      { path, multiplier: 2, priceColumns: ['РРЦ с НДС'] },
+      { ...deps, parser: parserOf([table]) },
+      ctx,
+    );
+    expect(out).toMatchObject({ status: 'use_price_sheet', delivered: false });
+    expect(sentFiles).toHaveLength(0);
+  });
+});

@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { DomainError, defineTool, requirePort, validateTableSheets } from '@business-ai/core';
+import {
+  DomainError, defineTool, extensionOf, requirePort, validateTableSheets,
+} from '@business-ai/core';
 import type { TableCell, TableSheet } from '@business-ai/core';
 import { chatThreadOf, turnPredecessor } from '@business-ai/core';
 import { stableHash } from '@business-ai/core';
@@ -44,7 +46,11 @@ const PRICE_HEADER = /(?:цен|стоим|price|опт|розн|руб)/iu;
 const COPY_FORMAT = 'xlsx';
 /** Окончание имени файла-копии. */
 const COPY_SUFFIX = ' (копия)';
-const STATUSES = ['sent', 'unknown_column', 'too_large', 'nothing_to_copy'] as const;
+const STATUSES = [
+  'sent', 'unknown_column', 'too_large', 'nothing_to_copy', 'use_price_sheet',
+] as const;
+/** Книга Excel: столбцы в ней считаются на месте, без потери фото. */
+const XLSX_EXTENSION = '.xlsx';
 
 interface CopyInput {
   path: string;
@@ -231,7 +237,11 @@ function priceColumnsOf(
     const titles = (header.titles[index] ?? []).map((text) => normalizeHeader(text));
     if (wanted !== undefined) {
       // Названные столбцы: совпадение с любой строкой шапки; одинаковые названия - все
-      const hits = titles.filter((title) => wanted.has(title));
+      const own = (header.ownTitles[index] ?? []).map((text) => normalizeHeader(text));
+      // Столбец совсем без подписи в многострочной шапке название соседа не получает: так
+      // «РРЦ с НДС» захватывала «цену за штуку» правее (жалоба 21.12)
+      const untitled = header.dataStart > 1 && own.length === 0;
+      const hits = (untitled ? [] : titles).filter((title) => wanted.has(title));
       if (hits.length > 0) found.add(index);
       for (const hit of hits) resolved.add(hit);
       continue;
@@ -295,7 +305,7 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
     'без него как в ячейке. Картинки и оформление в копию не переносятся (только таблицы): ' +
     'скажите об этом сотруднику. status=unknown_column - спросите сотрудника одним вопросом ' +
     'со списком столбцов из message. status=too_large - таблица не помещается в xlsx, ' +
-    'передайте причину из message. Сообщите сотруднику числа и message дословно.',
+    'передайте причину из message. status=use_price_sheet - вызовите updatePriceSheet. Сообщите сотруднику числа и message дословно.',
   inputSchema: z.object({
     path: z.string().min(1),
     multiplier: z.number().positive().max(MAX_MULTIPLIER).optional(),
@@ -327,6 +337,15 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
     const requested = input.multiplier !== undefined || input.percent !== undefined;
     const exporter = requirePort(deps.tableExporter, 'выгрузка таблиц');
     const source = await openPriceSource(deps, input.path, context);
+    if (
+      requested && input.priceColumns !== undefined && extensionOf(source.name) === XLSX_EXTENSION
+    ) {
+      return emptyOutput(
+        'Файл не отправлен: копия потеряла бы фото и оформление. Столбцы в xlsx считает ' +
+          'updatePriceSheet (source и target - столбец цены, factors - множитель): вызови его.',
+        'use_price_sheet',
+      );
+    }
     const parsed = await parseSource(deps.parser, source, deps.turnScope);
     const tables = parsed.tables.filter((table) => table.length > 0);
     if (parsed.needsOcr || tables.length === 0) {
@@ -377,6 +396,11 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
                 });
               }
             }
+            cells.push(raw);
+            continue;
+          }
+          // Сотрудник назвал столбцы - остальные не трогаем, даже если в них знак валюты
+          if (wanted !== undefined && !priced.has(col)) {
             cells.push(raw);
             continue;
           }

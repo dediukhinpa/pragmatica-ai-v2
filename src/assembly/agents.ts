@@ -135,8 +135,7 @@ import { loadProposal } from '../agents/order-calc/state';
 import { directConfirmPlan, withThreadCardConfirm } from './direct-confirm-plan';
 import { HttpMinpromtorgClient } from '../minpromtorg-client';
 import { withMinpromtorgTools } from '../minpromtorg-tools';
-import { HttpPriceColumnClient } from '../price-column-client';
-import { PRICE_COLUMN_PROMPT } from '../price-column';
+import { PRICE_SHEET_PROMPT } from '../price-sheet-tool';
 import { configureTurnRuntimeWrap, installSiteFilesWrap } from './turn-runtime-wrap';
 import { configureSiteFilesFirst, observeSiteIncoming } from '../site-files-first';
 import { configureSiteFalseDone } from './site-false-done-guard';
@@ -1470,11 +1469,6 @@ function declarationsOf(
   // Сканы прайсов (этап 9v): инструмент правки по скану и охрана reportToManager.
   const scanFlow = project.PRICES_SCAN_FLOW_ENABLED === 'true';
   const priceEditFirst = project.PRICE_EDIT_FIRST_ENABLED === 'true';
-  // Срок тот же, что у разбора файла: запрос ждёт очереди сервиса документов.
-  const priceColumn = new HttpPriceColumnClient({
-    baseUrl: config.documents.baseUrl,
-    timeoutMs: config.documents.parseTimeoutMs,
-  });
   // Этап 9v: предупреждения о картинках по слайдам; false (VISION_TEXT_FIRST) - прежний промпт.
   const imageWarnings = config.vision.textFirst;
   const finalOnly = project.REPLY_REASONING_GUARD_ENABLED === 'true';
@@ -1537,7 +1531,7 @@ function declarationsOf(
     // Этап 9t: xlsx-копия прайса собирается кодом, скрипт получает совет при большом выводе
     ...withPriceCopyTools(withScanFlowTools(declaration, { enabled: scanFlow }), {
       copy: project.PRICE_EDIT_FIRST_ENABLED === 'true',
-      column: priceColumn,
+      sheet: true,
       // Этап 9u: повторная отправка последнего файла правки («вышли файл»)
       resend: onceFile,
     }),
@@ -1546,7 +1540,7 @@ function declarationsOf(
       `${declaration.id === PRICES_AGENT_ID && onceFile ? PRICE_FILE_ONCE_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID && scanFlow ? PRICES_SCAN_FLOW_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID && imageWarnings ? IMAGE_WARNINGS_PROMPT : ''}` +
-      `${declaration.id === PRICES_AGENT_ID && priceEditFirst ? PRICE_COLUMN_PROMPT : ''}` +
+      `${declaration.id === PRICES_AGENT_ID && priceEditFirst ? PRICE_SHEET_PROMPT : ''}` +
       `${declaration.id === ORDER_CALC_AGENT_ID ? ORDINAL_CONFIRM_PROMPT : ''}` +
       `${declaration.id === SITE_EXPORT_AGENT_ID ? SITE_EXTRA_COLUMNS_PROMPT : ''}` +
       `${declaration.id === PRICES_AGENT_ID ? PDF_PRICE_FALLBACK_PROMPT : ''}` +
