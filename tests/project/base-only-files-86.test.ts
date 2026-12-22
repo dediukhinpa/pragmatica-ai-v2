@@ -106,7 +106,7 @@ beforeEach(async () => {
 });
 
 describe('R9: только поставщики из базы', () => {
-  test('база + Telegram + интернет: в файле и досье только база, список в чате прежний', async () => {
+  test('база + Telegram + интернет: в файле и досье только база, чат прежний', async () => {
     const shown = await show((base) => [...base, ...OUTSIDE]);
     for (const entry of OUTSIDE) expect(chat()).toContain(entry.name);
     expect(chat()).toContain(CARDS_FILE_PROMISE);

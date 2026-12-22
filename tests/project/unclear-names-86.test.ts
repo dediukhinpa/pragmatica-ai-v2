@@ -95,7 +95,7 @@ describe('поиск по базе', () => {
     expect(out.found).toBe(1);
   });
 
-  test('подозрительная карточка из файла тоже выбывает, а не помечается «не работаем»', async () => {
+  test('подозрительная карточка из файла выбывает, а не помечается «не работаем»', async () => {
     const deps = await world();
     await deps.suppliers.saveCard(card('bad', 'прайс на арматуру для', { source: 'file' }));
     await deps.prices.saveImport(
