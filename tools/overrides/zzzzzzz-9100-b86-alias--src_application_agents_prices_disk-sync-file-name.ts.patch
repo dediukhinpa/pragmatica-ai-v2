@@ -1,0 +1,53 @@
+--- src/application/agents/prices/disk-sync-file-name.ts
++++ src/application/agents/prices/disk-sync-file-name.ts
+@@ -124,22 +124,40 @@
+ }
+ 
+ /**
+- * Точное или нормализованное совпадение с базой: то же ядро названия, иначе то же слитное
+- * написание. Несколько карточек - вызывающий спрашивает сотрудника.
++ * Прежние написания переименованной карточки: название при пометке (`unclearName`) и оно же,
++ * очищенное как имя файла («Бакалея 2026г» - «Бакалея»).
+  */
+-export function exactNameMatches(name: string, suppliers: readonly Supplier[]): Supplier[] {
++export function pastSupplierNames(supplier: Pick<Supplier, 'unclearName'>): string[] {
++  const past = supplier.unclearName;
++  if (past === undefined) return [];
++  const cleaned = priceFileSupplierName(past);
++  return cleaned === null ? [past] : [past, cleaned];
++}
++
++/** Карточки с тем же ядром названия, иначе с тем же слитным написанием. */
++function matchByNames(
++  name: string,
++  suppliers: readonly Supplier[],
++  namesOf: (supplier: Supplier) => readonly string[],
++): Supplier[] {
+   const core = coreOf(name);
+   if (core === '') return [];
+-  // Имена карточки: название, часть вне скобок, имена в скобках (`supplierNameAliases`).
+-  const hasCore = (item: Supplier): boolean =>
+-    supplierNameAliases(item.name).some((alias) => coreOf(alias) === core);
+-  const exact = suppliers.filter(hasCore);
++  const exact = suppliers.filter((item) => namesOf(item).some((alias) => coreOf(alias) === core));
+   if (exact.length > 0) return exact;
+   const compact = compactOf(name);
+   if (compact.length < MIN_COMPACT_CHARS) return [];
+-  return suppliers.filter((item) =>
+-    supplierNameAliases(item.name).some((alias) => compactOf(alias) === compact),
+-  );
++  return suppliers.filter((item) => namesOf(item).some((alias) => compactOf(alias) === compact));
++}
++
++/**
++ * Точное или нормализованное совпадение с базой: то же ядро названия, иначе то же слитное
++ * написание; настоящих совпадений нет - по прежним названиям переименованных карточек.
++ * Несколько карточек - вызывающий спрашивает сотрудника.
++ */
++export function exactNameMatches(name: string, suppliers: readonly Supplier[]): Supplier[] {
++  // Имена карточки: название, часть вне скобок, имена в скобках (`supplierNameAliases`).
++  const current = matchByNames(name, suppliers, (item) => supplierNameAliases(item.name));
++  return current.length > 0 ? current : matchByNames(name, suppliers, pastSupplierNames);
+ }
+ 
+ /** Пары соседних букв строки (для коэффициента Дайса). */

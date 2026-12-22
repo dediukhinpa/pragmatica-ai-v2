@@ -80,7 +80,7 @@ const sameSet = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((item, index) => item === b[index]);
 
 /** Что нужно от карточки для привязки файлов. */
-export type DiskCard = Pick<SupplierCard, 'name' | 'inn'> & {
+export type DiskCard = Pick<SupplierCard, 'name' | 'inn' | 'unclearName'> & {
   legalEntities?: readonly { name: string }[] | undefined;
 };
 
@@ -90,7 +90,8 @@ interface CardsHost {
 
 /** Названия, по которым ищутся файлы: имя поставщика и его юрлица. */
 function namesOf(card: DiskCard): string[][] {
-  return [card.name, ...(card.legalEntities ?? []).map((entity) => entity.name)]
+  // Прежнее название переименованной карточки: папка на диске могла остаться старой.
+  return [card.name, card.unclearName ?? '', ...(card.legalEntities ?? []).map((item) => item.name)]
     .map(significantStems)
     .filter((stems) => stems.join('').length >= MIN_NAME_CHARS);
 }

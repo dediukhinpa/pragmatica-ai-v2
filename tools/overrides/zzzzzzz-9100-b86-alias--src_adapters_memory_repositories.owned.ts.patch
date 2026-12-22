@@ -1,0 +1,45 @@
+--- src/adapters/memory/repositories.owned.ts
++++ src/adapters/memory/repositories.owned.ts
+@@ -1,4 +1,22 @@
+-import { cardFromParts, isWebFillContact, DEFAULT_SUPPLIER_STATUS, duplicateReasons, findDuplicateKeys, normalizeEmail, normalizeInn, parseSupplierNote, prepareCardForWrite, sortDuplicates, SUPPLIER_NOTES_READ_LIMIT, type DuplicateCandidate, type DuplicateMatch, type SupplierCard, type SupplierCardParts, type SupplierNote } from '../../domain/supplier-card';
++import {
++  cardFromParts,
++  isWebFillContact,
++  DEFAULT_SUPPLIER_STATUS,
++  duplicateReasons,
++  findDuplicateKeys,
++  normalizeEmail,
++  normalizeInn,
++  parseSupplierNote,
++  prepareCardForWrite,
++  matchesPastName,
++  withPastNameMatches,
++  SUPPLIER_NOTES_READ_LIMIT,
++  type DuplicateCandidate,
++  type DuplicateMatch,
++  type SupplierCard,
++  type SupplierCardParts,
++  type SupplierNote,
++} from '../../domain/supplier-card';
+ import { DomainError } from '@business-ai/core';
+ import { normalizeSku, priceItemKey } from '../../domain/price-diff';
+ import { NewerPriceVersionError, PriceBaseChangedError } from '../../domain/errors.owned';
+@@ -367,6 +385,7 @@
+   async findDuplicates(candidate: DuplicateCandidate): Promise<DuplicateMatch[]> {
+     const wanted = findDuplicateKeys(candidate);
+     const matches: DuplicateMatch[] = [];
++    const past: { supplierId: string; name: string }[] = [];
+     for (const [id, record] of this.items) {
+       if (id === candidate.id) continue;
+       const card = this.cardOf(record);
+@@ -374,8 +393,9 @@
+       const reasons = duplicateReasons(wanted, keys);
+       const [reason] = reasons;
+       if (reason !== undefined) matches.push({ supplierId: id, name: card.name, reason, reasons });
++      if (matchesPastName(wanted, card)) past.push({ supplierId: id, name: card.name });
+     }
+-    return sortDuplicates(matches);
++    return withPastNameMatches(matches, past);
+   }
+ 
+   async addNote(supplierId: string, input: SupplierNote): Promise<void> {

@@ -8,7 +8,8 @@ import {
   normalizeInn,
   parseSupplierNote,
   prepareCardForWrite,
-  sortDuplicates,
+  matchesPastName,
+  withPastNameMatches,
   SUPPLIER_NOTES_READ_LIMIT,
   type DuplicateCandidate,
   type DuplicateMatch,
@@ -417,6 +418,7 @@ export class MemorySupplierRepository implements SupplierRepository {
   async findDuplicates(candidate: DuplicateCandidate): Promise<DuplicateMatch[]> {
     const wanted = findDuplicateKeys(candidate);
     const matches: DuplicateMatch[] = [];
+    const past: { supplierId: string; name: string }[] = [];
     for (const [id, record] of this.items) {
       if (id === candidate.id) continue;
       const card = this.cardOf(record);
@@ -424,8 +426,9 @@ export class MemorySupplierRepository implements SupplierRepository {
       const reasons = duplicateReasons(wanted, keys);
       const [reason] = reasons;
       if (reason !== undefined) matches.push({ supplierId: id, name: card.name, reason, reasons });
+      if (matchesPastName(wanted, card)) past.push({ supplierId: id, name: card.name });
     }
-    return sortDuplicates(matches);
+    return withPastNameMatches(matches, past);
   }
 
   async addNote(supplierId: string, input: SupplierNote): Promise<void> {

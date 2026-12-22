@@ -389,7 +389,12 @@ async function cardsWithSites(
     const ids = suppliers.slice(from, from + CARD_BATCH).map((item) => item.id);
     for (const card of await deps.suppliers.getCards(ids)) sites.set(card.id, card.website);
   }
-  return suppliers.map((item) => ({ id: item.id, name: item.name, website: sites.get(item.id) }));
+  return suppliers.map((item) => ({
+    id: item.id,
+    name: item.name,
+    unclearName: item.unclearName,
+    website: sites.get(item.id),
+  }));
 }
 
 /** Файлы диска: кандидаты в портфолио без обращения к Диску Б24; отказы идут в строки. */

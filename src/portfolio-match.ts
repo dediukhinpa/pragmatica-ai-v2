@@ -30,6 +30,7 @@ export type PortfolioMatch<T extends MatchCard = MatchCard> =
 export interface MatchCard {
   id: string;
   name: string;
+  unclearName?: string | undefined;
   website?: string | undefined;
 }
 
@@ -203,6 +204,8 @@ interface IndexedCard<T extends MatchCard> {
 /** Индекс карточек: написания и частота слов по карточкам. */
 export interface PortfolioCardIndex<T extends MatchCard = MatchCard> {
   cards: IndexedCard<T>[];
+  /** Прежние названия переименованных карточек: слабее настоящих. */
+  past: IndexedCard<T>[];
   /** Сколько карточек содержат слово (скелет). */
   df: Map<string, number>;
 }
@@ -220,7 +223,11 @@ export function buildPortfolioCardIndex<T extends MatchCard>(
     if (site !== null) forms.push(site);
     return { card, forms };
   });
-  return { cards: indexed, df };
+  const past = cards.flatMap((card): IndexedCard<T>[] => {
+    const name = card.unclearName;
+    return name === undefined || name === card.name ? [] : [{ card, forms: nameForms(name) }];
+  });
+  return { cards: indexed, past, df };
 }
 
 /** Слова `inner` идут подряд внутри `outer`. */
@@ -324,6 +331,17 @@ function sharingCards<T extends MatchCard>(index: PortfolioCardIndex<T>, segment
  * названия, но все значимые слова той же части есть и у другой карточки - выбор неоднозначен.
  */
 function bestCards<T extends MatchCard>(
+  index: PortfolioCardIndex<T>,
+  text: string,
+): { tier: number; cards: T[] } {
+  const current = bestNamed(index, text);
+  if (current.tier >= TIER_CORE || index.past.length === 0) return current;
+  // Настоящего названия целиком нет - полное совпадение с прежним сильнее частичного.
+  const past = bestNamed({ ...index, cards: index.past }, text);
+  return past.tier >= TIER_CORE || current.tier === 0 ? past : current;
+}
+
+function bestNamed<T extends MatchCard>(
   index: PortfolioCardIndex<T>,
   text: string,
 ): { tier: number; cards: T[] } {
