@@ -123,8 +123,9 @@ function isNewColumn(
 }
 
 /**
- * Повтор листа: строки - позиции прайса, столбцы прайса на месте, и ни один столбец не принёс
- * новых значений - сколько бы их ни было. Выборку и «оставь только» делает updatePriceSheet.
+ * Повтор листа: строки - позиции прайса, столбцы прайса на месте, и нет нового столбца - с
+ * незнакомым заголовком и своими значениями. Пересчитанные цены под прежним заголовком - тот же
+ * прайс без фото. Выборку и «оставь только» делает updatePriceSheet.
  */
 function repeats(table: Table, asked: Asked): boolean {
   const header = table.rows.slice(0, table.headerRows);
@@ -149,7 +150,8 @@ function repeats(table: Table, asked: Asked): boolean {
   const covered = titles.filter((parts) => columns.some((column) => matches(parts, column)));
   const sameRows = rows.filter((row) => row.some((value) => prices.own.has(value))).length;
   return covered.length >= titles.length * SAME_SHARE && sameRows >= rows.length * SAME_SHARE &&
-    !columns.some((_column, col) => isNewColumn(col, rows, prices));
+    !columns.some((column, col) =>
+      !titles.some((parts) => matches(parts, column)) && isNewColumn(col, rows, prices));
 }
 
 /** Прайс, с которым сравнивать: имя для ответа, путь для updatePriceSheet и его листы. */

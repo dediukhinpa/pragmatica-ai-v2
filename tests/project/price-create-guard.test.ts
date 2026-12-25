@@ -119,6 +119,20 @@ describe('createFile у агента цен', () => {
       expect(sent).toEqual([]);
     });
 
+  test('пересчитанные цены под прежними заголовками - повтор, с новым столбцом - нет',
+    async () => {
+      await putPrice();
+      const raised = (source: ReturnType<typeof table>) => ({
+        ...source,
+        rows: source.rows.map((row) => row.map((value, col) =>
+          (col === 2 || col === 3 ? String(Math.round(Number(value) * 110) / 100) : value))),
+      });
+      await expect(createFile(raised(table(NAMES)))).rejects.toThrow('keep=true');
+      expect(sent).toEqual([]);
+      await createFile(raised(widened(STOCK)));
+      expect(sent).toHaveLength(1);
+    });
+
   test('выборка строк теми же столбцами отклоняется и называет keep=true', async () => {
     await putPrice();
     for (const count of [1, 3]) {
