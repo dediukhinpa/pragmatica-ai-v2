@@ -20,6 +20,8 @@ const SAME_SHARE = 0.7;
 /** Доля заполненных и взятых из прайса значений, отличающая новый столбец. */
 const NEW_FILLED_SHARE = 0.5;
 const CENTS = 100;
+/** Подписи столбца порядковых номеров после normalize («№» становится пустой строкой). */
+const ORDINAL_TITLE = /^(?:(?:n|номер)(?: п п)?|п п)$/u;
 /** В прайсе меньше позиций сравнивать не с чем: совпадение было бы случайным. */
 const MIN_POSITIONS = 3;
 /** Столько последних присланных файлов смотрим. */
@@ -122,10 +124,27 @@ function isNewColumn(
   return enough && taken < filled.length * NEW_FILLED_SHARE;
 }
 
+/** Нумерация: без букв и цифр в подписи, подпись номера или целые подряд. */
+function isOrdinal(column: string, col: number, rows: readonly string[][]): boolean {
+  if (column === '' || ORDINAL_TITLE.test(column)) return true;
+  const values = rows.map((row) => row[col] ?? '').filter((value) => value !== '').map(Number);
+  return values.length > 1 && values.every((value, at) =>
+    Number.isInteger(value) && (at === 0 || value === (values[at - 1] ?? 0) + 1));
+}
+
+/** «Цена» и «Цена, руб.»: все слова одной подписи есть в другой. */
+function renamed(title: string, column: string): boolean {
+  const inside = (part: string, whole: string): boolean => {
+    const words = new Set(whole.split(' '));
+    return part !== '' && part.split(' ').every((word) => words.has(word));
+  };
+  return inside(title, column) || inside(column, title);
+}
+
 /**
  * Повтор листа: строки - позиции прайса, столбцы прайса на месте, и нет нового столбца - с
- * незнакомым заголовком и своими значениями. Пересчитанные цены под прежним заголовком - тот же
- * прайс без фото. Выборку и «оставь только» делает updatePriceSheet.
+ * незнакомым заголовком и своими значениями. Пересчитанные цены под прежним или дополненным
+ * заголовком - тот же прайс без фото. Выборку и «оставь только» делает updatePriceSheet.
  */
 function repeats(table: Table, asked: Asked): boolean {
   const header = table.rows.slice(0, table.headerRows);
@@ -147,11 +166,20 @@ function repeats(table: Table, asked: Asked): boolean {
   if (prices.own.size < MIN_POSITIONS || rows.length === 0) return false;
   const matches = (parts: readonly string[], column: string): boolean =>
     parts.includes(column) || parts.join(' ') === column;
-  const covered = titles.filter((parts) => columns.some((column) => matches(parts, column)));
+  const missing = titles.filter((parts) => !columns.some((column) => matches(parts, column)));
+  const unknown = columns.map((column, col) => ({ column, col }))
+    .filter(({ column }) => !titles.some((parts) => matches(parts, column)));
+  // Подпись прайса, которой в копии нет, могли дополнить или сократить
+  const retitled = new Map(unknown.map(({ column, col }) => [
+    col, missing.find((parts) => renamed(parts.join(' '), column) ||
+      renamed(parts.at(-1) ?? '', column)),
+  ]));
+  const absent = missing.filter((parts) => ![...retitled.values()].includes(parts));
+  const covered = titles.length - absent.length;
   const sameRows = rows.filter((row) => row.some((value) => prices.own.has(value))).length;
-  return covered.length >= titles.length * SAME_SHARE && sameRows >= rows.length * SAME_SHARE &&
-    !columns.some((column, col) =>
-      !titles.some((parts) => matches(parts, column)) && isNewColumn(col, rows, prices));
+  return covered >= titles.length * SAME_SHARE && sameRows >= rows.length * SAME_SHARE &&
+    !unknown.some(({ column, col }) => retitled.get(col) === undefined &&
+      !isOrdinal(column, col, rows) && isNewColumn(col, rows, prices));
 }
 
 /** Прайс, с которым сравнивать: имя для ответа, путь для updatePriceSheet и его листы. */

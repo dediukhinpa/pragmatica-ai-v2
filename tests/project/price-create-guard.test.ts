@@ -14,7 +14,7 @@ import {
   type FullPricesDeps,
 } from '../agents/prices-support';
 import { PriceWorkbook } from '../../src/price-sheet/workbook';
-import { FIRST, HEADERS, NAMES, sweets } from './price-rows-fixture';
+import { FIRST, HEADERS, NAMES, book, sweets, type Value } from './price-rows-fixture';
 import { buildPragmatika } from './support';
 
 afterAll(removeTempDirs);
@@ -79,7 +79,7 @@ const SECTION: [string, (at: number) => string] = [
   'Раздел', (at) => (at < 4 ? 'Коробка' : at < 6 ? 'НАБОРЫ' : at < 8 ? 'ДЖЕМЫ' : 'СИРОПЫ'),
 ];
 const EMPTY_NOTE: [string, (at: number) => string] = ['Примечание', () => ''];
-const STOCK: [string, (at: number) => string] = ['Остаток', (at) => String(501 + at)];
+const STOCK: [string, (at: number) => string] = ['Остаток', (at) => String(501 + at * 3)];
 
 /** 9 из 10 позиций, один заголовок и одно название искажены. */
 const DISTORTED = table(
@@ -170,6 +170,98 @@ describe('createFile у агента цен', () => {
       }),
     } as unknown as FullPricesDeps['parser'];
     await expect(createFile(DISTORTED)).rejects.toThrow('updatePriceSheet');
+  });
+
+  describe('прайс со столбцом «№» и двухэтажной шапкой', () => {
+    const TITLES = ['Раздел', 'Фото', '№', 'Наименование', 'Цена', 'Вес, кг', 'Шт в коробке',
+      'Сумма'];
+    const ITEMS = Array.from({ length: 30 }, (_, i) => ({
+      name: `Изделие ${String(i + 1).padStart(3, '0')}`,
+      section: `Раздел ${Math.floor(i / 10) + 1}`,
+      price: 107 + i * 7,
+      deleted: i % 2 === 0 && i < 26,
+    }));
+    type Item = (typeof ITEMS)[number];
+    const values = (item: Item, number: number, factor: number): Array<string | number | null> => {
+      const price = Math.round(item.price * factor * 100) / 100;
+      const sum = Math.round(price * 1200) / 100;
+      return [item.section, null, number, item.name, price, 0.5, 12, sum];
+    };
+    const price = () => book({
+      rows: [
+        [...TITLES.slice(0, 6), 'Коробка', null],
+        [null, null, null, null, null, null, ...TITLES.slice(6)],
+        ...ITEMS.map((item, i): Value[] => values(item, i + 1, 1)),
+      ],
+      merges: ['A1:A2', 'B1:B2', 'C1:C2', 'D1:D2', 'E1:E2', 'F1:F2', 'G1:H1'],
+    });
+    interface Copy {
+      columns: string[];
+      rows: Array<Array<string | number | null>>;
+    }
+    const copy = (items: readonly Item[], factor = 1): Copy => ({
+      columns: [...TITLES],
+      rows: items.map((item, i) => values(item, i + 1, factor)),
+    });
+    const kept = ITEMS.filter(({ deleted }) => !deleted);
+    const retold = (): Copy => {
+      const made = copy(kept, 1.1);
+      made.columns[4] = 'Цена, руб.';
+      const [first] = made.rows;
+      if (first !== undefined) first[3] = `${String(first[3])} (опт)`;
+      return made;
+    };
+    const COPIES: Array<[string, () => Copy]> = [
+      ['дословная', () => copy(ITEMS)],
+      ['без 13 строк с перенумерацией', () => copy(kept)],
+      ['с новыми ценами и переименованной «Ценой»', retold],
+    ];
+    const stocked = ({ columns, rows }: Copy): Copy => ({
+      columns: [...columns, 'Остаток'],
+      rows: rows.map((row, i) => [...row, 501 + i * 3]),
+    });
+    const send = async (made: Copy): Promise<unknown> => {
+      await deps.intake.put(EMPLOYEE_THREAD, 'Изделия.xlsx', price());
+      return createFile({ kind: 'xlsx', fileName: 'Копия', ...made });
+    };
+
+    test.each(COPIES)('копия %s - отказ, с «Остатком» - проходит', async (_name, made) => {
+      await expect(send(made())).rejects.toThrow('keep=true');
+      expect(sent).toEqual([]);
+      await send(stocked(made()));
+      expect(sent).toHaveLength(1);
+    });
+
+    test('номера под любым заголовком новыми не считаются', async () => {
+      for (const title of ['№ п/п', 'N', 'Номер', '', 'Позиция по порядку']) {
+        const made = copy(kept);
+        made.columns[2] = title;
+        // Под названным заголовком номера могут идти и с пропусками
+        const gaps = ['№ п/п', 'N', 'Номер', ''].includes(title);
+        made.rows.forEach((row, i) => {
+          row[2] = gaps ? 1001 + i * 2 : i + 1;
+        });
+        await expect(send(made)).rejects.toThrow('keep=true');
+      }
+    });
+
+    test('«Цена со скидкой» рядом с «Ценой» - новый столбец', async () => {
+      const made = copy(ITEMS);
+      await send({
+        columns: [...made.columns, 'Цена со скидкой'],
+        rows: made.rows.map((row, i) => [...row, 9001 + i * 3]),
+      });
+      expect(sent).toHaveLength(1);
+    });
+
+    test('без столбцов «Фото» и «Раздел», но с «Остатком» - проходит', async () => {
+      const made = stocked(copy(ITEMS));
+      await send({
+        columns: made.columns.slice(2),
+        rows: made.rows.map((row) => row.slice(2)),
+      });
+      expect(sent).toHaveLength(1);
+    });
   });
 
   test('сбой сравнения не мешает создать файл', async () => {
