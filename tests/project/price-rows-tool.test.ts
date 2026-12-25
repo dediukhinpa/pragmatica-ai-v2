@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { removeTempDirs } from '@business-ai/testing';
 import { PriceWorkbook } from '../../src/price-sheet/workbook';
-import { likenessOf, weightsOf, type Likeness } from '../../src/price-sheet/select-rows';
+import { likenessOf, planRows, weightsOf, type Likeness } from '../../src/price-sheet/select-rows';
 import { PRICE_SHEET_PROMPT, updatePriceSheet } from '../../src/price-sheet-tool';
 import {
   configureTurnFileBuffer,
@@ -20,6 +20,10 @@ import {
 import { FIRST, NAMES, TOTAL, book, numbered, sweets, type Value } from './price-rows-fixture';
 
 afterAll(removeTempDirs);
+
+/** Случайных таблиц в переборе; длинный прогон - PRICE_FUZZ_CASES. */
+const FUZZ_CASES = 400;
+const FUZZ_TIMEOUT_MS = 600_000;
 
 /** Жалоба 23.12: удаление и добавление строк прямо в прайсе сотрудника. */
 
@@ -109,13 +113,13 @@ describe('названия, слова и номера строк', () => {
   });
 
   test('items: две строки или ни одной - вопрос, ничего не удалено', async () => {
-    const out = await update(del({ items: ['Джем', 'Халва'] }));
+    const out = await update(del({ items: ['вишневый', 'Халва'] }));
     expect(out.status).toBe('need_choice');
     expect(out.choices.map(({ label, count }) => [label, count])).toEqual([
-      ['Джем', 2], ['Халва', 0],
+      ['вишневый', 2], ['Халва', 0],
     ]);
     expect(sent).toHaveLength(0);
-    const all = await update(del({ items: ['Джем'], match: 'all' }));
+    const all = await update(del({ items: ['вишневый'], match: 'all' }));
     expect(all.rows?.removedCount).toBe(2);
   });
 
@@ -135,7 +139,7 @@ describe('названия, слова и номера строк', () => {
     const out = await update(del({ text: 'подарки' }), mixed);
     expect(out.status).toBe('need_choice');
     expect(out.choices.map(({ match, count }) => [match, count])).toEqual([
-      ['название', 1], ['раздел', 2], ['all', 3],
+      ['раздел', 2], ['название', 1], ['all', 3],
     ]);
   });
 
@@ -558,7 +562,7 @@ describe('ревью 1: чего нельзя удалить молча', () => 
     const path = await put();
     await chatTurn(async () => {
       await run({ path, ...del({ text: 'сироп' }) });
-      for (const request of [del({ items: ['Джем'] }), del({ text: 'халва' })]) {
+      for (const request of [del({ items: ['вишневый'] }), del({ text: 'халва' })]) {
         const out = await run({ path, ...request });
         expect(out.delivered).toBe(false);
         expect(out.message).not.toContain('не менялись');
@@ -813,6 +817,187 @@ describe('ревью 2: неясные строки, «без», разделы'
       expect(out.status).toBe('sent');
     }
   });
+
+  const catalogue = () => book({
+    rows: [
+      head, ['Вафли', '1кг', 1], ['НАБОРЫ'], ['Ассорти праздничное', '1кг', 2],
+      ['Коробка конфет', '1кг', 3], ['ПРОЧЕЕ'], ['Открытка к набору', '1кг', 4],
+      ['Пакет', '1кг', 5],
+    ],
+  });
+  const SET = ['Ассорти праздничное', 'Коробка конфет'];
+  const CARD = 'Открытка к набору';
+  const ALL = ['Вафли', ...SET, CARD, 'Пакет'];
+  const CONDITIONS: Array<[string, object]> = [
+    ['items', { items: ['НАБОРЫ'] }], ['text', { text: 'наборы' }],
+    ['text «раздел»', { text: 'раздел наборы' }], ['keep', { text: 'наборы', keep: true }],
+  ];
+
+  test.each(CONDITIONS)('Г2 (%s): название раздела - вопрос, варианты делают названное',
+    async (_name, condition) => {
+      const asked = await update(del(condition), catalogue());
+      expect(asked).toMatchObject({ status: 'need_choice', delivered: false });
+      expect(asked.choices.map(({ match }) => match)).toEqual(
+        ['строка', 'раздел', 'название', 'all'],
+      );
+      const named: Record<string, string[]> = {
+        строка: ['НАБОРЫ'], раздел: SET, название: [CARD], all: [...SET, CARD],
+      };
+      const keep = 'keep' in condition;
+      for (const [match, rows] of Object.entries(named)) {
+        const out = await update(del({ ...condition, match }), catalogue());
+        const gone = keep ? ALL.filter((name) => !rows.includes(name)) : rows;
+        expect(out.status).toBe('sent');
+        expect(out.rows?.removed.map(({ name }) => name)).toEqual(gone);
+      }
+    });
+
+  test('Г2: явный раздел и совпадение вне его - вопрос, без совпадения - сразу', async () => {
+    const merged = book({
+      rows: [
+        ['Раздел', 'Наименование', 'Цена'], ['НАБОРЫ', 'Ассорти', 1], [null, 'Коробка', 2],
+        ['ПРОЧЕЕ', CARD, 3], [null, 'Пакет', 4],
+      ],
+      merges: ['A2:A3', 'A4:A5'],
+    });
+    for (const request of [{ items: ['набор'] }, { text: 'наборы' }]) {
+      const out = await update(del(request), merged);
+      expect(out.choices.map(({ match }) => match)).toEqual(['раздел', 'название', 'all']);
+      const section = await update(del({ ...request, match: 'раздел' }), merged);
+      expect(section.rows?.removed.map(({ name }) => name)).toEqual(['Ассорти', 'Коробка']);
+    }
+    const plain = await update(del({ items: ['прочее'] }), merged);
+    expect(plain.rows?.removed.map(({ name }) => name)).toEqual([CARD, 'Пакет']);
+  });
+
+  test('Г2: длинная строка со словом - приписка и при keep', async () => {
+    const goods = book({
+      rows: [
+        head, ['Ирис мятный', '1кг', 1], ['Новинка сезона мятный шоколад'], ['Нуга', '1кг', 2],
+      ],
+    });
+    for (const keep of [false, true]) {
+      const out = await update(del({ text: 'мятный', ...(keep ? { keep } : {}) }), goods);
+      expect(out.status).toBe('sent');
+      expect(out.message).toContain('строк с одним названием оставлено: 1');
+    }
+  });
+
+  test('Г2: строка раздела сразу под шапкой - тоже раздел, а не часть шапки', async () => {
+    const first = book({
+      rows: [
+        head, ['НАБОРЫ'], ['Ассорти', '1кг', 1], ['ПРОЧЕЕ'], ['Открытка к набору', '1кг', 2],
+      ],
+    });
+    const out = await update(del({ text: 'наборы' }), first);
+    expect(out.choices.map(({ match }) => match)).toEqual(
+      ['строка', 'раздел', 'название', 'all'],
+    );
+    const section = await update(del({ text: 'наборы', match: 'раздел' }), first);
+    expect(section.rows?.removed.map(({ name }) => name)).toEqual(['Ассорти']);
+  });
+
+  test('Г2: у пустого раздела предлагается только то, что есть', async () => {
+    const goods = book({
+      rows: [head, ['Открытка к набору', '1кг', 2], ['Пакет', '1кг', 5], ['НАБОРЫ']],
+    });
+    const out = await update(del({ text: 'наборы' }), goods);
+    expect(out.choices.map(({ match }) => match)).toEqual(['строка', 'название', 'all']);
+  });
+
+  test('повтор названия в разделе добавляется, но называется', async () => {
+    const values = [{ column: 'Наименование', value: 'Коробка конфет' }];
+    const twice = await update({ addRows: [{ section: 'наборы', values }] }, catalogue());
+    expect(twice.status).toBe('sent');
+    expect(twice.message).toContain('позиция «Коробка конфет» в разделе уже была, теперь их две');
+    const other = await update({ addRows: [{ section: 'прочее', values }] }, catalogue());
+    expect(other.message).not.toContain('уже была');
+  });
+
+  test('вопрос по предлогу называет найденные строки', async () => {
+    const goods = book({ rows: [head, ['Мармелад в сахаре', '1кг', 1], ['Ирис', '1кг', 2]] });
+    const out = await update(del({ text: 'с сахаром' }), goods);
+    expect(out.choices.map(({ label }) => label).join()).toContain('«Мармелад в сахаре»');
+    expect(out.choices.map(({ label }) => label).join()).not.toContain('со словом');
+  });
+
+  test('перебор: раздел по названию - вопрос или он сам, чужое без вопроса не удаляется', () => {
+    let seed = 20261225;
+    const random = (limit: number): number => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % limit;
+    };
+    const WORDS = ['наборы', 'джемы', 'сиропы', 'чай'];
+    const word = (): string => WORDS[random(WORDS.length)] ?? '';
+    const cases = Number(process.env['PRICE_FUZZ_CASES'] ?? FUZZ_CASES);
+    let asked = 0;
+    for (let at = 0; at < cases; at += 1) {
+      const rows: Value[][] = [['Раздел', 'Наименование', 'Цена']];
+      const merges: string[] = [];
+      /** Разделы: подпись и названия позиций под ней. */
+      const sections: Array<[string, string[]]> = [];
+      const names: string[] = [];
+      let id = 0;
+      const item = (): string => {
+        id += 1;
+        const name = random(4) === 0 ? `Товар${id} ${word()}` : `Товар${id}`;
+        names.push(name);
+        return name;
+      };
+      const merged = random(2) === 0;
+      for (let block = 0; block < 2 + random(3); block += 1) {
+        const label = word();
+        const inside = Array.from({ length: 2 + random(3) }, item);
+        sections.push([label, inside]);
+        if (merged) {
+          merges.push(`A${rows.length + 1}:A${rows.length + inside.length}`);
+          inside.forEach((name, i) => rows.push([i === 0 ? label : null, name, id]));
+        } else {
+          // Строка раздела: с объединением на столбцы или без него
+          if (random(2) === 0) merges.push(`A${rows.length + 1}:C${rows.length + 1}`);
+          rows.push([label]);
+          inside.forEach((name) => rows.push(['-', name, id]));
+        }
+      }
+      const wanted = word();
+      const keep = random(4) === 0;
+      const condition = {
+        ...(random(2) === 0 ? { text: wanted } : { items: [wanted] }),
+        ...(keep ? { keep } : {}),
+      };
+      const table = new PriceWorkbook(book({ rows, merges }));
+      const own = sections.filter(([label]) => label === wanted).flatMap(([, list]) => list);
+      const named = names.filter((name) => name.split(' ').includes(wanted));
+      const plan = planRows(table, [condition], []);
+      const where = JSON.stringify({ at, rows, merges, condition });
+      const removedBy = (made: typeof plan): string[] =>
+        made.status === 'ok' ? made.removed.map(({ name }) => name).sort() : [];
+      const inverse = (list: string[]): string[] =>
+        (keep ? names.filter((name) => !list.includes(name)) : list).sort();
+      if (plan.status === 'ok') {
+        const gone = removedBy(plan);
+        if (own.length > 0) expect([where, gone]).toEqual([where, inverse(own)]);
+        else if (!keep) {
+          expect([where, gone.filter((name) => !named.includes(name))]).toEqual([where, []]);
+        }
+      }
+      if (plan.status !== 'need_choice') continue;
+      asked += 1;
+      for (const choice of plan.choices.filter(({ match }) => match !== '')) {
+        const picked = planRows(table, [{ ...condition, match: choice.match }], []);
+        if (picked.status === 'refused') continue;
+        const listed = choice.names.filter((name) =>
+          names.includes(name) || choice.match === 'строка');
+        const rowOnly = choice.match === 'строка';
+        const expected = rowOnly && !keep ? listed.sort() : inverse(listed.filter(
+          (name) => names.includes(name)));
+        // «Оставить всё» - удалять нечего, файл не отправляется
+        expect([where, choice.match, picked.status, removedBy(picked)])
+          .toEqual([where, choice.match, expected.length > 0 ? 'ok' : 'no_rows', expected]);
+      }
+    }
+    expect(asked).toBeGreaterThan(0);
+  }, FUZZ_TIMEOUT_MS);
 
   test('память номеров: правка исходного файла начинает цепочку заново', async () => {
     const turn = chat();
