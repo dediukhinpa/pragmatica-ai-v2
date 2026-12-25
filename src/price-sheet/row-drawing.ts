@@ -3,7 +3,7 @@ import { attribute } from './row-xml';
 
 /**
  * Картинки, фигуры и диаграммы при правке строк. Снимок принадлежит строке, где он занимает больше
- * всего высоты (или всему объединению этой ячейки); с ней он остаётся, двигается или убирается.
+ * всего высоты (или объединению этой ячейки в самом занятом столбце); с ней он и остаётся.
  */
 
 const EMU_PER_POINT = 12_700;
@@ -157,9 +157,18 @@ export function moveDrawing(xml: string, { map, before, after, merges }: Layout)
       if (covered > most) [host, most] = [row, covered];
       last = row;
     }
+    // Столбец - тоже по наибольшей доле: снимок раздела часто начинается в узком поле слева
+    const start = left(from.col) + from.colOff;
+    const side = to === undefined ? start + Number(size?.[1] ?? 0) : left(to.col) + to.colOff;
+    let column = from.col;
+    let widest = -1;
+    for (let col = from.col; col === from.col || left(col) < side; col += 1) {
+      const covered = Math.min(side, left(col + 1)) - Math.max(start, left(col));
+      if (covered > widest) [column, widest] = [col, covered];
+    }
     const section = merges.find(
       (item) => item.top < item.bottom && item.top <= host && host <= item.bottom &&
-        item.left <= from.col && from.col <= item.right,
+        item.left <= column && column <= item.right,
     );
     const single = map.moved(host);
     const hosts = section !== undefined
@@ -206,10 +215,8 @@ export function moveDrawing(xml: string, { map, before, after, merges }: Layout)
       const tail = locate(position + tall, after.height, newTop, head.index);
       let next: Marker = { ...to, row: tail.index, rowOff: tail.offset };
       if (scale !== 1) {
-        const start = left(from.col) + from.colOff;
-        const wide = (left(to.col) + to.colOff - start) * scale;
-        const side = locate(start + wide, before.width, left, from.col);
-        next = { ...next, col: side.index, colOff: side.offset };
+        const edge = locate(start + (side - start) * scale, before.width, left, from.col);
+        next = { ...next, col: edge.index, colOff: edge.offset };
       }
       result = writeMarker(result, 'to', next);
     }

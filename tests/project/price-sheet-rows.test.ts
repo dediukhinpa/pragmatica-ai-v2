@@ -79,7 +79,6 @@ function workbook(spec: Book): Uint8Array {
         [string, string, string]]),
       ...(spec.sheetRels ?? []),
     ])],
-    ...(spec.extra ?? []),
   ];
   if (anchors.length > 0) {
     parts.push(
@@ -91,7 +90,9 @@ function workbook(spec: Book): Uint8Array {
         (id): [string, string] => [`xl/media/${id}.png`, `bytes-${id}`]),
     );
   }
-  return new Uint8Array(zipTextParts(parts));
+  // Последними: часть из `extra` заменяет одноимённую
+  parts.push(...(spec.extra ?? []));
+  return new Uint8Array(zipTextParts([...new Map(parts)]));
 }
 
 const edits = (remove: number[], insert: RowInsert[] = []): RowEdits =>
@@ -267,6 +268,20 @@ describe('editRows: картинки', () => {
     expect(drawing).toContain(`${marker('from', [1, 0], 0)}${marker('to', [2, 20], 0)}`);
     expect(drawing).toContain('cx="80000" cy="160000"');
     expect(run(bytesIn, edits([2, 3, 4])).result.picturesRemoved).toBe(1);
+  });
+
+  test('снимок раздела, начатый в узком столбце левее, относится к разделу', () => {
+    const wide = anchor({ from: [1, 5], to: [3, 15], id: 'a', col: 0 })
+      // От правого края узкого столбца A до середины столбца C
+      .replace('<xdr:colOff>0</xdr:colOff>', `<xdr:colOff>${EMU}</xdr:colOff>`)
+      .replace(/(<xdr:to><xdr:col>)0/, '$12');
+    const out = run(price({
+      head: '<cols><col min="1" max="1" width="1"/></cols>',
+      tail: '<mergeCells count="1"><mergeCell ref="B2:B4"/></mergeCells>',
+      anchors: [{ from: [6, 1], to: [6, 2], id: 'a' }],
+      extra: [['xl/drawings/drawing1.xml', `<xdr:wsDr>${wide}</xdr:wsDr>`]],
+    }), edits([3]));
+    expect(out.result).toMatchObject({ picturesShrunk: 1, picturesRemoved: 0 });
   });
 });
 
