@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { removeTempDirs } from '@business-ai/testing';
 import { PriceWorkbook } from '../../src/price-sheet/workbook';
-import { weightsOf } from '../../src/price-sheet/select-rows';
+import { likenessOf, weightsOf } from '../../src/price-sheet/select-rows';
 import { PRICE_SHEET_PROMPT, updatePriceSheet } from '../../src/price-sheet-tool';
 import {
   configureTurnFileBuffer,
@@ -274,6 +274,136 @@ describe('порядок правок и повторы', () => {
     });
     expect(sent).toHaveLength(2);
     expect(names()).toEqual(NAMES.slice(5));
+  });
+});
+
+describe('слова по основе', () => {
+  const list = (...names: string[]) => book({
+    rows: [['Наименование', 'Цена'], ...names.map((name, i) => [name, i + 1])],
+  });
+  const asked = async (request: object, bytes: Uint8Array<ArrayBuffer>) =>
+    (await update(del(request), bytes)).choices.map(({ match, count }) => [match, count]);
+
+  test('окончания - то же слово, начало слова - производное', () => {
+    for (const word of ['чай', 'чая', 'чаем', 'чаи']) {
+      expect(likenessOf(word, 'чай')).toBe('exact');
+    }
+    expect(likenessOf('Чайник', 'чай')).toBe('derived');
+    expect(likenessOf('с апельсином', 'апельсин')).toBe('exact');
+    expect(likenessOf('апельсины', 'апельсином')).toBe('exact');
+    expect(likenessOf('апельсиновый', 'апельсином')).toBe('derived');
+    expect(likenessOf('сольвент', 'соль')).toBe('derived');
+    expect(likenessOf('Клей ABC-12', 'ABC-1')).toBe('none');
+    expect(likenessOf('Клей ABC-1, синий', 'abc-1')).toBe('exact');
+    expect(likenessOf('Wolfram', 'wolf')).toBe('none');
+  });
+
+  test('чай и чайники: вопрос точно / all', async () => {
+    const goods = list('Чай черный', 'Набор для чая', 'Чайник', 'Кофе');
+    expect(await asked({ text: 'чай' }, goods)).toEqual([['точно', 2], ['all', 3]]);
+    expect(sent).toHaveLength(0);
+    const exact = await update(del({ text: 'чай', match: 'точно' }), goods);
+    expect(exact.rows?.removedCount).toBe(2);
+    expect(exact.rows?.notes.join()).toContain('производных 1');
+  });
+
+  test('только производные: вопрос, а не удаление', async () => {
+    expect(await asked({ text: 'чай' }, list('Чайник', 'Кофе'))).toEqual([['all', 1]]);
+    expect(await asked({ items: ['чай'] }, list('Чайник', 'Кофе'))).toEqual([['all', 1]]);
+    expect(sent).toHaveLength(0);
+  });
+
+  test('апельсин: «с апельсином» и «апельсиновый» - вопрос', async () => {
+    const goods = list('Зефир с апельсином', 'Апельсиновый джем', 'Ирис');
+    expect(await asked({ text: 'апельсин' }, goods)).toEqual([['точно', 1], ['all', 2]]);
+  });
+
+  test('items: точное название главнее производного', async () => {
+    const out = await update(del({ items: ['чай'] }), list('Чай черный', 'Чайник', 'Кофе'));
+    expect(out.rows?.removed.map(({ name }) => name)).toEqual(['Чай черный']);
+  });
+
+  test('зефир в названиях и разделе ЗЕФИР: без вопроса', async () => {
+    const goods = book({
+      rows: [
+        ['Раздел', 'Наименование', 'Цена'],
+        ['ЗЕФИР', 'Зефир ванильный', 1],
+        [null, 'Зефир манго', 2],
+        ['ПРОЧЕЕ', 'Ирис', 3],
+      ],
+      merges: ['A2:A3'],
+    });
+    const out = await update(del({ text: 'зефир' }), goods);
+    expect(out.rows).toMatchObject({ removedCount: 2, notes: [] });
+  });
+
+  test('раздел добавления: производное слово - вопрос', async () => {
+    const out = await update({ addRows: [{ section: 'сиропный', values: NEW_ROW }] });
+    expect(out.status).toBe('need_choice');
+    const near = await update({ addRows: [{ section: 'набор', values: NEW_ROW }] });
+    expect(near.status).toBe('sent');
+  });
+});
+
+describe('вопрос задаётся сотруднику, а не модели самой себе', () => {
+  const WEIGHT = { weight: '1 кг' };
+
+  /** Один ход сотрудника. */
+  async function inTurn(work: () => Promise<void>): Promise<void> {
+    const store = createTurnFileStore();
+    await runInTurnFileStore(store, work);
+  }
+
+  test('после need_choice строки в этом ходе не меняются, в следующем - меняются', async () => {
+    const path = await put();
+    await inTurn(async () => {
+      const asked = await run({ path, ...del(WEIGHT) });
+      const retries = [
+        del({ ...WEIGHT, match: 'all' }),
+        del({ items: [NAMES[0]] }),
+        { addRows: [{ section: 'ДЖЕМЫ', values: NEW_ROW }] },
+      ];
+      for (const retry of retries) {
+        const out = await run({ path, ...retry });
+        expect(out).toMatchObject({ status: 'need_choice', delivered: false });
+        expect(out.choices).toEqual(asked.choices);
+        expect(out.message).toContain('ответа ещё не было');
+      }
+      expect(sent).toHaveLength(0);
+      const filled = await run({
+        path, fills: [{ source: 'Цена за кг', target: 'Новая', factors: [2] }],
+      });
+      expect(filled.status).toBe('sent');
+    });
+    await inTurn(async () => {
+      const out = await run({ path, ...del({ ...WEIGHT, match: 'all' }) });
+      expect(out.rows?.removedCount).toBe(5);
+    });
+  });
+
+  test('no_rows другое условие в этом ходе не запрещает', async () => {
+    const path = await put();
+    await inTurn(async () => {
+      expect((await run({ path, ...del({ text: 'халва' }) })).status).toBe('no_rows');
+      expect((await run({ path, ...del({ text: 'джем' }) })).status).toBe('sent');
+    });
+  });
+
+  test('match сразу первым вызовом при разных группах: в notes видно, что удалено', async () => {
+    const all = await update(del({ ...WEIGHT, match: 'all' }));
+    expect(all.rows?.notes.join()).toContain('по названию - 4, по столбцу «Вес» - 1');
+    const named = await update(del({ ...WEIGHT, match: 'название' }));
+    expect(named.rows?.notes.join()).toContain('по названию - 4');
+    expect(named.rows?.notes.join()).not.toContain('по столбцу «Вес» - 1,');
+    const plain = await update(del({ text: 'джем', match: 'all' }));
+    expect(plain.rows?.notes).toEqual([]);
+  });
+
+  test('rows без листа при двух листах с позициями: вопрос о листе', async () => {
+    const rows = [['Наименование', 'Цена'], ['Ирис', 1], ['Нуга', 2], ['Халва', 3]];
+    const out = await update(del({ rows: [2] }), book({ rows }, { rows }));
+    expect(out).toMatchObject({ status: 'need_choice', delivered: false });
+    expect(out.choices.map(({ sheet }) => sheet)).toEqual(['Лист1', 'Лист2']);
   });
 });
 

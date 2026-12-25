@@ -103,8 +103,17 @@ const MAX_NAME_CHARS = 120;
 const USUAL_SHARE = 0.5;
 /** Доля строк с той же формулой, с которой она копируется в новую строку. */
 const FORMULA_SHARE = 0.9;
-/** Короче этого слово сравнивается целиком, длиннее - без окончания. */
-const STEM_FROM = 5;
+/** Основа слова короче этого не режется. */
+const MIN_STEM = 3;
+/** Окончания существительных и прилагательных (после замены «ё» на «е»). */
+const ENDINGS: ReadonlySet<string> = new Set((
+  'а я о е ы и у ю ь й ов ев ей ой ий ый ом ем ам ям ах ях ым им ых их ую юю ая яя ое ее ые ие ' +
+  'ью ья ье ьи ею ою ами ями ыми ими ого его ому ему ией ия ию ии ием иям иями иях ьев ьям ' +
+  'ьями ьях'
+).split(' '));
+const LONGEST_ENDING = 4;
+/** «Чай», «чая», «чаем»: основа из двух букв и гласной дополняется «й». */
+const SHORT_IOTATED = /^([а-я][аеиоуыэюя])(?:й|я|ю|ем|и|ев|ям|ями|ях)$/u;
 /** Артикул и штрихкод: строка цифр не короче этого. */
 const MIN_CODE_DIGITS = 4;
 /** Длиннее 15 цифр Excel теряет точность: такое остаётся текстом. */
@@ -250,31 +259,80 @@ function cellWeights(view: SheetView, row: number): string[] {
   return unit === undefined ? [] : weightsOf(`${value} ${unit}`);
 }
 
-const stem = (word: string): string =>
-  word.length >= STEM_FROM ? word.replace(/[аяыиуюоеьй]$/u, '') : word;
+/** Основа слова: без самого длинного окончания, но не короче трёх букв. */
+function stemOf(word: string): string {
+  const iotated = SHORT_IOTATED.exec(word)?.[1];
+  if (iotated !== undefined) return `${iotated}й`;
+  for (let size = LONGEST_ENDING; size > 0; size -= 1) {
+    if (word.length - size >= MIN_STEM && ENDINGS.has(word.slice(-size))) {
+      return word.slice(0, -size);
+    }
+  }
+  return word;
+}
 
-/** Все слова запроса есть в тексте с начала слова. */
-function hasWords(haystack: string, wanted: string): boolean {
+/** Как текст отвечает словам запроса: теми же словами, производными от них или никак. */
+export type Likeness = 'exact' | 'derived' | 'none';
+
+/** Одно слово: то же с точностью до окончания или лишь начинается с той же основы. */
+function likeWord(words: readonly string[], asked: string): Likeness {
+  const stem = stemOf(asked);
+  const starting = words.filter((word) => word.startsWith(stem));
+  const same = starting.some((word) =>
+    stemOf(word) === stem || word === stem || ENDINGS.has(word.slice(stem.length)));
+  if (same || words.some((word) => stemOf(word) === stem)) return 'exact';
+  return starting.length > 0 ? 'derived' : 'none';
+}
+
+/** Латиница и артикулы - только целиком: «ABC-1» не находит «ABC-12». */
+function likeCode(haystack: string, asked: string): Likeness {
+  const escaped = asked.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const whole = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu');
+  return whole.test(haystack) ? 'exact' : 'none';
+}
+
+/** Все слова запроса в тексте; хоть одно производное делает производным всё совпадение. */
+export function likenessOf(haystack: string, wanted: string): Likeness {
   const words = normalize(haystack).split(' ');
-  const asked = normalize(wanted).split(' ').filter((word) => word !== '');
-  return asked.length > 0 && asked.every(
-    (word) => words.some((item) => item.startsWith(stem(word))),
-  );
+  const found = wanted.split(/\s+/u).flatMap((chunk) =>
+    /[а-яё]/iu.test(chunk)
+      ? normalize(chunk).split(' ').map((word) => likeWord(words, word))
+      : normalize(chunk) === '' ? [] : [likeCode(haystack, chunk)]);
+  if (found.length === 0 || found.includes('none')) return 'none';
+  return found.includes('derived') ? 'derived' : 'exact';
+}
+
+/** Найденное: `derived` - только производные слова, без вопроса это не ответ. */
+export interface Found {
+  positions: Position[];
+  derived: boolean;
+}
+
+/** Из подходящих берутся точные; производные - лишь когда точных нет. */
+function preferExact<T>(items: readonly T[], like: (item: T) => Likeness): {
+  items: T[];
+  derived: boolean;
+} {
+  const exact = items.filter((item) => like(item) === 'exact');
+  if (exact.length > 0) return { items: exact, derived: false };
+  const derived = items.filter((item) => like(item) === 'derived');
+  return { items: derived, derived: derived.length > 0 };
 }
 
 /** Позиции по названию или артикулу: точное название главнее вхождения слов. */
-export function findItem(view: SheetView, wanted: string): Position[] {
+export function findItem(view: SheetView, wanted: string): Found {
   const name = normalize(wanted);
-  if (name === '') return [];
-  const exact = view.positions.filter((item) => normalize(item.name) === name);
-  if (exact.length > 0) return exact;
+  const whole = view.positions.filter((item) => normalize(item.name) === name);
+  if (name === '' || whole.length > 0) return { positions: whole, derived: false };
   const code = wanted.replace(/\s/g, '');
   if (/^\d+$/.test(code) && code.length >= MIN_CODE_DIGITS) {
-    return view.positions.filter((item) =>
+    const positions = view.positions.filter((item) =>
       [...(view.grid.byRow.get(item.row)?.values() ?? [])]
         .some(({ value }) => text(value) === code));
+    return { positions, derived: false };
   }
-  return view.positions.filter((item) => hasWords(item.name, wanted));
+  const found = preferExact(view.positions, (item) => likenessOf(item.name, wanted));
+  return { positions: found.items, derived: found.derived };
 }
 
 /** Позиция, найденная на конкретном листе. */
@@ -304,7 +362,7 @@ const choice = (label: string, match: string, hits: readonly Hit[]): RowChoice =
 
 /** Итог одного условия: строки или вопрос. */
 type Selected =
-  | { hits: Hit[]; options: RowChoice[] }
+  | { hits: Hit[]; options: RowChoice[]; note?: string | undefined }
   | { ask: RowChoice[]; problem: string }
   | { refuse: string };
 
@@ -325,12 +383,23 @@ function twoWays(
     ...(all.length === 0 ? [] : [choice('все подходящие', 'all', all)]),
   ];
   const match = normalize(request.match ?? '');
-  if (match === 'all') return { hits: all, options };
-  if (/назван|наименован/u.test(match)) return { hits: named, options };
+  // Ответ на расхождение: сотрудник (и модель) должны видеть, что именно ушло
+  const took = (hits: Hit[], groups: ReadonlyArray<[string, Hit[]]>): Selected => ({
+    hits,
+    options,
+    note: ambiguous
+      ? `под условие подходили разные наборы, ${request.keep === true ? 'оставлены' : 'удалены'}: ` +
+        groups.map(([label, group]) => `${label} - ${group.length}`).join(', ')
+      : undefined,
+  });
+  const byName: [string, Hit[]] = ['по названию', named];
+  const byOther: [string, Hit[]] = [other.label, other.hits];
+  if (match === 'all') return took(all, [byName, byOther]);
+  if (/назван|наименован/u.test(match)) return took(named, [byName]);
   if (match !== '') {
     const asked = match === normalize(other.match) || other.aliases.test(match) ||
       other.letters.includes(match);
-    if (asked) return { hits: other.hits, options };
+    if (asked) return took(other.hits, [byOther]);
     return { ask: options, problem: `непонятно, что значит match «${request.match}»` };
   }
   return ambiguous
@@ -373,10 +442,37 @@ function byWeight(request: DeleteRequest, views: readonly SheetView[]): Selected
 
 function byText(request: DeleteRequest, views: readonly SheetView[]): Selected {
   const wanted = request.text ?? '';
-  const named = hitsOf(views, (view) =>
-    view.positions.filter(({ name }) => hasWords(name, wanted)));
-  const section = hitsOf(views, (view) =>
-    view.positions.filter(({ sections }) => sections.some((item) => hasWords(item, wanted))));
+  const inName = ({ name }: Position): Likeness => likenessOf(name, wanted);
+  const inSection = ({ sections }: Position): Likeness => {
+    const found = sections.map((item) => likenessOf(item, wanted));
+    if (found.includes('exact')) return 'exact';
+    return found.includes('derived') ? 'derived' : 'none';
+  };
+  const hitting = (of: (item: Position) => Likeness, ...kinds: Likeness[]): Hit[] =>
+    hitsOf(views, (view) => view.positions.filter((item) => kinds.includes(of(item))));
+  const exact = unite(hitting(inName, 'exact'), hitting(inSection, 'exact'));
+  const every = unite(exact, hitting(inName, 'derived'), hitting(inSection, 'derived'));
+  const extra = every.length - exact.length;
+  const match = normalize(request.match ?? '');
+  const options = [
+    ...(exact.length === 0 ? [] : [choice(`со словом «${wanted}»`, 'точно', exact)]),
+    ...(every.length === 0 ? [] : [choice('вместе с производными словами', 'all', every)]),
+  ];
+  const took = (hits: Hit[]): Selected => ({
+    hits,
+    options,
+    note: extra > 0
+      ? `под «${wanted}» подходят и производные слова: точных ${exact.length}, ` +
+        `производных ${extra}, взято ${hits.length}`
+      : undefined,
+  });
+  if (match === 'точно') return took(exact);
+  if (extra > 0 && match === 'all') return took(every);
+  if (extra > 0 && match === '') {
+    return { ask: options, problem: `«${wanted}» встречается и в других словах` };
+  }
+  const named = hitting(inName, 'exact');
+  const section = hitting(inSection, 'exact');
   const nested = minus(named, section).length === 0 || minus(section, named).length === 0;
   return twoWays(
     request,
@@ -389,16 +485,29 @@ function byText(request: DeleteRequest, views: readonly SheetView[]): Selected {
 function byItems(request: DeleteRequest, views: readonly SheetView[]): Selected {
   const found: Hit[] = [];
   const ask: RowChoice[] = [];
+  let similar = false;
   for (const item of request.items ?? []) {
-    const hits = hitsOf(views, (view) => findItem(view, item));
-    if (hits.length === 1 || (hits.length > 1 && request.match === 'all')) found.push(...hits);
-    else ask.push(choice(item, hits.length === 0 ? '' : 'all', hits));
+    // Точное название на любом листе главнее производного слова на другом
+    const all = views.map((view) => ({ view, ...findItem(view, item) }));
+    const derived = all.every((one) => one.derived || one.positions.length === 0);
+    const hits = all.filter((one) => derived || !one.derived)
+      .flatMap(({ view, positions }) => positions.map((position) => ({ view, position })));
+    const sure = hits.length === 1 && !derived;
+    if (sure || (hits.length > 0 && request.match === 'all')) {
+      found.push(...hits);
+      continue;
+    }
+    similar ||= derived && hits.length > 0;
+    ask.push(choice(item, hits.length === 0 ? '' : 'all', hits));
   }
   if (ask.length === 0) return { hits: unite(found), options: [] };
   const missing = ask.filter(({ count }) => count === 0).map(({ label }) => `«${label}»`);
   const problem = [
     ...(missing.length === 0 ? [] : [`таких строк нет: ${missing.join(', ')}`]),
-    ...(ask.length > missing.length ? ['названию отвечает больше одной строки'] : []),
+    ...(ask.length > missing.length
+      ? [similar ? 'есть только похожие слова или несколько строк' : 'названию отвечает ' +
+        'больше одной строки']
+      : []),
   ].join('; ');
   return { ask, problem };
 }
@@ -548,16 +657,18 @@ function anchorOf(view: SheetView, request: AddRequest): Anchor {
   });
   const beside = request.after ?? request.before;
   if (beside !== undefined) {
-    const found = typeof beside === 'number'
-      ? view.positions.filter(({ row }) => row === beside)
+    const { positions: found, derived } = typeof beside === 'number'
+      ? { positions: view.positions.filter(({ row }) => row === beside), derived: false }
       : findItem(view, beside);
     const [only] = found;
-    if (only === undefined || found.length > 1) {
+    if (only === undefined || found.length > 1 || derived) {
       return {
         ask: [choice(String(beside), '', found.map((position) => ({ view, position })))],
         problem: only === undefined
           ? `позиции «${beside}» нет: после какой строки добавить`
-          : `«${beside}» - это несколько строк: нужна одна`,
+          : derived
+            ? `точной позиции «${beside}» нет, есть похожие`
+            : `«${beside}» - это несколько строк: нужна одна`,
       };
     }
     return request.after !== undefined
@@ -568,10 +679,11 @@ function anchorOf(view: SheetView, request: AddRequest): Anchor {
     const wanted = request.section;
     const all = [...sections];
     const exact = all.filter(([label]) => normalize(label) === normalize(wanted));
-    const found = exact.length > 0 ? exact : all.filter(([label]) => hasWords(label, wanted));
+    const near = preferExact(all, ([label]) => likenessOf(label, wanted));
+    const found = exact.length > 0 ? exact : near.items;
     const [only] = found;
     const last = only?.[1].at(-1)?.position.row;
-    if (last === undefined || found.length > 1) {
+    if (last === undefined || found.length > 1 || (exact.length === 0 && near.derived)) {
       return askSection(found.length > 0 ? found : all, `в какой раздел добавить («${wanted}»)`);
     }
     return { after: last, pattern: last };
@@ -663,6 +775,7 @@ export function planRows(
   const keepHits: Hit[] = [];
   const asked: RowChoice[] = [];
   const problems: string[] = [];
+  const notes: string[] = [];
   for (const request of deletes) {
     const selected = selectRows(request, views);
     if ('refuse' in selected) return { status: 'refused', problem: selected.refuse };
@@ -675,6 +788,7 @@ export function planRows(
       const what = request.weight ?? request.text ?? (request.items ?? request.rows ?? []).join(', ');
       return { status: 'no_rows', problem: `таких строк нет: «${what}»` };
     }
+    if (selected.note !== undefined) notes.push(selected.note);
     (request.keep === true ? keepHits : removeHits).push(...selected.hits);
   }
   // «Оставь только»: лишними считаются строки только тех листов, где что-то нашлось
@@ -724,7 +838,6 @@ export function planRows(
   }
 
   const sheets: SheetPlan[] = [];
-  const notes: string[] = [];
   let left = 0;
   for (const view of views) {
     const remove = new Set(

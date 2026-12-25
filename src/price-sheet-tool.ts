@@ -273,6 +273,8 @@ interface TurnSheet {
 interface TurnSheets {
   byPath: Map<string, TurnSheet>;
   last?: { path: string | undefined; name: string; content: Uint8Array };
+  /** Вопросы о строках этого хода по имени файла: ответа сотрудника до нового хода нет. */
+  asked: Map<string, SheetOutput['choices']>;
 }
 
 const turnSheets = new WeakMap<TurnFileStore, TurnSheets>();
@@ -280,7 +282,9 @@ const turnSheets = new WeakMap<TurnFileStore, TurnSheets>();
 function sheetsOfTurn(): TurnSheets | undefined {
   const store = currentTurnFiles();
   if (store === undefined || store.closed) return undefined;
-  const known = turnSheets.get(store) ?? { byPath: new Map<string, TurnSheet>() };
+  const known = turnSheets.get(store) ?? {
+    byPath: new Map<string, TurnSheet>(), asked: new Map<string, SheetOutput['choices']>(),
+  };
   turnSheets.set(store, known);
   return known;
 }
@@ -439,6 +443,27 @@ function checkRows({ deleteRows, addRows }: SheetInput): void {
   }
 }
 
+/** Один файл под разными путями: имя без расширения («last» приходит уже в xlsx). */
+const fileKey = (name: string): string => name.replace(/\.xlsx?$/iu, '').toLowerCase();
+
+/**
+ * Повтор после need_choice в том же ходе: сотрудник ещё не отвечал, а match или название модель
+ * подобрала бы сама и удалила без спроса.
+ */
+function stillAsking(input: SheetInput, name: string): SheetOutput | undefined {
+  if (input.deleteRows.length === 0 && input.addRows.length === 0) return undefined;
+  const choices = sheetsOfTurn()?.asked.get(fileKey(name));
+  if (choices === undefined) return undefined;
+  return {
+    ...EMPTY,
+    status: 'need_choice',
+    choices,
+    message:
+      'Файл не отправлен, строки не менялись: спроси сотрудника, его ответа ещё не было. Задай ' +
+      'один вопрос по choices и закончи ход; match передашь после ответа.',
+  };
+}
+
 /** Ответ без файла: вопрос или причина, почему строки не тронуты. */
 function rowsRefusal(plan: Exclude<RowPlan, { status: 'ok' }>): SheetOutput {
   const base = { ...EMPTY, status: plan.status };
@@ -448,7 +473,7 @@ function rowsRefusal(plan: Exclude<RowPlan, { status: 'ok' }>): SheetOutput {
       choices: plan.choices,
       message:
         `Файл не отправлен, строки не менялись: ${plan.problem}. Задай один вопрос по choices и ` +
-        'повтори вызов с match из choices (или уточнённым условием).',
+        'закончи ход; после ответа сотрудника повтори вызов с match из choices.',
     };
   }
   if (plan.status === 'need_column') {
@@ -616,6 +641,8 @@ export const createUpdatePriceSheet = (
         message: 'Последнего отправленного файла нет: возьми path из listIntakeFiles.',
       };
     }
+    const pending = stillAsking(input, source.name);
+    if (pending !== undefined) return pending;
     const old = extensionOf(source.name) === XLS_EXTENSION;
     const withRows = edits.deleteRows.length > 0 || edits.addRows.length > 0;
     if (!withRows && edits.fills.length === 0 && !withHeader && !old) {
@@ -630,6 +657,9 @@ export const createUpdatePriceSheet = (
     let rows: SheetOutput['rows'];
     if (withRows) {
       const plan = planRows(book, edits.deleteRows, edits.addRows);
+      if (plan.status === 'need_choice') {
+        sheetsOfTurn()?.asked.set(fileKey(source.name), plan.choices);
+      }
       if (plan.status !== 'ok') return rowsRefusal(plan);
       rows = applyRows(book, plan);
     }
