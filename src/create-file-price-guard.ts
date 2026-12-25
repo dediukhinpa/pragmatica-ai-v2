@@ -15,9 +15,9 @@ import { lastTurnFileOf } from './turn-file-buffer';
  * и таблицы из pdf/docx проходят.
  */
 
-/** Доля совпавших столбцов и позиций, с которой таблица считается повтором прайса. */
+/** Доля совпавших столбцов и строк, с которой таблица считается повтором прайса. */
 const SAME_SHARE = 0.7;
-/** Меньше позиций сравнивать не с чем: совпадение было бы случайным. */
+/** В прайсе меньше позиций сравнивать не с чем: совпадение было бы случайным. */
 const MIN_POSITIONS = 3;
 /** Столько последних присланных файлов смотрим. */
 const MAX_INTAKE_FILES = 5;
@@ -76,8 +76,17 @@ function headerRowsOf(rows: readonly string[][]): number {
   return Math.min(1, rows.length);
 }
 
-/** Совпадает ли новая таблица с листом: и по заголовкам, и по позициям. */
-function repeats(table: Table, columns: ReadonlySet<string>, cells: ReadonlySet<string>): boolean {
+/** Новая таблица: подписи столбцов и тексты ячеек каждой строки. */
+interface Asked {
+  columns: string[];
+  rows: string[][];
+}
+
+/**
+ * Повтор листа: те же столбцы (лишних нет) и строки - позиции прайса, сколько бы их ни было.
+ * Выборку и «оставь только» делает updatePriceSheet, а добавление столбца остаётся createFile.
+ */
+function repeats(table: Table, asked: Asked): boolean {
   const header = table.rows.slice(0, table.headerRows);
   const body = table.rows.slice(table.headerRows);
   const width = Math.max(0, ...table.rows.map((row) => row.length));
@@ -92,13 +101,18 @@ function repeats(table: Table, columns: ReadonlySet<string>, cells: ReadonlySet<
     [...new Set(texts(col))].reduce((total, value) => total + value.length, 0);
   const nameCol = Array.from({ length: width }, (_, col) => col)
     .sort((a, b) => length(b) - length(a))[0] ?? 0;
-  const names = texts(nameCol).map(normalize).filter((value) => value !== '');
-  if (titles.length === 0 || names.length < MIN_POSITIONS) return false;
-  const sameTitles = titles.filter(
-    (parts) => parts.some((part) => columns.has(part)) || columns.has(parts.join(' ')),
-  ).length;
-  const sameRows = names.filter((name) => cells.has(name)).length;
-  return sameTitles >= titles.length * SAME_SHARE && sameRows >= names.length * SAME_SHARE;
+  const names = new Set(texts(nameCol).map(normalize).filter((value) => value !== ''));
+  const { columns, rows } = asked;
+  if (names.size < MIN_POSITIONS || rows.length === 0 || columns.length > titles.length) {
+    return false;
+  }
+  const matches = (parts: readonly string[], column: string): boolean =>
+    parts.includes(column) || parts.join(' ') === column;
+  const known = columns.filter((column) => titles.some((parts) => matches(parts, column)));
+  const covered = titles.filter((parts) => columns.some((column) => matches(parts, column)));
+  const sameRows = rows.filter((row) => row.some((value) => names.has(value))).length;
+  return known.length >= columns.length * SAME_SHARE &&
+    covered.length >= titles.length * SAME_SHARE && sameRows >= rows.length * SAME_SHARE;
 }
 
 /** Прайс, с которым сравнивать: имя для ответа, путь для updatePriceSheet и его листы. */
@@ -151,13 +165,17 @@ export async function refusePriceRepeat(
   context: ToolContext,
 ): Promise<void> {
   if (input.kind !== 'xlsx' || input.columns === undefined || input.rows === undefined) return;
-  const columns = new Set(input.columns.map(normalize));
-  const cells = new Set(input.rows.flat().map((value) => normalize(String(value ?? ''))));
+  const asked: Asked = {
+    columns: input.columns.map(normalize),
+    rows: input.rows
+      .map((row) => row.map((value) => normalize(String(value ?? ''))))
+      .filter((row) => row.some((value) => value !== '')),
+  };
   let found: Candidate | undefined;
   try {
     for (const candidate of await candidates(deps, context)) {
       const tables = await candidate.tables().catch(() => []);
-      if (tables.some((table) => repeats(table, columns, cells))) {
+      if (tables.some((table) => repeats(table, asked))) {
         found = candidate;
         break;
       }
@@ -170,6 +188,7 @@ export async function refusePriceRepeat(
     'invalid_input',
     `Это повтор прайса «${found.name}»: createFile соберёт его без фото, объединений и формул и ` +
       `может исказить названия. Вызови updatePriceSheet с path="${found.path}": deleteRows - ` +
-      'удалить строки, addRows - добавить, fills и header - расчёт и шапка.',
+      'удалить строки (keep=true - оставить только названные), addRows - добавить, fills и ' +
+      'header - расчёт и шапка.',
   );
 }

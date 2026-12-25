@@ -67,13 +67,22 @@ describe('createFile у агента цен', () => {
     expect(sent).toEqual([]);
   });
 
-  test('два столбца, треть позиций и посторонняя таблица проходят', async () => {
+  test('два столбца, лишний столбец, csv и посторонняя таблица проходят', async () => {
     await putPrice();
     await createFile(table(NAMES, ['Название', 'Цена за кг']));
-    await createFile(table(NAMES.slice(0, 3)));
-    await createFile(table(['Стул', 'Стол', 'Шкаф'], ['Мебель', 'Кол-во']));
+    await createFile(table(NAMES, [HEADERS[0] ?? '', 'Название', ...HEADERS.slice(1), 'Остаток']));
+    await createFile({ ...table(NAMES), kind: 'csv' });
+    await createFile(table(['Стул', 'Стол', 'Шкаф'], HEADERS));
     await createFile({ kind: 'docx', fileName: 'Письмо', text: 'Здравствуйте' });
-    expect(sent).toHaveLength(4);
+    expect(sent).toHaveLength(5);
+  });
+
+  test('выборка строк теми же столбцами отклоняется и называет keep=true', async () => {
+    await putPrice();
+    for (const count of [1, 3]) {
+      await expect(createFile(table(NAMES.slice(0, count)))).rejects.toThrow('keep=true');
+    }
+    expect(sent).toEqual([]);
   });
 
   test('повтор последнего отправленного файла', async () => {

@@ -277,9 +277,16 @@ interface TurnSheets {
   last?: { path: string | undefined; name: string; content: Uint8Array };
   /** Вопросы о строках этого хода по имени файла: ответа сотрудника до нового хода нет. */
   asked: Map<string, SheetOutput['choices']>;
+  /** Файл, уже собранный в этом ходе: он уйдёт, что бы ни ответил следующий вызов. */
+  done?: { name: string; summary: string };
 }
 
 const turnSheets = new WeakMap<TurnFileStore, TurnSheets>();
+
+/** Тредов, для которых помним удалённые номера строк. */
+const MAX_REMEMBERED_THREADS = 500;
+/** Номера, по которым удаляли в последнем файле треда: рядом с самим файлом в памяти. */
+const removedNumbers = new Map<string, { file: string; rows: ReadonlySet<number> }>();
 
 function sheetsOfTurn(): TurnSheets | undefined {
   const store = currentTurnFiles();
@@ -466,6 +473,44 @@ function stillAsking(input: SheetInput, name: string): SheetOutput | undefined {
   };
 }
 
+async function chatOf(deps: PricesDeps, context: ToolContext): Promise<string> {
+  const thread = deps.state === undefined ? null : await chatThreadOf(deps.state, context);
+  return thread ?? context.threadId;
+}
+
+/** Номера, уже удалённые из этого файла: продолжение той же цепочки правок их копит. */
+function rememberRemoved(
+  thread: string,
+  name: string,
+  deletes: SheetEdits['deleteRows'],
+  continued: boolean,
+): void {
+  const before = continued ? removedNumbers.get(thread) : undefined;
+  const rows = new Set([
+    ...(before?.file === fileKey(name) ? before.rows : []),
+    ...deletes.filter(({ match }) => match !== 'list').flatMap((item) => item.rows ?? []),
+  ]);
+  removedNumbers.delete(thread);
+  removedNumbers.set(thread, { file: fileKey(name), rows });
+  const [oldest] = removedNumbers.keys();
+  if (removedNumbers.size > MAX_REMEMBERED_THREADS && oldest !== undefined) {
+    removedNumbers.delete(oldest);
+  }
+}
+
+/** Отказ и вопрос после собранного файла не должны звучать как «ничего не менялось». */
+function withEarlierFile(output: SheetOutput): SheetOutput {
+  const done = sheetsOfTurn()?.done;
+  if (output.status === 'sent' || done === undefined) return output;
+  const reason = output.message.replace(/^Файл не отправлен(?:, строки не менялись)?[:.]?\s*/u, '');
+  return {
+    ...output,
+    message:
+      `Новая просьба не выполнена: ${reason} Файл «${done.name}» с прежними правками этого ` +
+      `хода (${done.summary}) уйдёт сотруднику: так ему и скажи.`,
+  };
+}
+
 /** Ответ без файла: вопрос или причина, почему строки не тронуты. */
 function rowsRefusal(plan: Exclude<RowPlan, { status: 'ok' }>): SheetOutput {
   const base = { ...EMPTY, status: plan.status };
@@ -628,122 +673,147 @@ export const createUpdatePriceSheet = (
   idempotencyPredecessor: async (_input, _deps, threadId, turnNumber) =>
     turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context) {
-    checkFills(input);
-    checkRows(input);
-    const key = turnKey(input.path);
-    const earlier = sheetsOfTurn()?.byPath.get(key);
-    const edits = mergeEdits(earlier?.edits, input);
-    const header: PriceHeader | undefined = edits.header;
-    const withHeader = header !== undefined && headerLines(header).length > 0;
-    const source = earlier?.source ?? (await readSource(deps, input.path, context));
-    if (source === null) {
-      return {
-        ...EMPTY,
-        status: 'no_last_file',
-        message: 'Последнего отправленного файла нет: возьми path из listIntakeFiles.',
-      };
-    }
-    const pending = stillAsking(input, source.name);
-    if (pending !== undefined) return pending;
-    const old = extensionOf(source.name) === XLS_EXTENSION;
-    const withRows = edits.deleteRows.length > 0 || edits.addRows.length > 0;
-    if (!withRows && edits.fills.length === 0 && !withHeader && !old) {
-      return {
-        ...EMPTY, status: 'nothing_to_do', message: 'Не передано ни строк, ни расчёта, ни шапки.',
-      };
-    }
-    const opened = await openBook(source, converter, context.signal);
-    if ('refusal' in opened) return { ...EMPTY, ...opened.refusal };
-    const { book } = opened;
-    // Порядок правок: строки, затем расчёт (новые строки тоже считаются), затем шапка
-    let rows: SheetOutput['rows'];
-    let emptied: Extract<RowPlan, { status: 'ok' }>['emptyColumns'] = [];
-    if (withRows) {
-      const plan = planRows(book, edits.deleteRows, edits.addRows);
-      if (plan.status === 'need_choice') {
-        sheetsOfTurn()?.asked.set(fileKey(source.name), plan.choices);
-      }
-      if (plan.status !== 'ok') return rowsRefusal(plan);
-      rows = applyRows(book, plan);
-      emptied = plan.emptyColumns;
-    }
-    const planned = expandAll(book, edits.fills);
-    if (planned.length === 0 && edits.fills.length > 0) {
-      return {
-        ...EMPTY,
-        status: 'need_column',
-        message: 'Файл не отправлен: столбцов с ценой в подписи нет, спроси, какие считать.',
-      };
-    }
-    const fills: FillOutcome[] = [];
-    const skippedSheets = new Set<string>();
-    for (const fill of planned) {
-      const { done: outcomes, skipped } = runFill(book, fill);
-      for (const sheet of skipped) skippedSheets.add(sheet);
-      fills.push(...outcomes);
-      if (outcomes.some(({ status }) => status === 'filled')) continue;
-      return {
-        ...EMPTY,
-        status: 'need_column',
-        fills,
-        columns: outcomes.flatMap(({ sheet, columns }) =>
-          columns.map((column) => ({ sheet, ...column }))),
-        message:
-          `Файл не отправлен. ${outcomes.map((item) => `Лист «${item.sheet}»: ${item.problem}`)
-            .join('; ')}. Столбцы файла с буквами Excel - в columns.`,
-      };
-    }
-    // Что расчёт этого же вызова заполнил и в новых строках, пустым не называется
-    if (rows !== undefined) {
-      rows.emptyColumns = emptied
-        .filter((column) => !fills.some(
-          ({ sheet, target }) => sheet === column.sheet && target === column.letter))
-        .map(({ title }) => title);
-    }
-    if (fills.length > 0) {
-      for (const sheet of book.hiddenSheets) skippedSheets.add(`«${sheet}» (скрытый)`);
-    }
-    const target = edits.headerSheet ?? fills[0]?.sheet ?? book.sheets[0] ?? '';
-    const inserted = withHeader ? insertHeader(book, target, header) : undefined;
-    const content = book.save();
-    await send(deps, context, opened.name, content, keyOf(PRICE_SHEET_TOOL, input));
-    rememberTurn(key, source, opened.name, edits, content);
-    const report = [
-      ...(rows === undefined ? [] : [rowsReport(rows)]),
-      ...fills.map(fillReport),
-      ...(inserted === undefined
-        ? []
-        : [
-            `шапка вставлена над таблицей листа «${target}», таблица сдвинута на ` +
-              `${inserted.rows} строк (номера строк в fills - до сдвига)` +
-              `${inserted.freezeRemoved ? ', закрепление верхних строк снято' : ''}`,
-          ]),
-    ];
-    // «Все столбцы цен» код выбирает по подписям: что с числами осталось, сотрудник должен знать
-    const rest = edits.fills.some(({ source: name }) => name === ALL_PRICES)
-      ? restColumns(fills)
-      : [];
-    const untouched = rest.length === 0
-      ? ''
-      : `Не менялись другие столбцы с числами: ${rest.join('; ')}; назови те, что похожи на цены. `;
-    const sheetsNote = skippedSheets.size === 0
-      ? ''
-      : `Листы без изменений: ${[...skippedSheets].join('; ')}. `;
-    return {
-      status: 'sent',
-      delivered: true,
-      fileName: opened.name,
-      fills,
-      columns: [],
-      headerRows: inserted?.rows ?? 0,
-      ...(rows === undefined ? {} : { rows }),
-      choices: [],
-      message:
-        `Файл «${opened.name}» уйдёт сотруднику${report.length > 0 ? ': ' : ''}` +
-        `${report.join('; ')}. ${sheetsNote}${untouched}Фото и оформление сохранены.${opened.note}`,
-    };
+    return withEarlierFile(await updateSheet(input, deps, context, converter));
   },
 });
+
+/** Один вызов `updatePriceSheet`: строки, расчёт, шапка и отправка файла. */
+async function updateSheet(
+  input: SheetInput,
+  deps: PricesDeps,
+  context: ToolContext,
+  converter: XlsConverter | undefined,
+): Promise<SheetOutput> {
+  checkFills(input);
+  checkRows(input);
+  const key = turnKey(input.path);
+  const earlier = sheetsOfTurn()?.byPath.get(key);
+  const edits = mergeEdits(earlier?.edits, input);
+  const header: PriceHeader | undefined = edits.header;
+  const withHeader = header !== undefined && headerLines(header).length > 0;
+  const source = earlier?.source ?? (await readSource(deps, input.path, context));
+  if (source === null) {
+    return {
+      ...EMPTY,
+      status: 'no_last_file',
+      message: 'Последнего отправленного файла нет: возьми path из listIntakeFiles.',
+    };
+  }
+  const pending = stillAsking(input, source.name);
+  if (pending !== undefined) return pending;
+  const old = extensionOf(source.name) === XLS_EXTENSION;
+  const withRows = edits.deleteRows.length > 0 || edits.addRows.length > 0;
+  if (!withRows && edits.fills.length === 0 && !withHeader && !old) {
+    return {
+      ...EMPTY, status: 'nothing_to_do', message: 'Не передано ни строк, ни расчёта, ни шапки.',
+    };
+  }
+  const opened = await openBook(source, converter, context.signal);
+  if ('refusal' in opened) return { ...EMPTY, ...opened.refusal };
+  const { book } = opened;
+  // Порядок правок: строки, затем расчёт (новые строки тоже считаются), затем шапка
+  let rows: SheetOutput['rows'];
+  let emptied: Extract<RowPlan, { status: 'ok' }>['emptyColumns'] = [];
+  if (withRows) {
+    // Номера по «последнему» файлу прошлых ходов могли уже указывать на другие строки
+    const known = input.path === LAST_FILE && sheetsOfTurn()?.last === undefined
+      ? removedNumbers.get(await chatOf(deps, context))
+      : undefined;
+    const plan = planRows(
+      book, edits.deleteRows, edits.addRows,
+      known?.file === fileKey(source.name) ? known.rows : undefined,
+    );
+    if (plan.status === 'need_choice') {
+      sheetsOfTurn()?.asked.set(fileKey(source.name), plan.choices);
+    }
+    if (plan.status !== 'ok') return rowsRefusal(plan);
+    rows = applyRows(book, plan);
+    emptied = plan.emptyColumns;
+  }
+  const planned = expandAll(book, edits.fills);
+  if (planned.length === 0 && edits.fills.length > 0) {
+    return {
+      ...EMPTY,
+      status: 'need_column',
+      message: 'Файл не отправлен: столбцов с ценой в подписи нет, спроси, какие считать.',
+    };
+  }
+  const fills: FillOutcome[] = [];
+  const skippedSheets = new Set<string>();
+  for (const fill of planned) {
+    const { done: outcomes, skipped } = runFill(book, fill);
+    for (const sheet of skipped) skippedSheets.add(sheet);
+    fills.push(...outcomes);
+    if (outcomes.some(({ status }) => status === 'filled')) continue;
+    return {
+      ...EMPTY,
+      status: 'need_column',
+      fills,
+      columns: outcomes.flatMap(({ sheet, columns }) =>
+        columns.map((column) => ({ sheet, ...column }))),
+      message:
+        `Файл не отправлен. ${outcomes.map((item) => `Лист «${item.sheet}»: ${item.problem}`)
+          .join('; ')}. Столбцы файла с буквами Excel - в columns.`,
+    };
+  }
+  // Что расчёт этого же вызова заполнил и в новых строках, пустым не называется
+  if (rows !== undefined) {
+    rows.emptyColumns = emptied
+      .filter((column) => !fills.some(
+        ({ sheet, target }) => sheet === column.sheet && target === column.letter))
+      .map(({ title }) => title);
+  }
+  if (fills.length > 0) {
+    for (const sheet of book.hiddenSheets) skippedSheets.add(`«${sheet}» (скрытый)`);
+  }
+  const target = edits.headerSheet ?? fills[0]?.sheet ?? book.sheets[0] ?? '';
+  const inserted = withHeader ? insertHeader(book, target, header) : undefined;
+  const content = book.save();
+  await send(deps, context, opened.name, content, keyOf(PRICE_SHEET_TOOL, input));
+  rememberRemoved(
+    await chatOf(deps, context), opened.name, edits.deleteRows,
+    input.path === LAST_FILE || earlier !== undefined,
+  );
+  rememberTurn(key, source, opened.name, edits, content);
+  const report = [
+    ...(rows === undefined ? [] : [rowsReport(rows)]),
+    ...fills.map(fillReport),
+    ...(inserted === undefined
+      ? []
+      : [
+          `шапка вставлена над таблицей листа «${target}», таблица сдвинута на ` +
+            `${inserted.rows} строк (номера строк в fills - до сдвига)` +
+            `${inserted.freezeRemoved ? ', закрепление верхних строк снято' : ''}`,
+        ]),
+  ];
+  // «Все столбцы цен» код выбирает по подписям: что с числами осталось, сотрудник должен знать
+  const rest = edits.fills.some(({ source: name }) => name === ALL_PRICES)
+    ? restColumns(fills)
+    : [];
+  const untouched = rest.length === 0
+    ? ''
+    : `Не менялись другие столбцы с числами: ${rest.join('; ')}; назови те, что похожи на цены. `;
+  const sheetsNote = skippedSheets.size === 0
+    ? ''
+    : `Листы без изменений: ${[...skippedSheets].join('; ')}. `;
+  const turn = sheetsOfTurn();
+  if (turn !== undefined) {
+    turn.done = { name: opened.name, summary: report.join('; ') || 'файл переведён в xlsx' };
+  }
+  return {
+    status: 'sent',
+    delivered: true,
+    fileName: opened.name,
+    fills,
+    columns: [],
+    headerRows: inserted?.rows ?? 0,
+    ...(rows === undefined ? {} : { rows }),
+    choices: [],
+    message:
+      `Файл «${opened.name}» уйдёт сотруднику${report.length > 0 ? ': ' : ''}` +
+      `${report.join('; ')}. ${sheetsNote}${untouched}Фото и оформление сохранены.${opened.note}`,
+  };
+}
 
 /** Инструмент без перевода .xls: стенд и сборка без сервиса документов. */
 export const updatePriceSheet = createUpdatePriceSheet();
@@ -800,6 +870,7 @@ export const createPriceTable = defineTool<TableInput, TableOutput, PricesDeps>(
     const inserted = insertHeader(book, book.sheets[0] ?? '', input.header);
     const content = book.save();
     await send(deps, context, file.fileName, content, keyOf(PRICE_TABLE_TOOL, input));
+    removedNumbers.delete(await chatOf(deps, context));
     const turn = sheetsOfTurn();
     if (turn !== undefined) {
       turn.byPath.delete(LAST_FILE);

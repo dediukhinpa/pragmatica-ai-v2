@@ -213,6 +213,24 @@ describe('добавление строк', () => {
     expect(column(2).get(8)).toBe('Товар ж');
   });
 
+  test.todo('раздел из одной строки и «перед» первой: новая строка в разделе', async () => {
+    const honey = book({
+      rows: [
+        ['Раздел', 'Наименование', 'Цена'], ['ДЖЕМ', 'Джем вишня', 1], [null, 'Джем слива', 2],
+        ['МЕД', 'Липовый', 3],
+      ],
+      merges: ['A2:A3'],
+    });
+    const ROW = [{ column: 'Наименование', value: 'Новинка' }];
+    await update({ addRows: [{ section: 'МЕД', values: ROW }] }, honey);
+    let out = new PriceWorkbook(sent.at(-1)?.bytes ?? new Uint8Array());
+    expect(out.merged('Лист1')).toContainEqual({ top: 4, left: 1, bottom: 5, right: 1 });
+    await update({ addRows: [{ before: 'Джем вишня', values: ROW }] }, honey);
+    out = new PriceWorkbook(sent.at(-1)?.bytes ?? new Uint8Array());
+    expect(out.merged('Лист1')).toContainEqual({ top: 2, left: 1, bottom: 4, right: 1 });
+    expect(out.cells('Лист1').find((c) => c.row === 2 && c.col === 1)?.value).toBe('ДЖЕМ');
+  });
+
   test('after по названию; незнакомый столбец - need_column', async () => {
     const out = await update({ addRows: [{ after: 'Зайка', values: NEW_ROW }] });
     expect(out.rows?.added[0]?.row).toBe(10);
@@ -351,6 +369,151 @@ describe('слова по основе', () => {
     expect(out.status).toBe('need_choice');
     const near = await update({ addRows: [{ section: 'набор', values: NEW_ROW }] });
     expect(near.status).toBe('sent');
+  });
+});
+
+describe('ревью 1: чего нельзя удалить молча', () => {
+  const head = ['Наименование', 'Вес', 'Цена'];
+  const lonely = book({
+    rows: [
+      head, ['Пастила', '1кг', 1], ['Шоколад новинка'], ['Зефир', '2кг', 2], ['Халва', '2кг', 3],
+      ['Нуга', '2кг', 4], ['Цены действуют до конца месяца'],
+    ],
+  });
+
+  test('Б1: строка с одним названием - позиция, а не заголовок раздела', async () => {
+    const byWord = await update(del({ text: 'новинка' }), lonely);
+    expect(byWord.rows?.removed.map(({ name }) => name)).toEqual(['Шоколад новинка']);
+    const byName = await update(del({ items: ['Шоколад новинка'] }), lonely);
+    expect(byName.rows?.removedCount).toBe(1);
+  });
+
+  test('Б1: новая строка без места встаёт после позиции с данными, а не после сноски', async () => {
+    const out = await update(
+      { addRows: [{ values: [{ column: 'Наименование', value: 'Ирис' }] }] }, lonely,
+    );
+    expect(out.rows?.added[0]?.row).toBe(7);
+  });
+
+  test('Б1: объединённая на столбцы или в другом столбце - заголовок раздела', async () => {
+    const titled = book({
+      rows: [head, ['Ирис', '2кг', 1], ['СЛАДКОЕ'], ['Зефир', '2кг', 2], ['Нуга', '2кг', 4]],
+      merges: ['A3:C3'],
+    });
+    const out = await update(del({ text: 'сладкое', match: 'all' }), titled);
+    expect(out.rows?.removedCount).toBe(2);
+  });
+
+  test('Б2: «чай» и «Мед» без вопроса чужое не удаляют', async () => {
+    const goods = book({
+      rows: [head, ['Чай черный'], ['Чайник заварочный'], ['Чайная пара'], ['Медовик торт']],
+    });
+    expect((await update(del({ text: 'чай' }), goods)).status).toBe('need_choice');
+    expect((await update(del({ items: ['Мед'] }), goods)).status).toBe('need_choice');
+    expect(sent).toHaveLength(0);
+  });
+
+  const coded = (title: string) => book({
+    rows: [
+      ['Наименование', title, 'Цена'], ['Набор большой', 7001, 1500], ['Набор малый', 1500, 9],
+      ['Ирис', 7003, 8],
+    ],
+  });
+
+  test('Б3: артикул ищется только в столбце артикулов', async () => {
+    const out = await update(del({ items: ['1500'] }), coded('Артикул'));
+    expect(out.rows?.removed.map(({ name }) => name)).toEqual(['Набор малый']);
+  });
+
+  test('Б3: совпало лишь в другом столбце - вопрос с его названием, цена не в счёт', async () => {
+    const other = await update(del({ items: ['1500'] }), coded('Полка'));
+    expect(other).toMatchObject({ status: 'need_choice', delivered: false });
+    expect(other.choices[0]?.label).toContain('Полка');
+    const price = await update(del({ items: ['1500'] }), coded('Срок хранения'));
+    expect(price.choices[0]?.count).toBe(0);
+  });
+
+  const weighted = (title: string) => book({
+    rows: [
+      ['Наименование', title, 'Цена'], ['Сахар 1 кг', 1, 10], ['Соль', 1, 20], ['Мука', 2, 30],
+    ],
+  });
+
+  test('В1: единица словом в подписи понимается', async () => {
+    for (const title of ['Вес, килограмм', 'Вес (килограммы)']) {
+      expect((await update(del({ weight: '1 кг' }), weighted(title))).rows?.removedCount).toBe(2);
+    }
+    const grams = await update(del({ weight: '1 г' }), weighted('Вес (грамм)'));
+    expect(grams.rows?.removedCount).toBe(2);
+  });
+
+  test('В1: единицы нет нигде - вопрос, а не «нет строк» и не часть', async () => {
+    const out = await update(del({ weight: '1 кг' }), weighted('Вес'));
+    expect(out.choices.map(({ match, count }) => [match, count])).toEqual([
+      ['название', 1], ['без единицы', 2], ['all', 2],
+    ]);
+    expect(out.choices[1]?.label).toContain('стоит 1 без единицы');
+    const all = await update(del({ weight: '1 кг', match: 'без единицы' }), weighted('Вес'));
+    expect(all.rows?.removedCount).toBe(2);
+  });
+
+  test('М1: «Итоговый набор» - товар', async () => {
+    const goods = book({ rows: [head, ['Итоговый набор', '1кг', 5], ['Ирис', '1кг', 1]] });
+    const out = await update(del({ items: ['Итоговый набор'] }), goods);
+    expect(out.rows?.removedCount).toBe(1);
+  });
+
+  test('М2: номеров из «№» нет - вопрос, а не часть', async () => {
+    const out = await update(del({ rows: [2, 200], match: 'list' }), numbered());
+    expect(out).toMatchObject({ status: 'need_choice', delivered: false });
+    expect(out.message).toContain('200');
+  });
+
+  /** Ход с буфером: последний файл треда запоминается отправкой. */
+  async function chatTurn(work: () => Promise<void>): Promise<void> {
+    if (!wrapped.has(deps)) {
+      deps.chat = turnFileChat(deps.chat) as FullPricesDeps['chat'];
+      wrapped.add(deps);
+    }
+    configureTurnFileBuffer({ enabled: true });
+    const store = createTurnFileStore();
+    await runInTurnFileStore(store, work);
+    await flushTurnFiles(store, 'ok');
+  }
+  const wrapped = new WeakSet<FullPricesDeps>();
+
+  test('В2: те же номера по отправленному файлу - вопрос, «again» подтверждает', async () => {
+    const path = await put(numbered());
+    await chatTurn(async () => {
+      await run({ path, ...del({ rows: [3], match: 'excel' }) });
+    });
+    await chatTurn(async () => {
+      const again = await run({ path: 'last', ...del({ rows: [3], match: 'excel' }) });
+      expect(again).toMatchObject({ status: 'need_choice', delivered: false });
+      expect(again.message).toContain('уже удалены');
+      expect(again.choices[0]).toMatchObject({ match: 'again', names: ['Товар в'] });
+    });
+    await chatTurn(async () => {
+      const out = await run({ path: 'last', ...del({ rows: [3], match: 'again' }) });
+      expect(out.rows?.removed).toEqual([{ row: 3, name: 'Товар в' }]);
+    });
+    expect(sent).toHaveLength(2);
+  });
+
+  test('В3: после собранного файла вопрос не говорит «строки не менялись»', async () => {
+    const path = await put();
+    await chatTurn(async () => {
+      await run({ path, ...del({ text: 'сироп' }) });
+      for (const request of [del({ items: ['Джем'] }), del({ text: 'халва' })]) {
+        const out = await run({ path, ...request });
+        expect(out.delivered).toBe(false);
+        expect(out.message).not.toContain('не менялись');
+        expect(out.message).not.toContain('Файл не отправлен');
+        expect(out.message).toContain('удалено позиций 2');
+        expect(out.message).toContain('Новая просьба не выполнена');
+      }
+    });
+    expect(sent).toHaveLength(1);
   });
 });
 

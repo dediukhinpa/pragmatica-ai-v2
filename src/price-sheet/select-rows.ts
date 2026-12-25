@@ -90,6 +90,8 @@ export interface SheetView {
   nameCol: number;
   weightCol: number | undefined;
   numberCol: number | undefined;
+  /** Столбцы артикула и штрихкода: только в них ищется артикул. */
+  codeCols: number[];
   sectionCols: number[];
   positions: Position[];
   totals: ReadonlySet<number>;
@@ -127,7 +129,16 @@ const WEIGHT_TITLE = /(?<!\p{L})вес(?!\p{L})|масса|фасовк|объ[�
 const NOT_WEIGHT_TITLE = /заказ|короб|брутто|транспорт|паллет|цен/iu;
 const NUMBER_TITLE = /^\s*(?:№(?:\s*п\s*[/\\.]?\s*п\.?)?|n\s*п\/п)\s*$/iu;
 const PRICE_TITLE = /цен|стоим|ррц|руб|₽/iu;
-const TOTAL_TEXT = /^\s*итог|(?:сумма|количество)[^.]{0,40}заказ/iu;
+/** «Сумма Вашего заказа» с формулой - тоже итог, хотя слова «итого» в ней нет. */
+const ORDER_TOTAL = /сумма[^.]{0,40}заказ/iu;
+const CODE_TITLE = /артикул|(?<!\p{L})(?:код|арт\.?|sku|ean)(?!\p{L})|штрих|barcode/iu;
+/** Числа в этих столбцах артикулом не бывают: с ними артикул не сравнивается никогда. */
+const NOT_CODE_TITLE =
+  /цен|стоим|ррц|мрц|опт|розн|руб|₽|(?<!\p{L})вес|масса|фасовк|объ[её]м|кол|шт|срок|дней|годн|остат/iu;
+const UNIT_WORD =
+  /(?<!\p{L})(килограмм\p{L}*|кг|грамм\p{L}*|гр|г|миллилитр\p{L}*|мл|литр\p{L}*|л)(?!\p{L})/iu;
+/** Число без единицы в столбце веса: килограммы или граммы, неизвестно. */
+const PLAIN_NUMBER = /^\d+(?:[.,]\d+)?$/;
 const WEIGHT_TOKEN =
   /(?<![\d.,])(\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?)\s*(кг|гр|г|мл|л)(?!\p{L})/giu;
 
@@ -212,20 +223,36 @@ export function viewOf(book: PriceWorkbook, sheet: string): SheetView {
   const sectionRows: SheetView['sectionRows'] = [];
   const positions: Position[] = [];
   let header = '';
+  const filled = (row: number): SheetCell[] =>
+    [...(grid.byRow.get(row)?.values() ?? [])].filter(({ value }) => value !== null);
+  // Стиль названий у позиций с данными: заголовок раздела отличается от него
+  const styles = new Map<string | undefined, number>();
   for (const row of below) {
-    const cells = [...(grid.byRow.get(row)?.values() ?? [])].filter(({ value }) => value !== null);
+    const style = grid.byRow.get(row)?.get(nameCol)?.style;
+    if (filled(row).length > 1) styles.set(style, (styles.get(style) ?? 0) + 1);
+  }
+  const nameStyle = [...styles].sort((a, b) => b[1] - a[1])[0]?.[0];
+  for (const row of below) {
+    const cells = filled(row);
     if (cells.length === 0) continue;
     const name = ownOrDown(grid, row, nameCol);
+    const computed = cells.some(({ formula }) => formula);
+    // Правило итога то же, что в расчёте (fill.ts)
     const isTotal = cells.some(({ value }) =>
-      typeof value === 'string' && (TOTAL_ROW.test(value) || TOTAL_TEXT.test(value))) ||
-      (name === '' && cells.some(({ formula }) => formula));
+      typeof value === 'string' && (TOTAL_ROW.test(value) || (computed && ORDER_TOTAL.test(value))),
+    ) || (name === '' && computed);
     if (isTotal) {
       totals.add(row);
       continue;
     }
     const [only] = cells;
     const inSection = only !== undefined && sectionCols.includes(only.col);
-    if (cells.length === 1 && only !== undefined && typeof only.value === 'string' && !inSection) {
+    const lone = cells.length === 1 && only !== undefined && typeof only.value === 'string' &&
+      !inSection;
+    const wide = grid.merged.some((item) =>
+      item.top <= row && row <= item.bottom && item.left < item.right && item.left === only?.col);
+    // Одинокое название в своём столбце и в стиле названий - позиция без данных, не заголовок
+    if (lone && (wide || only.col !== nameCol || only.style !== nameStyle)) {
       header = only.value.trim();
       sectionRows.push({ row, text: header });
       continue;
@@ -235,8 +262,11 @@ export function viewOf(book: PriceWorkbook, sheet: string): SheetView {
       .filter((item) => item !== '');
     positions.push({ row, name, sections });
   }
+  const codeCols = columnsOfGrid(grid)
+    .filter((col) => col !== nameCol && CODE_TITLE.test(titleOf(grid, col)));
   return {
-    sheet, grid, nameCol, weightCol, numberCol, sectionCols, positions, totals, sectionRows,
+    sheet, grid, nameCol, weightCol, numberCol, codeCols, sectionCols, positions, totals,
+    sectionRows,
   };
 }
 
@@ -256,8 +286,29 @@ function cellWeights(view: SheetView, row: number): string[] {
   if (view.weightCol === undefined) return [];
   const value = cellAt(view.grid, row, view.weightCol)?.value;
   if (typeof value !== 'number') return weightsOf(text(value));
-  const unit = /(?<!\p{L})(кг|гр|г|мл|л)(?!\p{L})/iu.exec(titleOf(view.grid, view.weightCol))?.[1];
+  const unit = unitOf(view);
   return unit === undefined ? [] : weightsOf(`${value} ${unit}`);
+}
+
+/** Единица из подписи столбца веса, в том числе словом: «грамм», «килограммы». */
+function unitOf(view: SheetView): string | undefined {
+  if (view.weightCol === undefined) return undefined;
+  const word = UNIT_WORD.exec(titleOf(view.grid, view.weightCol))?.[1]?.toLowerCase();
+  if (word === undefined) return undefined;
+  if (word.startsWith('кил') || word === 'кг') return 'кг';
+  if (word.startsWith('г')) return 'г';
+  if (word.startsWith('милли') || word === 'мл') return 'мл';
+  return 'л';
+}
+
+/** Число в столбце веса без единицы нигде, равное названному в килограммах или граммах. */
+function bareWeight(view: SheetView, row: number, wanted: string): string | undefined {
+  if (view.weightCol === undefined || unitOf(view) !== undefined) return undefined;
+  const value = text(cellAt(view.grid, row, view.weightCol)?.value);
+  if (!PLAIN_NUMBER.test(value)) return undefined;
+  const number = value.replace(',', '.');
+  const units = wanted.startsWith('v') ? ['л', 'мл'] : ['кг', 'г'];
+  return units.some((unit) => weightsOf(`${number} ${unit}`).includes(wanted)) ? value : undefined;
 }
 
 /** Основа слова: без самого длинного окончания, но не короче трёх букв. */
@@ -303,10 +354,12 @@ export function likenessOf(haystack: string, wanted: string): Likeness {
   return found.includes('derived') ? 'derived' : 'exact';
 }
 
-/** Найденное: `derived` - только производные слова, без вопроса это не ответ. */
+/** Найденное: `derived` - похожее, без вопроса это не ответ. */
 export interface Found {
   positions: Position[];
   derived: boolean;
+  /** Совпало лишь в столбце, который артикулом не подписан. */
+  column?: string | undefined;
 }
 
 /** Из подходящих берутся точные; производные - лишь когда точных нет. */
@@ -320,20 +373,36 @@ function preferExact<T>(items: readonly T[], like: (item: T) => Likeness): {
   return { items: derived, derived: derived.length > 0 };
 }
 
+/** Позиции, у которых в названных столбцах стоит ровно эта строка. */
+function holding(view: SheetView, cols: readonly number[], code: string): Position[] {
+  return view.positions.filter(({ row }) => cols.some(
+    (col) => text(view.grid.byRow.get(row)?.get(col)?.value).replace(/\s/g, '') === code));
+}
+
 /** Позиции по названию или артикулу: точное название главнее вхождения слов. */
 export function findItem(view: SheetView, wanted: string): Found {
   const name = normalize(wanted);
   const whole = view.positions.filter((item) => normalize(item.name) === name);
   if (name === '' || whole.length > 0) return { positions: whole, derived: false };
-  const code = wanted.replace(/\s/g, '');
-  if (/^\d+$/.test(code) && code.length >= MIN_CODE_DIGITS) {
-    const positions = view.positions.filter((item) =>
-      [...(view.grid.byRow.get(item.row)?.values() ?? [])]
-        .some(({ value }) => text(value) === code));
-    return { positions, derived: false };
+  const code = wanted.trim();
+  const codeLike = !/\s/.test(code) && /\d/.test(code) && code.length >= MIN_CODE_DIGITS;
+  if (codeLike) {
+    const positions = holding(view, view.codeCols, code);
+    if (positions.length > 0) return { positions, derived: false };
   }
   const found = preferExact(view.positions, (item) => likenessOf(item.name, wanted));
-  return { positions: found.items, derived: found.derived };
+  if (found.items.length > 0 || !codeLike || !/^\d+$/.test(code)) {
+    return { positions: found.items, derived: found.derived };
+  }
+  for (const col of columnsOfGrid(view.grid)) {
+    const title = titleOf(view.grid, col);
+    if (col === view.nameCol || view.codeCols.includes(col) || NOT_CODE_TITLE.test(title)) continue;
+    const positions = holding(view, [col], code);
+    if (positions.length > 0) {
+      return { positions, derived: true, column: title || columnLetters(col) };
+    }
+  }
+  return { positions: [], derived: false };
 }
 
 /** Позиция, найденная на конкретном листе. */
@@ -427,6 +496,26 @@ function byWeight(request: DeleteRequest, views: readonly SheetView[]): Selected
   const col = titled?.weightCol;
   const title = titled === undefined || col === undefined
     ? 'вес' : titleOf(titled.grid, col).trim() || columnLetters(col);
+  const bare = hitsOf(views, (view) =>
+    view.positions.filter(({ row }) => bareWeight(view, row, wanted) !== undefined));
+  const [first] = bare;
+  if (first !== undefined) {
+    // Единицы нет: килограммы это или граммы, решает сотрудник
+    const both = unite(column, bare);
+    return twoWays(
+      request,
+      named,
+      {
+        hits: both,
+        label: `в столбце «${title}» стоит ` +
+          `${bareWeight(first.view, first.position.row, wanted)} без единицы`,
+        match: 'без единицы',
+        aliases: /без единиц|вес|фасовк|масса/u,
+        letters: col === undefined ? [] : [columnLetters(col).toLowerCase()],
+      },
+      minus(both, named).length > 0,
+    );
+  }
   return twoWays(
     request,
     named,
@@ -499,7 +588,9 @@ function byItems(request: DeleteRequest, views: readonly SheetView[]): Selected 
       continue;
     }
     similar ||= derived && hits.length > 0;
-    ask.push(choice(item, hits.length === 0 ? '' : 'all', hits));
+    const column = derived ? all.find((one) => one.column !== undefined)?.column : undefined;
+    const label = column === undefined ? item : `«${item}» есть только в столбце «${column}»`;
+    ask.push(choice(label, hits.length === 0 ? '' : 'all', hits));
   }
   if (ask.length === 0) return { hits: unite(found), options: [] };
   const missing = ask.filter(({ count }) => count === 0).map(({ label }) => `«${label}»`);
@@ -514,7 +605,11 @@ function byItems(request: DeleteRequest, views: readonly SheetView[]): Selected 
 }
 
 /** Номера Excel и номера из столбца «№»: если указывают на разное, выбирает сотрудник. */
-function byRows(request: DeleteRequest, views: readonly SheetView[]): Selected {
+function byRows(
+  request: DeleteRequest,
+  views: readonly SheetView[],
+  removedBefore: ReadonlySet<number>,
+): Selected {
   const [view, ...others] = views;
   if (view === undefined) return { hits: [], options: [] };
   if (others.length > 0) {
@@ -530,12 +625,28 @@ function byRows(request: DeleteRequest, views: readonly SheetView[]): Selected {
   const { numberCol } = view;
   const list = numberCol === undefined ? [] : hitsOf(views, () => view.positions.filter(
     ({ row }) => rows.has(Number(valueAt(view.grid, row, numberCol) || Number.NaN))));
-  const match = normalize(request.match ?? '');
+  const answer = normalize(request.match ?? '');
+  // После прошлого удаления под теми же номерами уже другие строки: повтор - только явный
+  if (answer !== 'again' && answer !== 'list' && [...rows].some((row) => removedBefore.has(row))) {
+    return {
+      ask: [choice('эти номера уже удалены, сейчас под ними', 'again', excel)],
+      problem: `эти номера уже удалены, сейчас под ними: ${
+        excel.map(({ position }) => `«${short(position.name)}»`).join(', ') || 'нет позиций'}`,
+    };
+  }
+  const match = answer === 'again' ? 'excel' : answer;
   const options = [
     choice('строки Excel', 'excel', excel),
     ...(list.length === 0 ? [] : [choice('номера из столбца «№»', 'list', list)]),
   ];
-  if (match === 'list') return { hits: list, options };
+  if (match === 'list') {
+    const found = new Set(numberCol === undefined ? [] : list.map(
+      ({ position }) => Number(valueAt(view.grid, position.row, numberCol))));
+    const missing = [...rows].filter((row) => !found.has(row));
+    return missing.length === 0
+      ? { hits: list, options }
+      : { ask: options, problem: `номеров ${missing.join(', ')} в столбце «№» нет` };
+  }
   const differs = list.length > 0 &&
     (minus(list, excel).length > 0 || minus(excel, list).length > 0);
   if (differs && match !== 'excel') {
@@ -559,13 +670,17 @@ function scopeOf(views: readonly SheetView[], sheet: string | undefined): SheetV
   return found.length > 0 ? found : `на листе «${sheet}» позиций нет`;
 }
 
-function selectRows(request: DeleteRequest, views: readonly SheetView[]): Selected {
+function selectRows(
+  request: DeleteRequest,
+  views: readonly SheetView[],
+  removedBefore: ReadonlySet<number>,
+): Selected {
   const scope = scopeOf(views, request.sheet);
   if (typeof scope === 'string') return { refuse: scope };
   const selected = request.items !== undefined ? byItems(request, scope)
     : request.weight !== undefined ? byWeight(request, scope)
       : request.text !== undefined ? byText(request, scope)
-        : byRows(request, scope);
+        : byRows(request, scope, removedBefore);
   if (!('hits' in selected)) return selected;
   const { expected } = request;
   if (expected !== undefined && selected.hits.length > 0 && selected.hits.length !== expected) {
@@ -690,7 +805,13 @@ function anchorOf(view: SheetView, request: AddRequest): Anchor {
     return { after: last, pattern: last };
   }
   if (sections.size > 0) return askSection([...sections], 'в прайсе разделы: в какой добавить');
-  const last = view.positions.at(-1)?.row ?? view.grid.headerEnd;
+  const first = view.positions[0]?.row ?? 0;
+  const total = [...view.totals].find((row) => row > first) ?? Number.POSITIVE_INFINITY;
+  // Сноска под таблицей - строка с одним текстом: новая позиция встаёт перед ней
+  const withData = view.positions.filter(({ row }) => row < total &&
+    [...(view.grid.byRow.get(row)?.values() ?? [])].filter(({ value }) => value !== null)
+      .length > 1);
+  const last = (withData.at(-1) ?? view.positions.at(-1))?.row ?? view.grid.headerEnd;
   return { after: last, pattern: last };
 }
 
@@ -742,7 +863,11 @@ function buildInsert(
   }
   const name = text(values.get(view.nameCol)) ||
     text([...values.values()].find((item) => typeof item === 'string'));
-  return { insert: { ...anchor, values, formulas }, name: short(name), empty };
+  // Раздел задан ячейкой столбца: новая строка объединяется с образцом и остаётся в разделе
+  const joinColumns = new Set(
+    view.sectionCols.filter((col) => valueAt(view.grid, anchor.pattern, col) !== ''),
+  );
+  return { insert: { ...anchor, values, formulas, joinColumns }, name: short(name), empty };
 }
 
 /** Что сотрудник должен знать об удалении: пустые разделы и разрывы нумерации. */
@@ -768,6 +893,7 @@ export function planRows(
   book: PriceWorkbook,
   deletes: readonly DeleteRequest[],
   adds: readonly AddRequest[],
+  removedBefore: ReadonlySet<number> = new Set(),
 ): RowPlan {
   const views = book.sheets.map((sheet) => viewOf(book, sheet))
     .filter((view) => view.positions.length > 0);
@@ -779,7 +905,7 @@ export function planRows(
   const problems: string[] = [];
   const notes: string[] = [];
   for (const request of deletes) {
-    const selected = selectRows(request, views);
+    const selected = selectRows(request, views, removedBefore);
     if ('refuse' in selected) return { status: 'refused', problem: selected.refuse };
     if ('ask' in selected) {
       asked.push(...selected.ask);
