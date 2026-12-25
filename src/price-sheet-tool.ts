@@ -549,10 +549,20 @@ function applyRows(
     if (result.picturesShrunk > 0) {
       notes.push(`фото разделов уменьшены под оставшуюся высоту: ${result.picturesShrunk}`);
     }
-    if (result.frozen.length > 0) {
-      const cells = result.frozen.slice(0, MAX_COLUMNS)
-        .map((item) => `«${item.sheet}»!${item.address}`);
-      notes.push(`формулы заменены прежним значением в ячейках ${cells.join(', ')}`);
+    // Диапазон - убранное правило оформления или проверки, одна ячейка - замороженная формула
+    const places = (ranges: boolean): string => result.frozen
+      .filter(({ address }) => /[: ]/.test(address) === ranges)
+      .slice(0, MAX_COLUMNS)
+      .map((item) => `«${item.sheet}»!${item.address}`)
+      .join(', ');
+    const [cells, areas] = [places(false), places(true)];
+    if (cells !== '') {
+      notes.push(
+        `ссылались на удалённые строки и заменены прежним значением или убраны: ${cells}`,
+      );
+    }
+    if (areas !== '') {
+      notes.push(`убраны правила оформления или проверки в диапазонах ${areas}`);
     }
   }
   if (added.length > 0) notes.push('фото к новым позициям не вставлено');

@@ -23,7 +23,14 @@ function cell(ref: string, value: Value): string {
 
 /** Книга из листов по строкам значений и объединениям. */
 export function book(
-  ...sheets: Array<{ rows: ReadonlyArray<readonly Value[]>; merges?: readonly string[] }>
+  ...sheets: Array<{
+    rows: ReadonlyArray<readonly Value[]>;
+    merges?: readonly string[];
+    /** XML после объединений: правила оформления и проверки. */
+    rules?: string;
+    /** Имена книги (`definedName`). */
+    names?: string;
+  }>
 ): Uint8Array<ArrayBuffer> {
   const encoder = new TextEncoder();
   const xf = '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>';
@@ -38,14 +45,15 @@ export function book(
       `<workbook ${NS} xmlns:r="${REL}"><sheets>` +
       sheets.map((_s, i) => `<sheet name="Лист${i + 1}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)
         .join('') +
-      '</sheets></workbook>'],
+      '</sheets>' +
+      `<definedNames>${sheets.map(({ names = '' }) => names).join('')}</definedNames></workbook>`],
     ['xl/_rels/workbook.xml.rels',
       `<Relationships xmlns="${PACKAGE}/relationships">` +
       sheets.map((_s, i) =>
         `<Relationship Id="rId${i + 1}" Type="${REL}/worksheet" ` +
         `Target="worksheets/sheet${i + 1}.xml"/>`).join('') +
       '</Relationships>'],
-    ...sheets.map(({ rows, merges = [] }, index): [string, string] => {
+    ...sheets.map(({ rows, merges = [], rules = '' }, index): [string, string] => {
       const body = rows.map((values, at) =>
         `<row r="${at + 1}">` +
         values.map((value, col) => cell(`${columnOf(col)}${at + 1}`, value)).join('') +
@@ -56,7 +64,7 @@ export function book(
           merges.map((ref) => `<mergeCell ref="${ref}"/>`).join('') + '</mergeCells>';
       return [
         `xl/worksheets/sheet${index + 1}.xml`,
-        `<worksheet ${NS}><sheetData>${body}</sheetData>${merged}</worksheet>`,
+        `<worksheet ${NS}><sheetData>${body}</sheetData>${merged}${rules}</worksheet>`,
       ];
     }),
   ];

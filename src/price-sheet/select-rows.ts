@@ -253,7 +253,7 @@ export function viewOf(book: PriceWorkbook, sheet: string): SheetView {
       item.top <= row && row <= item.bottom && item.left < item.right && item.left === only?.col);
     // Одинокое название в своём столбце и в стиле названий - позиция без данных, не заголовок
     if (lone && (wide || only.col !== nameCol || only.style !== nameStyle)) {
-      header = only.value.trim();
+      header = String(only.value).trim();
       sectionRows.push({ row, text: header });
       continue;
     }

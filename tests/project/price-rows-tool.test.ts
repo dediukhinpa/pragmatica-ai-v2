@@ -213,7 +213,7 @@ describe('добавление строк', () => {
     expect(column(2).get(8)).toBe('Товар ж');
   });
 
-  test.todo('раздел из одной строки и «перед» первой: новая строка в разделе', async () => {
+  test('раздел из одной строки и «перед» первой: новая строка в разделе', async () => {
     const honey = book({
       rows: [
         ['Раздел', 'Наименование', 'Цена'], ['ДЖЕМ', 'Джем вишня', 1], [null, 'Джем слива', 2],
@@ -455,6 +455,18 @@ describe('ревью 1: чего нельзя удалить молча', () => 
     expect(out.choices[1]?.label).toContain('стоит 1 без единицы');
     const all = await update(del({ weight: '1 кг', match: 'без единицы' }), weighted('Вес'));
     expect(all.rows?.removedCount).toBe(2);
+  });
+
+  test('замороженная формула и убранное правило названы каждое своими словами', async () => {
+    const ruled = book({
+      rows: [head, ['Ирис', '1кг', 1], ['Нуга', '1кг', { f: 'C2' }], ['Халва', '1кг', 3]],
+      rules: '<conditionalFormatting sqref="A3:B4"><cfRule type="expression" priority="1">' +
+        '<formula>Ставка</formula></cfRule></conditionalFormatting>',
+      names: '<definedName name="Ставка">Лист1!$C$2</definedName>',
+    });
+    const notes = (await update(del({ items: ['Ирис'] }), ruled)).rows?.notes.join(' | ') ?? '';
+    expect(notes).toContain('заменены прежним значением или убраны: «Лист1»!C2');
+    expect(notes).toContain('убраны правила оформления или проверки в диапазонах «Лист1»!A2:B3');
   });
 
   test('М1: «Итоговый набор» - товар', async () => {
