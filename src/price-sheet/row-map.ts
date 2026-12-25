@@ -1,0 +1,110 @@
+/** Отображение номеров строк «до правки -> после»: чистая арифметика, без XML. */
+
+export const MAX_ROW = 1_048_576;
+
+/** Вставляемая строка (номера - по листу до правки). */
+export interface RowInsert {
+  /** Новая строка встаёт после этой строки. */
+  after: number;
+  /** Строка-образец: стиль, высота, однострочные объединения, раздел. */
+  pattern: number;
+  values: ReadonlyMap<number, string | number>;
+  /** Столбцы, где копируется формула образца со сдвигом. */
+  formulas: ReadonlySet<number>;
+}
+
+/** Правка строк листа. */
+export interface RowEdits {
+  remove: ReadonlySet<number>;
+  insert: ReadonlyArray<RowInsert>;
+}
+
+/** Что получилось после правки. */
+export interface RowEditResult {
+  /** Прежний номер -> новый (удалённых нет). */
+  moved: ReadonlyMap<number, number>;
+  /** Новые номера вставленных строк в порядке insert. */
+  inserted: number[];
+  picturesRemoved: number;
+  picturesShrunk: number;
+  /** Ячейки, где формула заменена значением: лист и новый адрес. */
+  frozen: Array<{ sheet: string; address: string }>;
+}
+
+/**
+ * Как диапазон принимает строки, вставленные на его границе:
+ * `none` - никак (одиночная ссылка), `range` - формулы и атрибуты, `section` - объединения
+ * (только если образец из того же раздела).
+ */
+export type Growth = 'none' | 'range' | 'section';
+
+/** Сколько чисел отсортированного списка меньше `value`. */
+function below(sorted: readonly number[], value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((sorted[middle] ?? 0) < value) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+export class RowMap {
+  private readonly removed: number[];
+  private readonly afters: number[];
+  /** Новые номера вставленных строк в порядке insert. */
+  readonly inserted: number[];
+
+  constructor(readonly edits: RowEdits) {
+    this.removed = [...edits.remove].sort((a, b) => a - b);
+    this.afters = edits.insert.map(({ after }) => after).sort((a, b) => a - b);
+    const seen = new Map<number, number>();
+    this.inserted = edits.insert.map(({ after }) => {
+      const order = seen.get(after) ?? 0;
+      seen.set(after, order + 1);
+      return this.slot(after) + 1 + order;
+    });
+  }
+
+  isRemoved(row: number): boolean {
+    return this.edits.remove.has(row);
+  }
+
+  /** Новое место оставшейся строки; для удалённой - место предыдущей оставшейся. */
+  slot(row: number): number {
+    return row - below(this.removed, row + 1) + below(this.afters, row);
+  }
+
+  /** Новый номер строки; `undefined` - строка удалена. */
+  moved(row: number): number | undefined {
+    return this.isRemoved(row) ? undefined : Math.min(MAX_ROW, this.slot(row));
+  }
+
+  /** Новый номер первой оставшейся строки, начиная с `row`. */
+  from(row: number): number {
+    return Math.min(MAX_ROW, row - below(this.removed, row) + below(this.afters, row));
+  }
+
+  /** Диапазон после правки; `null` - от него ничего не осталось. */
+  range(top: number, bottom: number, growth: Growth): [number, number] | null {
+    let low = top - below(this.removed, top) + below(this.afters, top);
+    let high = this.slot(bottom);
+    if (growth !== 'none') {
+      for (const { after, pattern } of this.edits.insert) {
+        const own = pattern >= top && pattern <= bottom;
+        if (after === bottom && (own || (growth === 'range' && pattern < top))) high += 1;
+        else if (after === top - 1 && own) low -= 1;
+      }
+    }
+    if (bottom >= MAX_ROW) high = MAX_ROW;
+    return high < low ? null : [Math.min(MAX_ROW, low), Math.min(MAX_ROW, high)];
+  }
+
+  /** Задел ли диапазон удалённые или новые строки (значения формул по нему изменились). */
+  touches(top: number, bottom: number): boolean {
+    if (below(this.removed, bottom + 1) > below(this.removed, top)) return true;
+    const now = this.range(top, bottom, bottom > top ? 'range' : 'none');
+    return now !== null && now[1] - now[0] !== bottom - top;
+  }
+}
