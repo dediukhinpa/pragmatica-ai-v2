@@ -20,6 +20,8 @@ const SAME_SHARE = 0.7;
 /** Доля заполненных и взятых из прайса значений, отличающая новый столбец. */
 const NEW_FILLED_SHARE = 0.5;
 const CENTS = 100;
+/** Объединение шире этой доли столбцов - баннер. */
+const BANNER_SHARE = 0.5;
 /** Подписи столбца порядковых номеров после normalize («№» становится пустой строкой). */
 const ORDINAL_TITLE = /^(?:(?:n|номер)(?: п п)?|п п)$/u;
 /** В прайсе меньше позиций сравнивать не с чем: совпадение было бы случайным. */
@@ -59,6 +61,11 @@ function xlsxTables(bytes: Uint8Array): Table[] {
         for (const area of grid.merged.filter((item) => item.top <= row && row <= item.bottom)) {
           const main = grid.byRow.get(area.top)?.get(area.left)?.value;
           if (main === null || main === undefined) continue;
+          // Баннер над большей частью столбцов - название прайса, а не подпись столбца
+          if (area.right - area.left + 1 > grid.lastColumn * BANNER_SHARE) {
+            out[area.left - 1] = '';
+            continue;
+          }
           for (let col = area.left; col <= Math.min(area.right, grid.lastColumn); col += 1) {
             out[col - 1] = String(main);
           }

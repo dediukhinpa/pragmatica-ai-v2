@@ -264,6 +264,29 @@ describe('createFile у агента цен', () => {
     });
   });
 
+  test('В1: баннер над столбцами заголовком столбца не считается', async () => {
+    const banner = 'Прайс кондитерской фабрики на декабрь';
+    const items = Array.from({ length: 12 }, (_, i) =>
+      [`Изделие ${i + 1}`, '1кг', 100 + i * 7, 4600000000000 + i * 3]);
+    const price = book({
+      rows: [
+        [banner], [null, 'Вес', 'Цена с НДС 22%', 'Штрих код'], ...items as Value[][],
+      ],
+      merges: ['A1:D1'],
+    });
+    await deps.intake.put(EMPLOYEE_THREAD, 'Изделия.xlsx', price);
+    const raised = items.map(([name, weight, cost, code]) =>
+      [name, weight, Math.round(Number(cost) * 110) / 100, code]);
+    const columns = [banner, 'Вес', 'Цена с НДС 22%, руб.', 'Штрих код'];
+    await expect(createFile({ kind: 'xlsx', fileName: 'Копия', columns, rows: raised }))
+      .rejects.toThrow('keep=true');
+    await createFile({
+      kind: 'xlsx', fileName: 'Выборка', columns: [banner, 'Цена с НДС 22%'],
+      rows: items.map(([name, , cost]) => [name, cost]),
+    });
+    expect(sent).toHaveLength(1);
+  });
+
   test('сбой сравнения не мешает создать файл', async () => {
     await deps.intake.put(EMPLOYEE_THREAD, 'Битый.xlsx', new Uint8Array(ZIP_HEAD));
     await createFile(DISTORTED);

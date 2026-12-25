@@ -283,10 +283,10 @@ interface TurnSheets {
 
 const turnSheets = new WeakMap<TurnFileStore, TurnSheets>();
 
-/** Тредов, для которых помним удалённые номера строк. */
-const MAX_REMEMBERED_THREADS = 500;
-/** Номера, по которым удаляли в последнем файле треда: рядом с самим файлом в памяти. */
-const removedNumbers = new Map<string, { file: string; rows: ReadonlySet<number> }>();
+/** Файлов тредов, для которых помним удалённые номера строк. */
+const MAX_REMEMBERED_FILES = 500;
+/** Номера, по которым удаляли в файле треда: ключ - тред и имя файла. */
+const removedNumbers = new Map<string, ReadonlySet<number>>();
 
 function sheetsOfTurn(): TurnSheets | undefined {
   const store = currentTurnFiles();
@@ -478,29 +478,25 @@ async function chatOf(deps: PricesDeps, context: ToolContext): Promise<string> {
   return thread ?? context.threadId;
 }
 
+const chainKey = (thread: string, name: string): string => `${thread}\u0000${fileKey(name)}`;
+
 /**
- * Номера, уже удалённые из этого файла: продолжение той же цепочки правок их копит. Шапка,
- * добавление или удаление не по номерам сдвигают строки - прежние номера забываются.
+ * Номера, по которым уже удаляли в этой цепочке правок файла. Пока цепочка идёт, они не
+ * забываются: после шапки или добавления под ними тоже другие строки.
  */
 function rememberRemoved(
-  thread: string,
-  name: string,
-  { deletes, shifted }: { deletes: SheetEdits['deleteRows']; shifted: boolean },
+  key: string,
+  deletes: SheetEdits['deleteRows'],
   continued: boolean,
 ): void {
-  if (shifted) {
-    removedNumbers.delete(thread);
-    return;
-  }
-  const before = continued ? removedNumbers.get(thread) : undefined;
   const rows = new Set([
-    ...(before?.file === fileKey(name) ? before.rows : []),
-    ...deletes.filter(({ match }) => match !== 'list').flatMap((item) => item.rows ?? []),
+    ...(continued ? (removedNumbers.get(key) ?? []) : []),
+    ...deletes.flatMap((item) => item.rows ?? []),
   ]);
-  removedNumbers.delete(thread);
-  removedNumbers.set(thread, { file: fileKey(name), rows });
+  removedNumbers.delete(key);
+  removedNumbers.set(key, rows);
   const [oldest] = removedNumbers.keys();
-  if (removedNumbers.size > MAX_REMEMBERED_THREADS && oldest !== undefined) {
+  if (removedNumbers.size > MAX_REMEMBERED_FILES && oldest !== undefined) {
     removedNumbers.delete(oldest);
   }
 }
@@ -732,14 +728,15 @@ async function updateSheet(
   let rows: SheetOutput['rows'];
   let emptied: Extract<RowPlan, { status: 'ok' }>['emptyColumns'] = [];
   if (withRows) {
-    // Номера по «последнему» файлу прошлых ходов могли уже указывать на другие строки
-    const known = input.path === LAST_FILE && sheetsOfTurn()?.last === undefined
-      ? removedNumbers.get(await chatOf(deps, context))
-      : undefined;
-    const plan = planRows(
-      book, edits.deleteRows, edits.addRows,
-      known?.file === fileKey(source.name) ? known.rows : undefined,
-    );
+    // Номера по «последнему» файлу могли уже указывать на другие строки. Условия, уже
+    // выполненные прошлыми вызовами этого хода, повторно не проверяются
+    const known = key === LAST_FILE
+      ? new Set(removedNumbers.get(chainKey(await chatOf(deps, context), source.name)))
+      : new Set<number>();
+    for (const row of earlier?.edits.deleteRows.flatMap((item) => item.rows ?? []) ?? []) {
+      known.delete(row);
+    }
+    const plan = planRows(book, edits.deleteRows, edits.addRows, known);
     if (plan.status === 'need_choice') {
       sheetsOfTurn()?.asked.set(fileKey(source.name), plan.choices);
     }
@@ -788,13 +785,8 @@ async function updateSheet(
   const content = book.save();
   await send(deps, context, opened.name, content, keyOf(PRICE_SHEET_TOOL, input));
   rememberRemoved(
-    await chatOf(deps, context), opened.name,
-    {
-      deletes: edits.deleteRows,
-      shifted: withHeader || edits.addRows.length > 0 ||
-        edits.deleteRows.some(({ rows }) => rows === undefined),
-    },
-    input.path === LAST_FILE || earlier !== undefined,
+    chainKey(await chatOf(deps, context), opened.name), edits.deleteRows,
+    key === LAST_FILE || input.path === LAST_FILE || earlier !== undefined,
   );
   rememberTurn(key, source, opened.name, edits, content);
   const report = [
@@ -892,7 +884,6 @@ export const createPriceTable = defineTool<TableInput, TableOutput, PricesDeps>(
     const inserted = insertHeader(book, book.sheets[0] ?? '', input.header);
     const content = book.save();
     await send(deps, context, file.fileName, content, keyOf(PRICE_TABLE_TOOL, input));
-    removedNumbers.delete(await chatOf(deps, context));
     const turn = sheetsOfTurn();
     if (turn !== undefined) {
       turn.byPath.delete(LAST_FILE);

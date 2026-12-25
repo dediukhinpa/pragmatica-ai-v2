@@ -494,10 +494,8 @@ describe('ревью 1: чего нельзя удалить молча', () => 
     const goods = book({
       rows: [head, ['Зефир МАНГО', '1кг', 1], ['Сбитень без сахара', '1кг', 2], ['Ирис', '1кг', 3]],
     });
-    for (const request of [{ items: ['зефир с манго'] }, { text: 'зефир со вкусом' }]) {
-      const out = await update(del(request), goods);
-      expect(out.status).toBe(request.items === undefined ? 'no_rows' : 'sent');
-    }
+    expect((await update(del({ text: 'зефир со вкусом' }), goods)).status).toBe('no_rows');
+    expect((await update(del({ items: ['зефир с манго'] }), goods)).status).toBe('need_choice');
     for (const words of ['сбитень для сахара', 'ирис без', 'с и в', 'из']) {
       expect((await update(del({ items: [words] }), goods)).status).not.toBe('sent');
     }
@@ -606,10 +604,11 @@ describe('ревью 2: неясные строки, «без», разделы'
     const goods = book({
       rows: [head, ['Ирис', '1кг', 1], ['Шоколад новинка 1кг'], ['Зефир', '2кг', 2]],
     });
-    for (const request of [{ text: 'новинка' }, { weight: '1 кг' }]) {
-      const out = await update(del(request), goods);
-      expect(out.choices.map(({ match }) => match)).toEqual(['строка', 'раздел']);
-    }
+    const word = await update(del({ text: 'новинка' }), goods);
+    expect(word.choices.map(({ match }) => match)).toEqual(['строка', 'раздел']);
+    const weight = await update(del({ weight: '1 кг' }), goods);
+    expect(weight.rows).toMatchObject({ removedCount: 1, left: 1 });
+    expect(weight.message).toContain('Шоколад новинка');
   });
 
   test('Н2: объединённая строка - раздел без вопроса, уходит вместе с подписью', async () => {
@@ -693,28 +692,137 @@ describe('ревью 2: неясные строки, «без», разделы'
     expect(likenessOf(name, wanted)).toBe(likeness);
   });
 
-  test('память номеров сбрасывается шапкой и другой правкой строк', async () => {
+  /** Ход с буфером: последний файл треда запоминается отправкой. */
+  function chat() {
     deps.chat = turnFileChat(deps.chat) as FullPricesDeps['chat'];
     configureTurnFileBuffer({ enabled: true });
     type Result = Awaited<ReturnType<typeof run>>;
-    const turn = async (input: Record<string, unknown>): Promise<Result> => {
+    return async (...inputs: object[]): Promise<Result> => {
       const store = createTurnFileStore();
       let out: Result | undefined;
       await runInTurnFileStore(store, async () => {
-        out = await run(input);
+        for (const input of inputs) out = await run(input);
       });
       await flushTurnFiles(store, 'ok');
       return out as Result;
     };
-    const rows = del({ rows: [3], match: 'excel' });
-    for (const between of [{ header: { title: 'Прайс' } }, del({ items: ['Товар д'] })]) {
-      const path = await put(numbered());
-      await turn({ path, ...rows });
-      await turn({ path: 'last', ...between });
-      const again = await turn({ path: 'last', ...del({ rows: [3], match: 'excel' }) });
-      expect(again.message).not.toContain('уже удалены');
+  }
+  const added = { addRows: [{ values: [{ column: 'Наименование', value: 'Товар ж' }] }] };
+  const header = { header: { title: 'Прайс' } };
+
+  test.each<[string, object]>([
+    ['шапкой', header], ['добавлением', added], ['названием', del({ items: ['Товар д'] })],
+    ['словом', del({ text: 'Товар д' })],
+  ])('Г1: номера после правки с %s не забываются', async (_name, extra) => {
+    for (const match of ['excel', 'list']) {
+      for (const together of [true, false]) {
+        const turn = chat();
+        const path = await put(numbered(), `${match}-${together}.xlsx`);
+        const rows = del({ rows: [3], match });
+        const both = { ...rows, ...extra,
+          deleteRows: [...rows.deleteRows, ...(extra as typeof rows).deleteRows ?? []] };
+        if (together) await turn({ path, ...both });
+        else {
+          await turn({ path, ...rows });
+          await turn({ path: 'last', ...extra });
+        }
+        const before = sent.length;
+        const out = await turn({ path: 'last', ...(together ? both : rows) });
+        expect(out).toMatchObject({ status: 'need_choice', delivered: false });
+        expect(out.message).toContain('уже удалены');
+        expect(sent).toHaveLength(before);
+        if (!together) {
+          // Шапка или добавление отдельным вызовом того же хода и те же номера следом
+          const same = await turn({ path: 'last', ...header }, { path: 'last', ...rows });
+          expect(same.message).toContain('уже удалены');
+        }
+      }
     }
   });
+
+  test('Г1: повторы вызовов внутри хода своих же номеров не переспрашивают', async () => {
+    const turn = chat();
+    const path = await put(numbered());
+    await turn({ path, ...header });
+    const out = await turn(
+      { path: 'last', ...del({ rows: [8], match: 'excel' }) },
+      { path: 'last', ...del({ rows: [8], match: 'excel' }), ...added },
+    );
+    expect(out.status).toBe('sent');
+  });
+
+  test('В2: отброшенный предлог - вопрос и при одной строке', async () => {
+    const goods = book({
+      rows: [head, ['Мармелад в сахаре', '1кг', 1], ['Зефир с ванилью', '1кг', 2]],
+    });
+    for (const request of [{ text: 'с сахаром' }, { items: ['мармелад с сахаром'] }]) {
+      const out = await update(del(request), goods);
+      expect(out).toMatchObject({ status: 'need_choice', delivered: false });
+      const all = await update(del({ ...request, match: 'all' }), goods);
+      expect(all.rows?.removedCount).toBe(1);
+    }
+    for (const request of [{ text: 'с ванилью' }, { items: ['зефир с ванилью'] }]) {
+      expect((await update(del(request), goods)).status).toBe('sent');
+    }
+  });
+
+  test('В3: в пустой раздел-строку - сразу под ней, не в следующий раздел', async () => {
+    const merged = book({
+      rows: [
+        ['Раздел', 'Наименование', 'Цена'], ['ДЖЕМЫ', 'Джем слива', 1], [null, 'Джем айва', 2],
+        [null, 'НОВЫЙ РАЗДЕЛ'], ['СИРОПЫ', 'Клюква', 3], [null, 'Вишня', 4],
+      ],
+      merges: ['A2:A3', 'A5:A6'],
+    });
+    const out = await update(
+      { addRows: [{ section: 'Новый раздел',
+        values: [{ column: 'Наименование', value: 'Мёд' }] }] },
+      merged,
+    );
+    expect(out.rows?.added).toEqual([{ row: 5, name: 'Мёд' }]);
+    const after = new PriceWorkbook(sent.at(-1)?.bytes ?? new Uint8Array());
+    expect(after.merged('Лист1')).toContainEqual({ top: 6, left: 1, bottom: 7, right: 1 });
+  });
+
+  test('В4: есть обычные позиции - строки с одним текстом остаются и названы', async () => {
+    const goods = book({
+      rows: [
+        head, ['Мёд липовый', '1кг', 1], ['Мёд горный'], ['Ирис', '1кг', 2], ['Мёд луговой'],
+        ['Мёд степной'], ['Мёд лесной'], ['Нуга', '1кг', 3],
+      ],
+    });
+    for (const request of [{ text: 'мёд' }, { items: ['Мёд липовый'] }]) {
+      const out = await update(del(request), goods);
+      expect(out.rows?.removed.map(({ name }) => name)).toEqual(['Мёд липовый']);
+    }
+    const word = await update(del({ text: 'мёд' }), goods);
+    expect(word.message).toContain('строк с одним названием оставлено: 4');
+    expect(word.message).toContain('«Мёд горный», «Мёд луговой», «Мёд степной»');
+    expect(word.message).not.toContain('Мёд лесной');
+    const kept = await update(del({ text: 'мёд', keep: true }), goods);
+    expect(kept.rows?.removedCount).toBe(2);
+  });
+
+  test('В4: «после W» при W на одном листе лист не спрашивает', async () => {
+    const two = book(
+      { rows: [head, ['Ирис', '1кг', 1]] }, { rows: [head, ['Нуга', '1кг', 2]] },
+    );
+    for (const place of [{ after: 'Нуга' }, { before: 'Нуга' }]) {
+      const values = [{ column: 'Наименование', value: 'Халва' }];
+      const out = await update({ addRows: [{ ...place, values }] }, two);
+      expect(out.status).toBe('sent');
+    }
+  });
+
+  test('память номеров: правка исходного файла начинает цепочку заново', async () => {
+    const turn = chat();
+    const path = await put(numbered());
+    await turn({ path, ...del({ rows: [3], match: 'excel' }) });
+    await turn({ path, ...header });
+    const out = await turn({ path: 'last', ...del({ rows: [9], match: 'excel' }) });
+    expect(out.message).not.toContain('уже удалены');
+  });
+
 });
 
 describe('вопрос задаётся сотруднику, а не модели самой себе', () => {
