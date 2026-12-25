@@ -1,7 +1,9 @@
+import { DomainError } from '@business-ai/core';
+
 import { columnName, escapeXml } from '../adapters/xlsx-core';
 import { copying, dropDead, mapReferences, moving, type Place, type Visit } from './row-formula';
 import { MAX_ROW, type RowMap } from './row-map';
-import { attribute, decodeXml } from './row-xml';
+import { CELL, ROW, SHEET_DATA, attribute, columnNumber, decodeXml } from './row-xml';
 
 /** Адреса вне `sheetData` и в прочих частях пакета при удалении и вставке строк. */
 
@@ -375,4 +377,106 @@ export function notes(map: RowMap, xml: string): string {
           return `${open}${cells.join(', ')}`;
         });
     });
+}
+
+/** Отказ проверки результата: такой файл сотруднику не уходит. */
+export const lossy = (): DomainError =>
+  new DomainError('invalid_input', 'не удалось изменить строки без потерь');
+
+interface Snapshot {
+  /** Ячейки по адресу «строка:столбец»: содержимое и признак формулы. */
+  cells: Map<string, { content: string; formula: boolean }>;
+  merges: Array<{ top: number; bottom: number; left: number; right: number }>;
+}
+
+/** Прочитать лист заново, не доверяя правке; строки и ячейки обязаны строго возрастать. */
+function snapshot(xml: string): Snapshot {
+  const cells: Snapshot['cells'] = new Map();
+  let lastRow = 0;
+  for (const [, attrs = '', body = ''] of (SHEET_DATA.exec(xml)?.[0] ?? '').matchAll(ROW)) {
+    const row = Number(attribute(attrs, 'r'));
+    if (!(row > lastRow)) throw lossy();
+    lastRow = row;
+    let lastCol = 0;
+    for (const [, cellAttrs = '', inner = ''] of body.matchAll(CELL)) {
+      const parsed = /^([A-Z]+)(\d+)$/.exec(attribute(cellAttrs, 'r') ?? '');
+      const col = columnNumber(parsed?.[1] ?? '');
+      if (Number(parsed?.[2]) !== row || !(col > lastCol)) throw lossy();
+      lastCol = col;
+      const value = /<v\b[^>]*>([\s\S]*?)<\/v>|<is\b[^>]*>([\s\S]*?)<\/is>/.exec(inner);
+      const formula = /<f\b/.test(inner);
+      if (value === null && !formula) continue;
+      const content = `${attribute(cellAttrs, 't') ?? 'n'}|${value?.[1] ?? value?.[2] ?? ''}`;
+      cells.set(`${row}:${col}`, { content, formula });
+    }
+  }
+  const merges = [...xml.matchAll(/<mergeCell\b[^>]*>/g)].flatMap(([tag]) => {
+    const parsed = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(attribute(tag, 'ref') ?? '');
+    if (parsed === null) return [];
+    const [, left = '', top, right = '', bottom] = parsed;
+    return [{
+      top: Number(top), bottom: Number(bottom),
+      left: columnNumber(left), right: columnNumber(right),
+    }];
+  });
+  return { cells, merges };
+}
+
+/**
+ * Проверка результата независимо от того, как он получен: объединения не пересекаются, значения
+ * оставшихся и новых строк на месте, подпись каждого объединения - в его главной ячейке.
+ */
+export function verifyRows(source: string, result: string, map: RowMap): void {
+  const old = snapshot(source);
+  const now = snapshot(result);
+  const overlapping = now.merges.some((a, index) =>
+    now.merges.some((b, other) =>
+      other > index && a.top <= b.bottom && b.top <= a.bottom &&
+      a.left <= b.right && b.left <= a.right));
+  if (overlapping) throw lossy();
+  const around = (row: number, col: number): Snapshot['merges'][number] | undefined =>
+    now.merges.find((item) =>
+      item.top <= row && row <= item.bottom && item.left <= col && col <= item.right);
+  const expect = (row: number, col: number, content: string): void => {
+    if (now.cells.get(`${row}:${col}`)?.content !== content) throw lossy();
+  };
+  const merged = new Set<string>();
+  for (const { top, bottom, left, right } of old.merges) {
+    for (let row = top; row <= bottom; row += 1) {
+      for (let col = left; col <= right; col += 1) merged.add(`${row}:${col}`);
+    }
+    const label = old.cells.get(`${top}:${left}`);
+    if (label === undefined) continue;
+    const kept: number[] = [];
+    for (let row = top; row <= bottom; row += 1) {
+      const moved = map.moved(row);
+      if (moved !== undefined) kept.push(moved);
+    }
+    const own = map.edits.insert.findIndex(({ after, pattern }) =>
+      pattern >= top && pattern <= bottom && after >= top - 1 && after <= bottom);
+    const member = kept[0] ?? (bottom > top ? map.inserted[own] : undefined);
+    if (member === undefined) continue;
+    const block = around(member, left);
+    if (kept.some((row) => around(row, left) !== block)) throw lossy();
+    if (!label.formula) expect(block?.top ?? member, block?.left ?? left, label.content);
+  }
+  for (const [key, { content, formula }] of old.cells) {
+    const [row = 0, col = 0] = key.split(':').map(Number);
+    const moved = map.moved(row);
+    // Содержимое объединений проверено по подписи, скрытое под ними Excel не показывает
+    if (formula || moved === undefined || merged.has(key)) continue;
+    // Одиночный раздел, в который вставили строку выше: подпись ушла в верх нового объединения
+    const block = now.cells.has(`${moved}:${col}`) ? undefined : around(moved, col);
+    expect(block?.top ?? moved, block?.left ?? col, content);
+  }
+  map.edits.insert.forEach(({ values }, index) => {
+    const row = map.inserted[index] ?? 0;
+    for (const [col, value] of values) {
+      const block = around(row, col);
+      if (block !== undefined && (block.top !== row || block.left !== col)) continue;
+      expect(row, col, typeof value === 'number'
+        ? `n|${value}`
+        : `inlineStr|<t xml:space="preserve">${escapeXml(value)}</t>`);
+    }
+  });
 }
