@@ -61,7 +61,8 @@ export type RowPlan =
     /** Названия новых строк в порядке листов и вставок. */
     added: Array<{ sheet: string; name: string }>;
     left: number;
-    emptyColumns: string[];
+    /** Столбцы, оставшиеся пустыми в новых строках: расчёт того же вызова может их заполнить. */
+    emptyColumns: ColumnRef[];
     notes: string[];
   }
   | { status: 'need_choice'; choices: RowChoice[]; problem: string }
@@ -698,7 +699,7 @@ type Insert = RowEdits['insert'][number];
 interface Added {
   insert: Insert;
   name: string;
-  empty: string[];
+  empty: ColumnRef[];
 }
 
 /** Новая строка: значения, копируемые формулы и столбцы, оставшиеся пустыми. */
@@ -715,7 +716,7 @@ function buildInsert(
     values.set(col, typed(view, col, value));
   }
   const formulas = new Set<number>();
-  const empty: string[] = [];
+  const empty: ColumnRef[] = [];
   const rows = view.positions.map(({ row }) => row);
   for (const col of columnsOfGrid(view.grid)) {
     if (values.has(col) || view.sectionCols.includes(col)) continue;
@@ -735,7 +736,8 @@ function buildInsert(
     }
     const filled = rows.filter((row) => valueAt(view.grid, row, col) !== '').length;
     if (filled >= rows.length * USUAL_SHARE && col !== view.numberCol) {
-      empty.push(titleOf(view.grid, col) || columnLetters(col));
+      const letter = columnLetters(col);
+      empty.push({ sheet: view.sheet, letter, title: titleOf(view.grid, col) || letter });
     }
   }
   const name = text(values.get(view.nameCol)) ||
@@ -871,7 +873,9 @@ export function planRows(
     added: views.flatMap((view) =>
       (inserts.get(view) ?? []).map(({ name }) => ({ sheet: view.sheet, name }))),
     left,
-    emptyColumns: [...new Set(added.flatMap(({ empty }) => empty))],
+    emptyColumns: [...new Map(
+      added.flatMap(({ empty }) => empty).map((item) => [stableHash(item), item]),
+    ).values()],
     notes,
   };
 }

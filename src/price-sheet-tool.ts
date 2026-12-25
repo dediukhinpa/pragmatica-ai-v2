@@ -516,7 +516,7 @@ function applyRows(
     addedCount: added.length,
     left: plan.left,
     picturesRemoved,
-    emptyColumns: plan.emptyColumns,
+    emptyColumns: plan.emptyColumns.map(({ title }) => title),
     notes,
   };
 }
@@ -655,6 +655,7 @@ export const createUpdatePriceSheet = (
     const { book } = opened;
     // Порядок правок: строки, затем расчёт (новые строки тоже считаются), затем шапка
     let rows: SheetOutput['rows'];
+    let emptied: Extract<RowPlan, { status: 'ok' }>['emptyColumns'] = [];
     if (withRows) {
       const plan = planRows(book, edits.deleteRows, edits.addRows);
       if (plan.status === 'need_choice') {
@@ -662,6 +663,7 @@ export const createUpdatePriceSheet = (
       }
       if (plan.status !== 'ok') return rowsRefusal(plan);
       rows = applyRows(book, plan);
+      emptied = plan.emptyColumns;
     }
     const planned = expandAll(book, edits.fills);
     if (planned.length === 0 && edits.fills.length > 0) {
@@ -688,6 +690,13 @@ export const createUpdatePriceSheet = (
           `Файл не отправлен. ${outcomes.map((item) => `Лист «${item.sheet}»: ${item.problem}`)
             .join('; ')}. Столбцы файла с буквами Excel - в columns.`,
       };
+    }
+    // Что расчёт этого же вызова заполнил и в новых строках, пустым не называется
+    if (rows !== undefined) {
+      rows.emptyColumns = emptied
+        .filter((column) => !fills.some(
+          ({ sheet, target }) => sheet === column.sheet && target === column.letter))
+        .map(({ title }) => title);
     }
     if (fills.length > 0) {
       for (const sheet of book.hiddenSheets) skippedSheets.add(`«${sheet}» (скрытый)`);

@@ -224,6 +224,15 @@ describe('добавление строк', () => {
 });
 
 describe('порядок правок и повторы', () => {
+  test('столбец, посчитанный тем же вызовом, пустым в новой строке не называется', async () => {
+    const out = await update({
+      addRows: [{ section: 'ДЖЕМЫ', values: NEW_ROW }],
+      fills: [{ source: 'Цена за кг', target: 'F', factors: [2] }],
+    });
+    expect(out.rows?.emptyColumns).toEqual([]);
+    expect(out.message).not.toContain('пустые столбцы');
+  });
+
   test('удаление, добавление, расчёт и шапка одним вызовом; новая строка считается', async () => {
     const out = await update({
       deleteRows: [{ text: 'сироп' }],
