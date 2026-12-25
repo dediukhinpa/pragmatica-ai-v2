@@ -1,0 +1,175 @@
+import { chatThreadOf, DomainError, extensionOf } from '@business-ai/core';
+import type { ToolContext } from '@business-ai/core';
+import type { PricesDeps } from './agents/prices/deps';
+import { parseSource } from './agents/prices/parse-cache';
+import { openPriceSource } from './agents/prices/price-sources';
+import { gridOf, normalize, TOTAL_ROW } from './price-sheet/fill';
+import { PriceWorkbook } from './price-sheet/workbook';
+import { turnSheetFile } from './price-sheet-tool';
+import { lastTurnFileOf } from './turn-file-buffer';
+
+/**
+ * `createFile` не должен пересобирать прайс сотрудника (жалоба 23.12): в такой копии пропали
+ * фото, объединения и формулы, а одно название и один заголовок изменились. Новый xlsx
+ * сравнивается с последним отправленным файлом и присланными прайсами; сводки, выборки столбцов
+ * и таблицы из pdf/docx проходят.
+ */
+
+/** Доля совпавших столбцов и позиций, с которой таблица считается повтором прайса. */
+const SAME_SHARE = 0.7;
+/** Меньше позиций сравнивать не с чем: совпадение было бы случайным. */
+const MIN_POSITIONS = 3;
+/** Столько последних присланных файлов смотрим. */
+const MAX_INTAKE_FILES = 5;
+const SHEET_EXTENSIONS = ['.xlsx', '.xls'];
+/** Дальше этой строки шапку не ищем. */
+const HEADER_SCAN_ROWS = 60;
+
+/** Таблица листа: строки значений и число строк шапки. */
+interface Table {
+  rows: string[][];
+  headerRows: number;
+}
+
+/** Вход `createFile` в той части, что сравнивается. */
+export interface NewTable {
+  kind: string;
+  columns?: readonly string[] | undefined;
+  rows?: ReadonlyArray<ReadonlyArray<string | number | null>> | undefined;
+}
+
+const isNumber = (value: string): boolean => /^-?[\d\s]+([.,]\d+)?$/.test(value.trim());
+
+/** Листы xlsx: значения объединённой области стоят во всех её столбцах. */
+function xlsxTables(bytes: Uint8Array): Table[] {
+  const book = new PriceWorkbook(bytes);
+  return book.sheets.map((sheet) => {
+    const grid = gridOf(book, sheet);
+    const rows = grid.rows.map((row) => {
+      const out = Array.from({ length: grid.lastColumn }, () => '');
+      for (const [col, { value }] of grid.byRow.get(row) ?? []) {
+        if (value !== null && col <= grid.lastColumn) out[col - 1] = String(value);
+      }
+      if (row <= grid.headerEnd) {
+        for (const area of grid.merged.filter((item) => item.top <= row && row <= item.bottom)) {
+          const main = grid.byRow.get(area.top)?.get(area.left)?.value;
+          if (main === null || main === undefined) continue;
+          for (let col = area.left; col <= Math.min(area.right, grid.lastColumn); col += 1) {
+            out[col - 1] = String(main);
+          }
+        }
+      }
+      return out;
+    });
+    return { rows, headerRows: grid.rows.filter((row) => row <= grid.headerEnd).length };
+  });
+}
+
+/** Шапка разобранной таблицы: всё до первой строки с числом после строки с подписями. */
+function headerRowsOf(rows: readonly string[][]): number {
+  let titled = false;
+  for (const [index, row] of rows.slice(0, HEADER_SCAN_ROWS).entries()) {
+    const filled = row.filter((value) => value.trim() !== '');
+    if (titled && filled.length > 1 && filled.some(isNumber)) return index;
+    titled ||= filled.length > 1;
+  }
+  return Math.min(1, rows.length);
+}
+
+/** Совпадает ли новая таблица с листом: и по заголовкам, и по позициям. */
+function repeats(table: Table, columns: ReadonlySet<string>, cells: ReadonlySet<string>): boolean {
+  const header = table.rows.slice(0, table.headerRows);
+  const body = table.rows.slice(table.headerRows);
+  const width = Math.max(0, ...table.rows.map((row) => row.length));
+  const titles = Array.from({ length: width }, (_, col) =>
+    header.map((row) => normalize(row[col] ?? '')).filter((value) => value !== ''),
+  ).filter((parts) => parts.length > 0);
+  // Столбец названий: самые длинные разные тексты под шапкой
+  const texts = (col: number): string[] =>
+    body.map((row) => (row[col] ?? '').trim())
+      .filter((value) => value !== '' && !isNumber(value) && !TOTAL_ROW.test(value));
+  const length = (col: number): number =>
+    [...new Set(texts(col))].reduce((total, value) => total + value.length, 0);
+  const nameCol = Array.from({ length: width }, (_, col) => col)
+    .sort((a, b) => length(b) - length(a))[0] ?? 0;
+  const names = texts(nameCol).map(normalize).filter((value) => value !== '');
+  if (titles.length === 0 || names.length < MIN_POSITIONS) return false;
+  const sameTitles = titles.filter(
+    (parts) => parts.some((part) => columns.has(part)) || columns.has(parts.join(' ')),
+  ).length;
+  const sameRows = names.filter((name) => cells.has(name)).length;
+  return sameTitles >= titles.length * SAME_SHARE && sameRows >= names.length * SAME_SHARE;
+}
+
+/** Прайс, с которым сравнивать: имя для ответа, путь для updatePriceSheet и его листы. */
+interface Candidate {
+  name: string;
+  path: string;
+  tables: () => Promise<Table[]>;
+}
+
+async function candidates(deps: PricesDeps, context: ToolContext): Promise<Candidate[]> {
+  const out: Candidate[] = [];
+  const thread = deps.state === undefined ? null : await chatThreadOf(deps.state, context);
+  const last = turnSheetFile() ?? lastTurnFileOf(thread ?? context.threadId);
+  if (last !== undefined && extensionOf(last.name) === '.xlsx') {
+    out.push({ name: last.name, path: 'last', tables: async () => xlsxTables(last.content) });
+  }
+  const entries = (await deps.intake?.list(context.threadId)) ?? [];
+  const sheets = entries
+    .filter(({ fileName }) => SHEET_EXTENSIONS.includes(extensionOf(fileName)))
+    .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
+    .slice(0, MAX_INTAKE_FILES);
+  for (const { path, fileName } of sheets) {
+    out.push({
+      name: fileName,
+      path,
+      async tables() {
+        const source = await openPriceSource(deps, path, context);
+        if (extensionOf(fileName) === '.xlsx') return xlsxTables(await source.read());
+        // Старый xls читается тем же разбором, что и в readIntakeFile
+        const parsed = await parseSource(deps.parser, source, deps.turnScope);
+        return parsed.tables.map((table) => {
+          const rows = table.map((row) => row.map((value) => String(value ?? '')));
+          return { rows, headerRows: headerRowsOf(rows) };
+        });
+      },
+    });
+  }
+  return out;
+}
+
+/**
+ * Отказать, если новый xlsx повторяет прайс сотрудника. Сбой самого сравнения (битый файл,
+ * недоступный разбор) `createFile` не останавливает.
+ *
+ * @throws DomainError `invalid_input` с указанием вызвать updatePriceSheet.
+ */
+export async function refusePriceRepeat(
+  input: NewTable,
+  deps: PricesDeps,
+  context: ToolContext,
+): Promise<void> {
+  if (input.kind !== 'xlsx' || input.columns === undefined || input.rows === undefined) return;
+  const columns = new Set(input.columns.map(normalize));
+  const cells = new Set(input.rows.flat().map((value) => normalize(String(value ?? ''))));
+  let found: Candidate | undefined;
+  try {
+    for (const candidate of await candidates(deps, context)) {
+      const tables = await candidate.tables().catch(() => []);
+      if (tables.some((table) => repeats(table, columns, cells))) {
+        found = candidate;
+        break;
+      }
+    }
+  } catch {
+    return;
+  }
+  if (found === undefined) return;
+  throw new DomainError(
+    'invalid_input',
+    `Это повтор прайса «${found.name}»: createFile соберёт его без фото, объединений и формул и ` +
+      `может исказить названия. Вызови updatePriceSheet с path="${found.path}": deleteRows - ` +
+      'удалить строки, addRows - добавить, fills и header - расчёт и шапка.',
+  );
+}

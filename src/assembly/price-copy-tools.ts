@@ -1,5 +1,6 @@
 import type { AgentDeclaration, AnyToolDefinition } from '@business-ai/core';
-import { PRICES_AGENT_ID } from '../agents/prices/deps';
+import { PRICES_AGENT_ID, type PricesDeps } from '../agents/prices/deps';
+import { refusePriceRepeat, type NewTable } from '../create-file-price-guard';
 import { PRICE_EDIT_DIRECT_TOOL, PRICE_ROUNDING_NOTE } from '../price-edit-direct';
 import { resendLastPriceFile } from '../price-last-file';
 import { createPriceTable, createUpdatePriceSheet } from '../price-sheet-tool';
@@ -16,6 +17,8 @@ import { createPriceFileCopy } from './price-file-copy';
 const RUN_DATA_SCRIPT_NAME = 'runDataScript';
 /** Код отказа платформы: результат скрипта больше предела ответа модели. */
 const RESULT_TOO_LARGE_CODE = 'result_too_large';
+/** Название общего инструмента создания файла. */
+const CREATE_FILE_NAME = 'createFile';
 /** Название инструмента, которым собирается копия большого прайса. */
 export const COPY_TOOL_NAME = createPriceFileCopy.name;
 /** Название инструмента повторной отправки последнего файла правки (этап 9u). */
@@ -73,6 +76,17 @@ function adviseScriptTool(tool: AnyToolDefinition): AnyToolDefinition {
   };
 }
 
+/** `createFile`, не принимающий повтор прайса сотрудника: его правит updatePriceSheet. */
+function guardCreateFile(tool: AnyToolDefinition): AnyToolDefinition {
+  return {
+    ...tool,
+    async execute(input, deps, context) {
+      await refusePriceRepeat(input as NewTable, deps as PricesDeps, context);
+      return tool.execute(input, deps, context);
+    },
+  };
+}
+
 /** Описание правки цены с правилом округления; повторное применение фразу не удваивает. */
 function withRoundingNote(tool: AnyToolDefinition): AnyToolDefinition {
   if (tool.description.endsWith(PRICE_ROUNDING_NOTE)) return tool;
@@ -96,14 +110,16 @@ export interface PriceCopyToolsOptions {
 
 /**
  * Декларация агента прайсов с инструментом xlsx-копии и советом скрипту; остальные агенты
- * возвращаются как есть. Повторное применение декларацию не меняет.
+ * возвращаются как есть. Повторное применение набор инструментов не меняет.
  */
 export function withPriceCopyTools(
   declaration: AgentDeclaration,
   options: PriceCopyToolsOptions,
 ): AgentDeclaration {
   if (declaration.id !== PRICES_AGENT_ID) return declaration;
+  const sheets = options.copy && options.sheet === true;
   const tools = declaration.tools.map((tool) => {
+    if (sheets && tool.name === CREATE_FILE_NAME) return guardCreateFile(tool);
     if (tool.name === RUN_DATA_SCRIPT_NAME) return adviseScriptTool(tool);
     return options.resend === true && tool.name === PRICE_EDIT_DIRECT_TOOL
       ? withRoundingNote(tool)
@@ -111,7 +127,7 @@ export function withPriceCopyTools(
   });
   const present = tools.some((tool) => tool.name === COPY_TOOL_NAME);
   if (options.copy && !present) tools.push(createPriceFileCopy as unknown as AnyToolDefinition);
-  if (options.copy && options.sheet === true) {
+  if (sheets) {
     for (const added of [createUpdatePriceSheet(options.xls), createPriceTable]) {
       if (tools.some((tool) => tool.name === added.name)) continue;
       tools.push(added as unknown as AnyToolDefinition);
