@@ -696,8 +696,8 @@ describe('editRows: перебор удалений и вставок у гра�
           workbook({ rows, tail }), edits([...remove], inserts.map(({ edit }) => edit)));
         const at = new Map(book.cells('Прайс').map((c) => [`${c.row}:${c.col}`, c.value]));
         const merged = [...sheet.matchAll(/<mergeCell ref="([A-Z])(\d+):([A-Z])(\d+)"/g)]
-          
-            .map(([, left = '', top, , bottom]) => ({ left, top: Number(top), bottom: Number(bottom) }));
+          .map(([, left = '', top, , bottom]) =>
+            ({ left, top: Number(top), bottom: Number(bottom) }));
         const kept = items.filter((line) => !remove.has(line));
         const newItems: number[] = [];
         /** Строки объединения после правки: сплошной кусок с подписью наверху. */

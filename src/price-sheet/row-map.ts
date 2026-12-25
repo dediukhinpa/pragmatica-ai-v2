@@ -141,7 +141,8 @@ export class RowMap {
   /** Задел ли диапазон удалённые или новые строки (значения формул по нему изменились). */
   touches(top: number, bottom: number): boolean {
     if (below(this.removed, bottom + 1) > below(this.removed, top)) return true;
-    const now = this.range(top, bottom, bottom > top ? 'range' : 'none');
+    // Лишний пересчёт значения безвреден, пропущенный - нет
+    const now = this.range(top, bottom, 'range');
     return now !== null && now[1] - now[0] !== bottom - top;
   }
 }
