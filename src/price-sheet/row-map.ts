@@ -11,6 +11,8 @@ export interface RowInsert {
   values: ReadonlyMap<number, string | number>;
   /** Столбцы, где копируется формула образца со сдвигом. */
   formulas: ReadonlySet<number>;
+  /** Столбцы, где новая строка объединяется с образцом (раздел из одной строки). */
+  joinColumns?: ReadonlySet<number> | undefined;
 }
 
 /** Правка строк листа. */

@@ -424,3 +424,166 @@ describe('editRows: свойство - случайные удаления пр�
     }
   });
 });
+
+describe('editRows: замечания ревью 1', () => {
+  test('слагаемое убирается только из суммы одних ссылок', () => {
+    const second = row(1,
+      fx('A1', 'Прайс!E3+100', 160) + fx('B1', 'SUM(Прайс!E3,100)', 160) +
+      fx('C1', 'Прайс!E3*2+Прайс!E5*2', 320) + fx('D1', 'Прайс!E5-Прайс!E3', 40) +
+      fx('E1', 'Прайс!E3+Прайс!E5', 160) + fx('F1', 'SUM(Прайс!E3,Прайс!E5:E6)', 280) +
+      fx('G1', 'SUM(Прайс!E3,Прайс!E5)+Прайс!E6', 280));
+    const { result, bytes } = run(price({ second }), edits([3]));
+    const other = partText(bytes, 'xl/worksheets/sheet2.xml');
+    expect(result.frozen.map(({ address }) => address)).toEqual(['A1', 'B1', 'C1', 'D1', 'G1']);
+    expect(other).toContain('<c r="A1" s="2"><v>160</v></c>');
+    expect(other).toContain('<f>Прайс!E4</f>');
+    expect(other).toContain('<f>SUM(Прайс!E4:E5)</f>');
+  });
+
+  test('вставка перед первой строкой раздела: подпись и стиль переезжают наверх', () => {
+    const { sheet, book } = run(price(), edits([], [add(4, 5, [[2, 'Новый']])]));
+    expect(sheet).toContain('<mergeCell ref="A5:A7"/>');
+    expect(sheet).toContain('<c r="A5" s="3" t="inlineStr"><is><t>Кофе</t></is></c>');
+    expect(sheet).toContain('<c r="A6" s="3"/>');
+    expect(values(book, 1)).toContainEqual([5, 'Кофе']);
+  });
+
+  test('вставка сразу под шапкой не растягивает объединения шапки', () => {
+    const tail = '<mergeCells count="1"><mergeCell ref="A2:B3"/></mergeCells>';
+    const rows = [1, 2, 3, 4, 5].map((n) => row(n, str(`A${n}`, `т${n}`))).join('');
+    const { sheet } = run(workbook({ rows, tail }), edits([], [add(3, 4, [[1, 'н']])]));
+    expect(sheet).toContain('<mergeCells count="1"><mergeCell ref="A2:B3"/></mergeCells>');
+  });
+
+  test('имя, от которого ничего не осталось: формулы и правила с ним заморожены и названы', () => {
+    const names =
+      '<definedName name="Выбор">Прайс!$E$3</definedName>' +
+      '<definedName name="Двойной">Выбор*2</definedName>' +
+      '<definedName name="ВыборДругой">Прайс!$E$5</definedName>';
+    const second = row(1,
+      fx('A1', 'Выбор+Прайс!E5', 160) + fx('B1', 'Двойной', 120) + fx('C1', 'ВыборДругой', 100) +
+      fx('D1', '"Выбор"&amp;1', 1));
+    const tail = '<conditionalFormatting sqref="C2:C6"><cfRule><formula>C2&gt;Двойной</formula>' +
+      '</cfRule></conditionalFormatting><dataValidations count="1"><dataValidation sqref="D5">' +
+      '<formula1>Выбор</formula1></dataValidation></dataValidations>';
+    const { result, bytes, sheet } = run(price({ names, second, tail }), edits([3]));
+    const other = partText(bytes, 'xl/worksheets/sheet2.xml');
+    expect(other).toContain('<c r="A1" s="2"><v>160</v></c><c r="B1" s="2"><v>120</v></c>');
+    expect(other).toContain('<f>ВыборДругой</f>');
+    expect(other).toContain('&quot;Выбор&quot;');
+    expect(sheet).not.toContain('conditionalFormatting');
+    expect(sheet).not.toContain('dataValidation');
+    expect(result.frozen).toEqual([
+      { sheet: 'Прайс', address: 'C2:C5' }, { sheet: 'Прайс', address: 'D4' },
+      { sheet: 'Итоги', address: 'A1' }, { sheet: 'Итоги', address: 'B1' },
+    ]);
+    const workbookXml = partText(bytes, 'xl/workbook.xml');
+    expect(workbookXml).not.toContain('name="Выбор"');
+    expect(workbookXml).not.toContain('name="Двойной"');
+    expect(workbookXml).toContain('<definedName name="ВыборДругой">Прайс!$E$4</definedName>');
+  });
+
+  const single = (): Uint8Array => price({
+    tail: '<mergeCells count="1"><mergeCell ref="A2:A4"/></mergeCells>',
+    anchors: [{ from: [4, 1], to: [4, 19], id: 'a', col: 0 }],
+  });
+  const join = (after: number): RowInsert =>
+    ({ ...add(after, 5, [[2, 'Новый']]), joinColumns: new Set([1]) });
+
+  test('раздел из одной строки расширяется по joinColumns, снимок принадлежит ему', () => {
+    const below = run(single(), edits([], [join(5)]));
+    expect(below.sheet).toContain('<mergeCell ref="A5:A6"/>');
+    expect(below.sheet).toContain('<c r="A6" s="3"/>');
+    expect(values(below.book, 1)).toContainEqual([5, 'Кофе']);
+    const above = run(single(), edits([], [join(4)]));
+    expect(above.sheet).toContain('<mergeCell ref="A5:A6"/>');
+    expect(above.sheet).toContain('<c r="A5" s="3" t="inlineStr"><is><t>Кофе</t>');
+    expect(above.sheet).toContain('<c r="A6" s="3"/>');
+    const swapped = run(single(), edits([5], [join(5)]));
+    expect(swapped.result.picturesRemoved).toBe(0);
+    expect(values(swapped.book, 1)).toContainEqual([5, 'Кофе']);
+  });
+
+  test('joinColumns расширяет готовое объединение; не соседняя строка - отказ', () => {
+    const grown = run(price(), edits([], [join(6)]));
+    expect(grown.sheet).toContain('<mergeCell ref="A5:A7"/>');
+    const book = new PriceWorkbook(price());
+    expect(() => book.editRows('Прайс', edits([], [join(2)]))).toThrow('не примыкает');
+  });
+});
+
+describe('editRows: прочие части', () => {
+  const drawingOf = (body: string): Partial<Book> => ({
+    anchors: [{ from: [6, 1], to: [6, 2], id: 'a' }],
+    extra: [['xl/drawings/drawing1.xml', `<xdr:wsDr>${body}</xdr:wsDr>`]],
+  });
+  const oneCell = (line: number, tall: number): string =>
+    `<xdr:oneCellAnchor>${marker('from', [line, 0], 0)}<xdr:ext cx="100000" cy="${tall * EMU}"/>` +
+    '<xdr:pic><a:blip r:embed="a"/></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>';
+
+  test('oneCellAnchor: переезд, уменьшение в разделе, удаление', () => {
+    const file = price(drawingOf(oneCell(1, 50)));
+    const moved = run(price(drawingOf(oneCell(4, 10))), edits([2]));
+    expect(partText(moved.bytes, 'xl/drawings/drawing1.xml')).toContain(marker('from', [3, 0], 0));
+    const shrunk = run(file, edits([2]));
+    expect(shrunk.result.picturesShrunk).toBe(1);
+    expect(partText(shrunk.bytes, 'xl/drawings/drawing1.xml'))
+      .toContain(`<xdr:ext cx="80000" cy="${40 * EMU}"/>`);
+    expect(run(file, edits([2, 3, 4])).result.picturesRemoved).toBe(1);
+  });
+
+  test('группа фигур: сжимается только сама группа, удаляется целиком', () => {
+    const group = `<xdr:twoCellAnchor>${marker('from', [1, 0], 0)}${marker('to', [3, 10], 0)}` +
+      '<xdr:grpSp><xdr:grpSpPr><a:xfrm><a:ext cx="1000" cy="2000"/><a:chExt cx="1000" cy="2000"/>' +
+      '</a:xfrm></xdr:grpSpPr><xdr:pic><a:blip r:embed="a"/><xdr:spPr><a:xfrm>' +
+      '<a:ext cx="500" cy="700"/></a:xfrm></xdr:spPr></xdr:pic></xdr:grpSp><xdr:clientData/>' +
+      '</xdr:twoCellAnchor>';
+    const shrunk = partText(
+      run(price(drawingOf(group)), edits([2])).bytes, 'xl/drawings/drawing1.xml');
+    expect(shrunk).toContain('<a:ext cx="800" cy="1600"/><a:chExt cx="1000" cy="2000"/>');
+    expect(shrunk).toContain('<a:ext cx="500" cy="700"/>');
+    const gone = run(price(drawingOf(group)), edits([2, 3, 4]));
+    expect(partText(gone.bytes, 'xl/media/a.png')).toBe('');
+  });
+
+  test('диаграмма: ряд сжимается, на удалённой строке уходит вместе с частью', () => {
+    const chart = `<xdr:twoCellAnchor>${marker('from', [6, 0])}${marker('to', [6, 15])}` +
+      '<xdr:graphicFrame><c:chart r:id="c1"/></xdr:graphicFrame><xdr:clientData/>' +
+      '</xdr:twoCellAnchor>';
+    const file = price({
+      anchors: [{ from: [6, 1], to: [6, 2], id: 'a' }],
+      extra: [
+        ['xl/drawings/drawing1.xml', `<xdr:wsDr>${chart}</xdr:wsDr>`],
+        ['xl/drawings/_rels/drawing1.xml.rels',
+          relations([['c1', 'chart', '../charts/chart1.xml']])],
+        ['xl/charts/chart1.xml', '<c:chartSpace><c:f>\'Прайс\'!$E$2:$E$6</c:f></c:chartSpace>'],
+      ],
+    });
+    expect(partText(run(file, edits([3])).bytes, 'xl/charts/chart1.xml'))
+      .toContain('$E$2:$E$5');
+    const gone = run(file, edits([7]));
+    expect(partText(gone.bytes, 'xl/charts/chart1.xml')).toBe('');
+    expect(partText(gone.bytes, 'xl/drawings/_rels/drawing1.xml.rels')).not.toContain('chart1');
+  });
+
+  test('x14 оформление, спарклайны и защищённые диапазоны', () => {
+    const spark = (from: string, at: string): string =>
+      `<x14:sparkline><xm:f>Прайс!${from}</xm:f><xm:sqref>${at}</xm:sqref></x14:sparkline>`;
+    const tail =
+      '<protectedRanges><protectedRange sqref="C2:C6" name="a"/>' +
+      '<protectedRange sqref="D3" name="b"/></protectedRanges>' +
+      '<extLst><ext><x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule>' +
+      '<xm:f>$C2&gt;$D$5</xm:f></x14:cfRule><xm:sqref>C2:C6</xm:sqref>' +
+      '</x14:conditionalFormatting><x14:conditionalFormatting><x14:cfRule><xm:f>1</xm:f>' +
+      '</x14:cfRule><xm:sqref>D3</xm:sqref></x14:conditionalFormatting>' +
+      '</x14:conditionalFormattings></ext><ext><x14:sparklineGroups><x14:sparklineGroup>' +
+      `<x14:sparklines>${spark('C2:D2', 'F2')}${spark('C3:D3', 'F3')}${spark('C5:D5', 'F5')}` +
+      '</x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst>';
+    const { sheet } = run(price({ tail }), edits([3]));
+    expect(sheet).toContain(
+      '<protectedRanges><protectedRange sqref="C2:C5" name="a"/></protectedRanges>');
+    expect(sheet).toContain('<xm:f>$C2&gt;$D$4</xm:f></x14:cfRule><xm:sqref>C2:C5</xm:sqref>');
+    expect(sheet).not.toContain('<xm:sqref>D3</xm:sqref>');
+    expect(sheet).toContain(`${spark('C2:D2', 'F2')}${spark('C4:D4', 'F4')}</x14:sparklines>`);
+  });
+});
