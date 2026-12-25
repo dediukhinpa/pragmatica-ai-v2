@@ -136,6 +136,7 @@ interface Rules {
 /** Формулы правил и списков: `null` - ссылается на удалённое или на пропавшее имя. */
 function mapRuleFormulas(block: string, { visit, named, report }: Rules): string | null {
   let lost = false;
+  let dead = false;
   const out = block.replace(FORMULA_TAG, (_all, open: string, _name: string, inner: string) => {
     if (named(decodeXml(inner))) {
       lost = true;
@@ -144,8 +145,11 @@ function mapRuleFormulas(block: string, { visit, named, report }: Rules): string
     }
     const next = dropDead(mapReferences(decodeXml(inner), visit));
     lost ||= next === null;
+    dead ||= next === null;
     return `${open}${escapeXml(next ?? '')}`;
   });
+  // Правило убрано из-за удалённой строки: сказать один раз, по всему правилу
+  if (dead) report();
   return lost ? null : out;
 }
 
