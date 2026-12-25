@@ -68,7 +68,7 @@ export interface FillOutcome {
 }
 
 /** Лист в удобном для расчёта виде. */
-interface Grid {
+export interface Grid {
   byRow: Map<number, Map<number, SheetCell>>;
   /** Номера строк по порядку. */
   rows: number[];
@@ -103,7 +103,7 @@ const TIER_TITLE = /(?:^|\/)\s*(?:от|до|свыше)\s*\d[\d\s]*(?:шт|ед|
 const LETTER_TITLE = /ндс|тариф|прайс/iu;
 const NOT_PRICE_TITLE = /заказ|сумм|итог|штрих|скидк/iu;
 /** Подпись строки итога целиком; «Итоговый набор» и «Всего 12 шт в коробке» - это товары. */
-const TOTAL_ROW =
+export const TOTAL_ROW =
   /^\s*(?:итого|всего)(?:\s+(?:по|к\s+оплате|сумма|за|с\s+ндс|без\s+ндс)(?!\p{L}).*)?[\s:.]*$/iu;
 /** Больше стольких цен над подписью - это уже таблица, а подпись стоит внутри неё. */
 const MAX_NUMBERS_ABOVE_TITLE = 2;
@@ -114,14 +114,14 @@ const LOOKALIKES: Readonly<Record<string, string>> = {
   А: 'A', В: 'B', С: 'C', Е: 'E', Н: 'H', К: 'K', М: 'M', О: 'O', Р: 'P', Т: 'T', Х: 'X',
 };
 
-const normalize = (text: string): string =>
+export const normalize = (text: string): string =>
   text
     .toLowerCase()
     .replaceAll('ё', 'е')
     .replace(/[^\p{L}\p{N}%]+/gu, ' ')
     .trim();
 
-function gridOf(book: PriceWorkbook, sheet: string): Grid {
+export function gridOf(book: PriceWorkbook, sheet: string): Grid {
   const byRow = new Map<number, Map<number, SheetCell>>();
   let lastColumn = 1;
   for (const cell of book.cells(sheet)) {
@@ -218,7 +218,7 @@ function sameValue(cell: string | number | null | undefined, wanted: string): bo
 }
 
 /** Подписи столбца в шапке таблицы, сверху вниз. */
-function titlesOf(grid: Grid, col: number): Array<{ row: number; text: string }> {
+export function titlesOf(grid: Grid, col: number): Array<{ row: number; text: string }> {
   const out: Array<{ row: number; text: string }> = [];
   for (let row = 1; row <= grid.headerEnd; row += 1) {
     const value = grid.byRow.get(row)?.get(col)?.value;
@@ -295,7 +295,7 @@ function titleMatches(grid: Grid, wanted: string): { exact: number[]; partial: n
 }
 
 /** Найти столбец: точная подпись, буква, часть подписи. Несколько - выбирает сотрудник. */
-function findColumns(grid: Grid, wanted: string): { cols: number[]; byLetter: boolean } {
+export function findColumns(grid: Grid, wanted: string): { cols: number[]; byLetter: boolean } {
   const { exact, partial } = titleMatches(grid, wanted);
   if (exact.length > 0) return { cols: exact, byLetter: false };
   const letter = letterOf(grid, wanted);

@@ -18,6 +18,7 @@ import {
   fillSheet, priceColumnLetters, type FillOutcome, type FillSpec,
 } from './price-sheet/fill';
 import { headerLines, insertHeader, type PriceHeader } from './price-sheet/header';
+import { MAX_NAMES, planRows, type RowPlan } from './price-sheet/select-rows';
 import { PriceWorkbook } from './price-sheet/workbook';
 import { currentTurnFiles, lastTurnFileOf, type TurnFileStore } from './turn-file-buffer';
 import type { XlsConverter } from './xls-convert-client';
@@ -52,6 +53,10 @@ const MAX_ROWS = 300;
 const MAX_VAT = 99;
 const MAX_DECIMALS = 2;
 const KEY_HASH_CHARS = 16;
+const MAX_ROW_EDITS = 10;
+const MAX_ITEMS = 100;
+const MAX_ROW_NUMBERS = 500;
+const MAX_ADDED_ROWS = 30;
 const PRICE_TITLE = /цен|стоим|ррц|руб|₽/iu;
 const PLAIN_PRICE = /^[\d\s.,]+(?:₽|руб(?:\.|лей)?|р\.?)?\s*$/iu;
 
@@ -77,6 +82,17 @@ ${PRICE_SHEET_TOOL}, а не editPricesInSourceFile (он для прайса, �
 - Все расчёты и шапку одной просьбы передай ОДНИМ вызовом. Правка только что отправленного файла
   («добавь в него шапку») - path="${LAST_FILE}".
 - Одна цена при разных ставках НДС («приведи к НДС 22%») - vatTo. Без просьбы не приводи.
+- Строки: «удали/убери позиции», «оставь только», «добавь строку/позицию» по xlsx или xls - это
+  ${PRICE_SHEET_TOOL}, а не createFile, runDataScript или совет удалить вручную: фото и оформление
+  остаются. Условие передавай словами сотрудника (deleteRows: items, text, weight или rows;
+  «оставь только» - keep=true; addRows: values и место), строки сам не высчитывай.
+- status=need_choice: задай ОДИН вопрос по choices (сколько и какие строки), а ответ сотрудника
+  передай повтором того же условия с match из choices, файл заново не читай.
+- После удаления и добавления назови число и названия из rows, сколько позиций осталось (left),
+  пустые столбцы (emptyColumns) и notes.
+- Просьба без вложения после отправленного тобой файла относится к нему: path="${LAST_FILE}",
+  прислать файл не проси. Ответ no_last_file - возьми самый свежий xlsx/xls из listIntakeFiles.
+- «Как изменить без потери фото?» - скажи, что сделаешь это сам, и спроси, что убрать или добавить.
 - status=need_column: покажи сотруднику столбцы из columns (буква и заголовок) и задай один вопрос.
 - В ответе назови «рассчитано N из M строк», столбец и примеры из samples; строки из noRuleRows и
   textPriceRows перечисли, их число - в noRuleCount и textPriceCount. Если в message названы
@@ -109,8 +125,33 @@ const fillSchema = z.object({
   decimals: z.number().int().min(0).max(MAX_DECIMALS).default(MAX_DECIMALS),
 });
 
+const deleteSchema = z.object({
+  sheet: z.string().min(1).optional(),
+  items: z.array(z.string().trim().min(1).max(MAX_LINE_CHARS)).min(1).max(MAX_ITEMS).optional(),
+  text: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
+  weight: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
+  rows: z.array(z.number().int().positive()).min(1).max(MAX_ROW_NUMBERS).optional(),
+  match: z.string().trim().max(MAX_NAME_CHARS).optional(),
+  expected: z.number().int().positive().optional(),
+  keep: z.boolean().optional(),
+});
+
+const place = z.union([z.string().trim().min(1).max(MAX_LINE_CHARS), z.number().int().positive()]);
+const addSchema = z.object({
+  sheet: z.string().min(1).optional(),
+  after: place.optional(),
+  before: place.optional(),
+  section: z.string().trim().min(1).max(MAX_LINE_CHARS).optional(),
+  values: z.array(z.object({
+    column: z.string().trim().min(1).max(MAX_NAME_CHARS),
+    value: z.union([z.string().max(MAX_LINE_CHARS), z.number()]),
+  })).min(1).max(MAX_COLUMNS),
+});
+
 const sheetInput = z.object({
   path: z.string().min(1),
+  deleteRows: z.array(deleteSchema).max(MAX_ROW_EDITS).default([]),
+  addRows: z.array(addSchema).max(MAX_ADDED_ROWS).default([]),
   fills: z.array(fillSchema).max(MAX_FILLS).default([]),
   header: headerSchema.optional(),
   headerSheet: z.string().min(1).optional(),
@@ -120,7 +161,8 @@ type SheetInput = z.infer<typeof sheetInput>;
 const rowNumbers = z.array(z.number().int());
 const sheetOutput = z.object({
   status: z.enum([
-    'sent', 'need_column', 'nothing_to_do', 'not_xlsx', 'not_converted', 'no_last_file',
+    'sent', 'need_column', 'need_choice', 'no_rows', 'refused', 'nothing_to_do', 'not_xlsx',
+    'not_converted', 'no_last_file',
   ]),
   delivered: z.boolean(),
   fileName: z.string().optional(),
@@ -148,6 +190,20 @@ const sheetOutput = z.object({
     sheet: z.string(), letter: z.string(), title: z.string(), prices: z.number().int(),
   })),
   headerRows: z.number().int(),
+  rows: z.object({
+    removed: z.array(z.object({ row: z.number().int(), name: z.string() })),
+    removedCount: z.number().int(),
+    added: z.array(z.object({ row: z.number().int(), name: z.string() })),
+    addedCount: z.number().int(),
+    left: z.number().int(),
+    picturesRemoved: z.number().int(),
+    emptyColumns: z.array(z.string()),
+    notes: z.array(z.string()),
+  }).optional(),
+  choices: z.array(z.object({
+    sheet: z.string(), label: z.string(), match: z.string(), count: z.number().int(),
+    names: z.array(z.string()),
+  })),
   message: z.string(),
 });
 type SheetOutput = z.infer<typeof sheetOutput>;
@@ -196,7 +252,7 @@ async function send(
   }
 }
 
-type SheetEdits = Pick<SheetInput, 'fills' | 'header' | 'headerSheet'>;
+type SheetEdits = Pick<SheetInput, 'deleteRows' | 'addRows' | 'fills' | 'header' | 'headerSheet'>;
 
 /** Источник книги: имя файла и способ его прочитать. */
 interface BookSource {
@@ -235,12 +291,24 @@ function mergeEdits(before: SheetEdits | undefined, next: SheetEdits): SheetEdit
   const place = ({ sheet, target }: SheetInput['fills'][number]): string =>
     `${sheet ?? ''}!${target.toLowerCase()}`;
   const replaced = new Set(next.fills.map(place));
+  // Одинаковое удаление или добавление того же хода считается одним: повтор не удваивает
+  const unique = <T>(items: readonly T[]): T[] =>
+    [...new Map(items.map((item) => [stableHash(item), item])).values()];
   return {
+    deleteRows: unique([...before.deleteRows, ...next.deleteRows]),
+    addRows: unique([...before.addRows, ...next.addRows]),
     fills: [...before.fills.filter((fill) => !replaced.has(place(fill))), ...next.fills],
     header: next.header ?? before.header,
     headerSheet: next.headerSheet ?? before.headerSheet,
   };
 }
+
+/**
+ * Ключ правок хода. «Последний файл», отправленный в этом же ходе, - это тот же исходник: правки
+ * собираются с ним заново, и повторный вызов с path="last" не удаляет строки второй раз.
+ */
+const turnKey = (path: string): string =>
+  path === LAST_FILE ? (sheetsOfTurn()?.last?.path ?? LAST_FILE) : path;
 
 /** Запомнить отправленное: следующий вызов этого хода продолжит с этого места. */
 function rememberTurn(
@@ -252,13 +320,13 @@ function rememberTurn(
 ): void {
   const turn = sheetsOfTurn();
   if (turn === undefined) return;
-  const origin = path === LAST_FILE ? turn.last?.path : path;
-  turn.last = { path: origin, name, content };
-  if (origin === undefined) return;
-  // После правки «последнего файла» отсчёт идёт от него: исходник этих правок не содержит
-  turn.byPath.set(origin, path === LAST_FILE
-    ? { source: { name, bytes: async () => content }, edits: { fills: [] } }
-    : { source, edits });
+  turn.last = { path, name, content };
+  turn.byPath.set(path, { source, edits });
+}
+
+/** Файл, отправленный в этом ходе и ещё лежащий в буфере: для проверки повтора прайса. */
+export function turnSheetFile(): { name: string; content: Uint8Array } | undefined {
+  return sheetsOfTurn()?.last;
 }
 
 /** Исходный файл: присланный сотрудником или последний отправленный ботом. */
@@ -353,8 +421,90 @@ function checkFills(input: SheetInput): void {
 }
 
 const EMPTY: Omit<SheetOutput, 'status' | 'message'> = {
-  delivered: false, fills: [], columns: [], headerRows: 0,
+  delivered: false, fills: [], columns: [], headerRows: 0, choices: [],
 };
+
+function checkRows({ deleteRows, addRows }: SheetInput): void {
+  for (const item of deleteRows) {
+    const given = [item.items, item.text, item.weight, item.rows]
+      .filter((value) => value !== undefined);
+    if (given.length !== 1) {
+      throw new DomainError(
+        'invalid_input', 'В каждом элементе deleteRows ровно одно из: items, text, weight, rows.',
+      );
+    }
+  }
+  if (addRows.some(({ after, before }) => after !== undefined && before !== undefined)) {
+    throw new DomainError('invalid_input', 'В addRows передаётся after или before, не оба.');
+  }
+}
+
+/** Ответ без файла: вопрос или причина, почему строки не тронуты. */
+function rowsRefusal(plan: Exclude<RowPlan, { status: 'ok' }>): SheetOutput {
+  const base = { ...EMPTY, status: plan.status };
+  if (plan.status === 'need_choice') {
+    return {
+      ...base,
+      choices: plan.choices,
+      message:
+        `Файл не отправлен, строки не менялись: ${plan.problem}. Задай один вопрос по choices и ` +
+        'повтори вызов с match из choices (или уточнённым условием).',
+    };
+  }
+  if (plan.status === 'need_column') {
+    return {
+      ...base,
+      columns: plan.columns.map((column) => ({ ...column, prices: 0 })),
+      message: `Файл не отправлен: ${plan.problem}. Столбцы файла - в columns.`,
+    };
+  }
+  return { ...base, message: `Файл не отправлен, строки не менялись: ${plan.problem}.` };
+}
+
+/** Удалить и добавить строки по плану; номера в ответе: удалённые - прежние, новые - новые. */
+function applyRows(
+  book: PriceWorkbook,
+  plan: Extract<RowPlan, { status: 'ok' }>,
+): NonNullable<SheetOutput['rows']> {
+  const added: Array<{ row: number; name: string }> = [];
+  const notes = [...plan.notes];
+  let picturesRemoved = 0;
+  for (const { sheet, edits } of plan.sheets) {
+    const names = plan.added.filter((item) => item.sheet === sheet);
+    const result = book.editRows(sheet, edits);
+    result.inserted.forEach((row, index) => added.push({ row, name: names[index]?.name ?? '' }));
+    picturesRemoved += result.picturesRemoved;
+    if (result.picturesShrunk > 0) {
+      notes.push(`фото разделов уменьшены под оставшуюся высоту: ${result.picturesShrunk}`);
+    }
+    if (result.frozen.length > 0) {
+      const cells = result.frozen.slice(0, MAX_COLUMNS)
+        .map((item) => `«${item.sheet}»!${item.address}`);
+      notes.push(`формулы заменены прежним значением в ячейках ${cells.join(', ')}`);
+    }
+  }
+  if (added.length > 0) notes.push('фото к новым позициям не вставлено');
+  return {
+    removed: plan.removed.slice(0, MAX_NAMES).map(({ row, name }) => ({ row, name })),
+    removedCount: plan.removed.length,
+    added,
+    addedCount: added.length,
+    left: plan.left,
+    picturesRemoved,
+    emptyColumns: plan.emptyColumns,
+    notes,
+  };
+}
+
+function rowsReport(rows: NonNullable<SheetOutput['rows']>): string {
+  return (
+    `удалено позиций ${rows.removedCount}, добавлено ${rows.addedCount}, осталось ${rows.left}` +
+    (rows.emptyColumns.length > 0
+      ? `, в новых строках пустые столбцы: ${rows.emptyColumns.join(', ')}`
+      : '') +
+    (rows.notes.length > 0 ? `; ${rows.notes.join('; ')}` : '')
+  );
+}
 
 function fillReport(outcome: FillOutcome): string {
   const { sheet, source, target, written, priceRows, targetIsNew, replacedFormulas } = outcome;
@@ -424,10 +574,15 @@ export const createUpdatePriceSheet = (
   readsFile: true,
   sideEffect: true,
   description:
-    'Посчитать столбец цены и/или вставить шапку с описанием и условиями прямо в xlsx или xls ' +
-    'сотрудника и отправить этот же файл (xls уходит в xlsx). Фото, оформление, формулы и ' +
-    'остальные ячейки остаются. path - файл (listIntakeFiles или fileRef) либо ' +
-    `"${LAST_FILE}" - последний отправленный тобой файл. fills: ` +
+    'Удалить или добавить строки, посчитать столбец цены и/или вставить шапку с описанием и ' +
+    'условиями прямо в xlsx или xls сотрудника и отправить этот же файл (xls уходит в xlsx). ' +
+    'Фото, оформление, формулы и остальные ячейки остаются. path - файл (listIntakeFiles или ' +
+    'fileRef) либо ' +
+    `"${LAST_FILE}" - последний отправленный тобой файл. deleteRows: в элементе одно из ` +
+    'items (названия или артикулы, каждое - одна строка), text (слово в названии или разделе), ' +
+    'weight («1 кг»), rows (номера строк); keep=true - «оставь только»; match - ответ на ' +
+    'need_choice; expected - число строк, названное сотрудником. addRows: values [{column, ' +
+    'value}] и место after/before (название или номер строки) либо section. fills: ' +
     'source - столбец цены, target - куда писать (имеющийся столбец, тот же самый или название ' +
     'нового; "*" в source и target - все столбцы цен), оба заголовком или буквой Excel, как ' +
     'сказал сотрудник; factors - множители подряд ' +
@@ -447,7 +602,9 @@ export const createUpdatePriceSheet = (
     turnPredecessor(threadId, turnNumber),
   async execute(input, deps, context) {
     checkFills(input);
-    const earlier = sheetsOfTurn()?.byPath.get(input.path);
+    checkRows(input);
+    const key = turnKey(input.path);
+    const earlier = sheetsOfTurn()?.byPath.get(key);
     const edits = mergeEdits(earlier?.edits, input);
     const header: PriceHeader | undefined = edits.header;
     const withHeader = header !== undefined && headerLines(header).length > 0;
@@ -460,12 +617,22 @@ export const createUpdatePriceSheet = (
       };
     }
     const old = extensionOf(source.name) === XLS_EXTENSION;
-    if (edits.fills.length === 0 && !withHeader && !old) {
-      return { ...EMPTY, status: 'nothing_to_do', message: 'Не передано ни расчёта, ни шапки.' };
+    const withRows = edits.deleteRows.length > 0 || edits.addRows.length > 0;
+    if (!withRows && edits.fills.length === 0 && !withHeader && !old) {
+      return {
+        ...EMPTY, status: 'nothing_to_do', message: 'Не передано ни строк, ни расчёта, ни шапки.',
+      };
     }
     const opened = await openBook(source, converter, context.signal);
     if ('refusal' in opened) return { ...EMPTY, ...opened.refusal };
     const { book } = opened;
+    // Порядок правок: строки, затем расчёт (новые строки тоже считаются), затем шапка
+    let rows: SheetOutput['rows'];
+    if (withRows) {
+      const plan = planRows(book, edits.deleteRows, edits.addRows);
+      if (plan.status !== 'ok') return rowsRefusal(plan);
+      rows = applyRows(book, plan);
+    }
     const planned = expandAll(book, edits.fills);
     if (planned.length === 0 && edits.fills.length > 0) {
       return {
@@ -499,8 +666,9 @@ export const createUpdatePriceSheet = (
     const inserted = withHeader ? insertHeader(book, target, header) : undefined;
     const content = book.save();
     await send(deps, context, opened.name, content, keyOf(PRICE_SHEET_TOOL, input));
-    rememberTurn(input.path, source, opened.name, edits, content);
+    rememberTurn(key, source, opened.name, edits, content);
     const report = [
+      ...(rows === undefined ? [] : [rowsReport(rows)]),
       ...fills.map(fillReport),
       ...(inserted === undefined
         ? []
@@ -527,6 +695,8 @@ export const createUpdatePriceSheet = (
       fills,
       columns: [],
       headerRows: inserted?.rows ?? 0,
+      ...(rows === undefined ? {} : { rows }),
+      choices: [],
       message:
         `Файл «${opened.name}» уйдёт сотруднику${report.length > 0 ? ': ' : ''}` +
         `${report.join('; ')}. ${sheetsNote}${untouched}Фото и оформление сохранены.${opened.note}`,
@@ -590,7 +760,10 @@ export const createPriceTable = defineTool<TableInput, TableOutput, PricesDeps>(
     const content = book.save();
     await send(deps, context, file.fileName, content, keyOf(PRICE_TABLE_TOOL, input));
     const turn = sheetsOfTurn();
-    if (turn !== undefined) turn.last = { path: undefined, name: file.fileName, content };
+    if (turn !== undefined) {
+      turn.byPath.delete(LAST_FILE);
+      turn.last = { path: undefined, name: file.fileName, content };
+    }
     return {
       status: 'sent',
       delivered: true,

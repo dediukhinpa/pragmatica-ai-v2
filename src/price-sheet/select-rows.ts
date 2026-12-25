@@ -1,0 +1,764 @@
+import { stableHash } from '@business-ai/core';
+import { findColumns, gridOf, normalize, titlesOf, TOTAL_ROW, type Grid } from './fill';
+import {
+  columnLetters, type PriceWorkbook, type RowEdits, type SheetCell,
+} from './workbook';
+
+/**
+ * Какие строки прайса удалить и куда добавить новые (жалоба 23.12: бот пересобрал файл через
+ * createFile и потерял фото). Строки по словам сотрудника находит код, а не модель; всё
+ * неоднозначное возвращается вариантами для одного вопроса, книга здесь не меняется.
+ */
+
+/** Одно условие удаления: ровно одно из items, text, weight, rows. */
+export interface DeleteRequest {
+  sheet?: string | undefined;
+  items?: readonly string[] | undefined;
+  text?: string | undefined;
+  weight?: string | undefined;
+  rows?: readonly number[] | undefined;
+  match?: string | undefined;
+  expected?: number | undefined;
+  /** «Оставь только»: удалить всё, кроме подошедших. */
+  keep?: boolean | undefined;
+}
+
+/** Новая позиция: значения по столбцам и место. */
+export interface AddRequest {
+  sheet?: string | undefined;
+  after?: string | number | undefined;
+  before?: string | number | undefined;
+  section?: string | undefined;
+  values: ReadonlyArray<{ column: string; value: string | number }>;
+}
+
+/** Вариант для вопроса сотруднику. */
+export interface RowChoice {
+  sheet: string;
+  label: string;
+  match: string;
+  count: number;
+  names: string[];
+}
+
+export interface NamedRow {
+  sheet: string;
+  row: number;
+  name: string;
+}
+
+/** Правка одного листа по договору с движком. */
+export interface SheetPlan {
+  sheet: string;
+  edits: RowEdits;
+}
+
+export type RowPlan =
+  | {
+    status: 'ok';
+    sheets: SheetPlan[];
+    removed: NamedRow[];
+    /** Названия новых строк в порядке листов и вставок. */
+    added: Array<{ sheet: string; name: string }>;
+    left: number;
+    emptyColumns: string[];
+    notes: string[];
+  }
+  | { status: 'need_choice'; choices: RowChoice[]; problem: string }
+  | { status: 'need_column'; columns: ColumnRef[]; problem: string }
+  | { status: 'refused' | 'no_rows'; problem: string };
+
+export interface ColumnRef {
+  sheet: string;
+  letter: string;
+  title: string;
+}
+
+/** Позиция листа. */
+export interface Position {
+  row: number;
+  name: string;
+  /** Подписи разделов, к которым строка относится. */
+  sections: string[];
+}
+
+/** Лист глазами отбора строк. */
+export interface SheetView {
+  sheet: string;
+  grid: Grid;
+  nameCol: number;
+  weightCol: number | undefined;
+  numberCol: number | undefined;
+  sectionCols: number[];
+  positions: Position[];
+  totals: ReadonlySet<number>;
+  /** Заголовки разделов отдельной строкой. */
+  sectionRows: Array<{ row: number; text: string }>;
+}
+
+/** Названий в одном списке ответа: число всегда полное. */
+export const MAX_NAMES = 80;
+const MAX_NAME_CHARS = 120;
+/** Заполненность столбца, с которой пустая ячейка новой строки называется в ответе. */
+const USUAL_SHARE = 0.5;
+/** Доля строк с той же формулой, с которой она копируется в новую строку. */
+const FORMULA_SHARE = 0.9;
+/** Короче этого слово сравнивается целиком, длиннее - без окончания. */
+const STEM_FROM = 5;
+/** Артикул и штрихкод: строка цифр не короче этого. */
+const MIN_CODE_DIGITS = 4;
+/** Длиннее 15 цифр Excel теряет точность: такое остаётся текстом. */
+const MAX_EXACT_DIGITS = 15;
+const GRAMS = 1000;
+const WEIGHT_TOLERANCE = 1e-6;
+
+const NAME_TITLE = /наименован|названи|товар|номенклатур|продукци/iu;
+const WEIGHT_TITLE = /(?<!\p{L})вес(?!\p{L})|масса|фасовк|объ[её]м/iu;
+const NOT_WEIGHT_TITLE = /заказ|короб|брутто|транспорт|паллет|цен/iu;
+const NUMBER_TITLE = /^\s*(?:№(?:\s*п\s*[/\\.]?\s*п\.?)?|n\s*п\/п)\s*$/iu;
+const PRICE_TITLE = /цен|стоим|ррц|руб|₽/iu;
+const TOTAL_TEXT = /^\s*итог|(?:сумма|количество)[^.]{0,40}заказ/iu;
+const WEIGHT_TOKEN =
+  /(?<![\d.,])(\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?)\s*(кг|гр|г|мл|л)(?!\p{L})/giu;
+
+const text = (value: string | number | null | undefined): string =>
+  value === null || value === undefined ? '' : String(value).trim();
+
+const short = (name: string): string => name.replace(/\s+/g, ' ').trim().slice(0, MAX_NAME_CHARS);
+
+/** Действующая ячейка: внутри объединения - главная. */
+function cellAt(grid: Grid, row: number, col: number): SheetCell | undefined {
+  const area = grid.merged.find(
+    (item) => item.top <= row && row <= item.bottom && item.left <= col && col <= item.right,
+  );
+  return grid.byRow.get(area?.top ?? row)?.get(area?.left ?? col);
+}
+
+const valueAt = (grid: Grid, row: number, col: number): string =>
+  text(cellAt(grid, row, col)?.value);
+
+/** Значение столбца в строке: своё или из вертикального объединения того же столбца. */
+function ownOrDown(grid: Grid, row: number, col: number): string {
+  const covered = grid.merged.some(
+    (item) => item.top <= row && row <= item.bottom && item.left < col && col <= item.right,
+  );
+  return covered ? '' : valueAt(grid, row, col);
+}
+
+/** Подпись столбца: тексты шапки с учётом объединений, без повторов. */
+function titleOf(grid: Grid, col: number): string {
+  const parts: string[] = [];
+  for (let row = 1; row <= grid.headerEnd; row += 1) {
+    const value = valueAt(grid, row, col).replace(/\s+/g, ' ');
+    if (value !== '' && !parts.includes(value)) parts.push(value);
+  }
+  return parts.join(' / ');
+}
+
+const columnsOfGrid = (grid: Grid): number[] =>
+  Array.from({ length: grid.lastColumn }, (_, index) => index + 1);
+
+/** Столбец названий: по подписи, иначе с самыми длинными разными текстами. */
+function nameColumnOf(grid: Grid, rows: readonly number[]): number {
+  const score = (col: number): number => {
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const value = grid.byRow.get(row)?.get(col)?.value;
+      if (typeof value === 'string') seen.add(value.trim());
+    }
+    return [...seen].reduce((total, item) => total + item.length, 0);
+  };
+  const best = (cols: number[]): number | undefined =>
+    cols.map((col) => ({ col, score: score(col) }))
+      .filter((item) => item.score > 0)
+      .sort((a, b) => b.score - a.score)[0]?.col;
+  const titled = columnsOfGrid(grid).filter(
+    (col) => titlesOf(grid, col).some(({ text: title }) => NAME_TITLE.test(title)),
+  );
+  return best(titled) ?? best(columnsOfGrid(grid)) ?? 1;
+}
+
+/** Лист: позиции, итоги, разделы и служебные столбцы. */
+export function viewOf(book: PriceWorkbook, sheet: string): SheetView {
+  const grid = gridOf(book, sheet);
+  const below = grid.rows.filter((row) => row > grid.headerEnd && !grid.numbering.has(row));
+  const nameCol = nameColumnOf(grid, below);
+  const weightCol = columnsOfGrid(grid).find((col) => {
+    const title = titleOf(grid, col);
+    return col !== nameCol && WEIGHT_TITLE.test(title) && !NOT_WEIGHT_TITLE.test(title);
+  });
+  const numberCol = columnsOfGrid(grid).find(
+    (col) => col !== nameCol && titlesOf(grid, col).some(({ text: t }) => NUMBER_TITLE.test(t)),
+  );
+  // Раздел объединением: текстовый столбец левее названий с вертикальными объединениями
+  const sectionCols = columnsOfGrid(grid).filter(
+    (col) => col < nameCol && col !== numberCol && grid.merged.some(
+      (item) => item.left <= col && col <= item.right && item.right < nameCol &&
+        item.bottom > item.top && item.top > grid.headerEnd &&
+        typeof grid.byRow.get(item.top)?.get(item.left)?.value === 'string',
+    ),
+  );
+  const totals = new Set<number>();
+  const sectionRows: SheetView['sectionRows'] = [];
+  const positions: Position[] = [];
+  let header = '';
+  for (const row of below) {
+    const cells = [...(grid.byRow.get(row)?.values() ?? [])].filter(({ value }) => value !== null);
+    if (cells.length === 0) continue;
+    const name = ownOrDown(grid, row, nameCol);
+    const isTotal = cells.some(({ value }) =>
+      typeof value === 'string' && (TOTAL_ROW.test(value) || TOTAL_TEXT.test(value))) ||
+      (name === '' && cells.some(({ formula }) => formula));
+    if (isTotal) {
+      totals.add(row);
+      continue;
+    }
+    const [only] = cells;
+    const inSection = only !== undefined && sectionCols.includes(only.col);
+    if (cells.length === 1 && only !== undefined && typeof only.value === 'string' && !inSection) {
+      header = only.value.trim();
+      sectionRows.push({ row, text: header });
+      continue;
+    }
+    if (name === '') continue;
+    const sections = sectionCols.map((col) => valueAt(grid, row, col)).concat(header)
+      .filter((item) => item !== '');
+    positions.push({ row, name, sections });
+  }
+  return {
+    sheet, grid, nameCol, weightCol, numberCol, sectionCols, positions, totals, sectionRows,
+  };
+}
+
+/** Веса из текста в граммах (объёмы - отдельной меркой). */
+export function weightsOf(value: string): string[] {
+  return [...value.matchAll(WEIGHT_TOKEN)].map(([, digits = '', unit = '']) => {
+    const amount = Number(digits.replace(/[ \u00a0]/g, '').replace(',', '.'));
+    const lower = unit.toLowerCase();
+    const scale = lower === 'кг' || lower === 'л' ? GRAMS : 1;
+    const kind = lower === 'л' || lower === 'мл' ? 'v' : 'w';
+    return `${kind}${Math.round((amount * scale) / WEIGHT_TOLERANCE)}`;
+  });
+}
+
+/** Веса ячейки столбца веса: число без единицы берёт её из подписи. */
+function cellWeights(view: SheetView, row: number): string[] {
+  if (view.weightCol === undefined) return [];
+  const value = cellAt(view.grid, row, view.weightCol)?.value;
+  if (typeof value !== 'number') return weightsOf(text(value));
+  const unit = /(?<!\p{L})(кг|гр|г|мл|л)(?!\p{L})/iu.exec(titleOf(view.grid, view.weightCol))?.[1];
+  return unit === undefined ? [] : weightsOf(`${value} ${unit}`);
+}
+
+const stem = (word: string): string =>
+  word.length >= STEM_FROM ? word.replace(/[аяыиуюоеьй]$/u, '') : word;
+
+/** Все слова запроса есть в тексте с начала слова. */
+function hasWords(haystack: string, wanted: string): boolean {
+  const words = normalize(haystack).split(' ');
+  const asked = normalize(wanted).split(' ').filter((word) => word !== '');
+  return asked.length > 0 && asked.every(
+    (word) => words.some((item) => item.startsWith(stem(word))),
+  );
+}
+
+/** Позиции по названию или артикулу: точное название главнее вхождения слов. */
+export function findItem(view: SheetView, wanted: string): Position[] {
+  const name = normalize(wanted);
+  if (name === '') return [];
+  const exact = view.positions.filter((item) => normalize(item.name) === name);
+  if (exact.length > 0) return exact;
+  const code = wanted.replace(/\s/g, '');
+  if (/^\d+$/.test(code) && code.length >= MIN_CODE_DIGITS) {
+    return view.positions.filter((item) =>
+      [...(view.grid.byRow.get(item.row)?.values() ?? [])]
+        .some(({ value }) => text(value) === code));
+  }
+  return view.positions.filter((item) => hasWords(item.name, wanted));
+}
+
+/** Позиция, найденная на конкретном листе. */
+interface Hit {
+  view: SheetView;
+  position: Position;
+}
+
+const keyOfHit = ({ view, position }: Hit): string => `${view.sheet}\u0000${position.row}`;
+
+function unite(...groups: ReadonlyArray<readonly Hit[]>): Hit[] {
+  return [...new Map(groups.flat().map((hit) => [keyOfHit(hit), hit])).values()];
+}
+
+const minus = (left: readonly Hit[], right: readonly Hit[]): Hit[] => {
+  const taken = new Set(right.map(keyOfHit));
+  return left.filter((hit) => !taken.has(keyOfHit(hit)));
+};
+
+const choice = (label: string, match: string, hits: readonly Hit[]): RowChoice => ({
+  sheet: [...new Set(hits.map(({ view }) => view.sheet))].join(', '),
+  label,
+  match,
+  count: hits.length,
+  names: hits.slice(0, MAX_NAMES).map(({ position }) => short(position.name)),
+});
+
+/** Итог одного условия: строки или вопрос. */
+type Selected =
+  | { hits: Hit[]; options: RowChoice[] }
+  | { ask: RowChoice[]; problem: string }
+  | { refuse: string };
+
+const hitsOf = (views: readonly SheetView[], pick: (view: SheetView) => Position[]): Hit[] =>
+  views.flatMap((view) => pick(view).map((position) => ({ view, position })));
+
+/** Две группы совпадений (по названию и по другому месту) и ответ сотрудника `match`. */
+function twoWays(
+  request: DeleteRequest,
+  named: Hit[],
+  other: { hits: Hit[]; label: string; match: string; aliases: RegExp; letters: string[] },
+  ambiguous: boolean,
+): Selected {
+  const all = unite(named, other.hits);
+  const options = [
+    ...(named.length === 0 ? [] : [choice('по названию', 'название', named)]),
+    ...(other.hits.length === 0 ? [] : [choice(other.label, other.match, other.hits)]),
+    ...(all.length === 0 ? [] : [choice('все подходящие', 'all', all)]),
+  ];
+  const match = normalize(request.match ?? '');
+  if (match === 'all') return { hits: all, options };
+  if (/назван|наименован/u.test(match)) return { hits: named, options };
+  if (match !== '') {
+    const asked = match === normalize(other.match) || other.aliases.test(match) ||
+      other.letters.includes(match);
+    if (asked) return { hits: other.hits, options };
+    return { ask: options, problem: `непонятно, что значит match «${request.match}»` };
+  }
+  return ambiguous
+    ? { ask: options, problem: 'под условие подходят разные наборы строк' }
+    : { hits: all, options };
+}
+
+function byWeight(request: DeleteRequest, views: readonly SheetView[]): Selected {
+  const [wanted] = weightsOf(request.weight ?? '');
+  if (wanted === undefined) {
+    return { refuse: `не понял вес «${request.weight}»: нужно число и единица, например «1 кг»` };
+  }
+  const has = (weights: readonly string[]): boolean => weights.includes(wanted);
+  const named = hitsOf(views, (view) =>
+    view.positions.filter(({ name }) => has(weightsOf(name))));
+  const column = hitsOf(views, (view) =>
+    view.positions.filter(({ row }) => has(cellWeights(view, row))));
+  // Вес в другом месте строки указан и он другой: два прочтения просьбы дают разный ответ
+  const nameConflict = minus(named, column)
+    .some(({ view, position }) => cellWeights(view, position.row).length > 0);
+  const columnConflict = minus(column, named)
+    .some(({ position }) => weightsOf(position.name).length > 0);
+  const titled = views.find((view) => view.weightCol !== undefined);
+  const col = titled?.weightCol;
+  const title = titled === undefined || col === undefined
+    ? 'вес' : titleOf(titled.grid, col).trim() || columnLetters(col);
+  return twoWays(
+    request,
+    named,
+    {
+      hits: column,
+      label: `по столбцу «${title}»`,
+      match: title,
+      aliases: /вес|фасовк|масса|объем/u,
+      letters: col === undefined ? [] : [columnLetters(col).toLowerCase()],
+    },
+    (nameConflict && column.length > 0) || (columnConflict && named.length > 0),
+  );
+}
+
+function byText(request: DeleteRequest, views: readonly SheetView[]): Selected {
+  const wanted = request.text ?? '';
+  const named = hitsOf(views, (view) =>
+    view.positions.filter(({ name }) => hasWords(name, wanted)));
+  const section = hitsOf(views, (view) =>
+    view.positions.filter(({ sections }) => sections.some((item) => hasWords(item, wanted))));
+  const nested = minus(named, section).length === 0 || minus(section, named).length === 0;
+  return twoWays(
+    request,
+    named,
+    { hits: section, label: 'по разделу', match: 'раздел', aliases: /раздел|групп/u, letters: [] },
+    !nested,
+  );
+}
+
+function byItems(request: DeleteRequest, views: readonly SheetView[]): Selected {
+  const found: Hit[] = [];
+  const ask: RowChoice[] = [];
+  for (const item of request.items ?? []) {
+    const hits = hitsOf(views, (view) => findItem(view, item));
+    if (hits.length === 1 || (hits.length > 1 && request.match === 'all')) found.push(...hits);
+    else ask.push(choice(item, hits.length === 0 ? '' : 'all', hits));
+  }
+  if (ask.length === 0) return { hits: unite(found), options: [] };
+  const missing = ask.filter(({ count }) => count === 0).map(({ label }) => `«${label}»`);
+  const problem = [
+    ...(missing.length === 0 ? [] : [`таких строк нет: ${missing.join(', ')}`]),
+    ...(ask.length > missing.length ? ['названию отвечает больше одной строки'] : []),
+  ].join('; ');
+  return { ask, problem };
+}
+
+/** Номера Excel и номера из столбца «№»: если указывают на разное, выбирает сотрудник. */
+function byRows(request: DeleteRequest, views: readonly SheetView[]): Selected {
+  const [view, ...others] = views;
+  if (view === undefined) return { hits: [], options: [] };
+  if (others.length > 0) {
+    return {
+      ask: views.map((item) => ({
+        sheet: item.sheet, label: `лист «${item.sheet}»`, match: '', count: 0, names: [],
+      })),
+      problem: 'листов с позициями несколько: нужно название листа (sheet)',
+    };
+  }
+  const rows = new Set(request.rows ?? []);
+  const excel = hitsOf(views, () => view.positions.filter(({ row }) => rows.has(row)));
+  const { numberCol } = view;
+  const list = numberCol === undefined ? [] : hitsOf(views, () => view.positions.filter(
+    ({ row }) => rows.has(Number(valueAt(view.grid, row, numberCol) || Number.NaN))));
+  const match = normalize(request.match ?? '');
+  const options = [
+    choice('строки Excel', 'excel', excel),
+    ...(list.length === 0 ? [] : [choice('номера из столбца «№»', 'list', list)]),
+  ];
+  if (match === 'list') return { hits: list, options };
+  const differs = list.length > 0 &&
+    (minus(list, excel).length > 0 || minus(excel, list).length > 0);
+  if (differs && match !== 'excel') {
+    return { ask: options, problem: 'номера строк Excel и номера «№» - это разные строки' };
+  }
+  const header = [...rows].filter((row) => row >= 1 && row <= view.grid.headerEnd);
+  if (header.length > 0) return { refuse: `строки ${header.join(', ')} - это шапка таблицы` };
+  const totals = [...rows].filter((row) => view.totals.has(row));
+  if (totals.length > 0) return { refuse: `строки ${totals.join(', ')} - это итоги` };
+  const unknown = [...rows].filter((row) => !excel.some((hit) => hit.position.row === row));
+  if (unknown.length > 0) {
+    return { ask: options, problem: `в строках ${unknown.join(', ')} позиций нет` };
+  }
+  return { hits: excel, options };
+}
+
+/** Листы с позициями, о которых идёт речь. */
+function scopeOf(views: readonly SheetView[], sheet: string | undefined): SheetView[] | string {
+  if (sheet === undefined) return [...views];
+  const found = views.filter((view) => normalize(view.sheet) === normalize(sheet));
+  return found.length > 0 ? found : `на листе «${sheet}» позиций нет`;
+}
+
+function selectRows(request: DeleteRequest, views: readonly SheetView[]): Selected {
+  const scope = scopeOf(views, request.sheet);
+  if (typeof scope === 'string') return { refuse: scope };
+  const selected = request.items !== undefined ? byItems(request, scope)
+    : request.weight !== undefined ? byWeight(request, scope)
+      : request.text !== undefined ? byText(request, scope)
+        : byRows(request, scope);
+  if (!('hits' in selected)) return selected;
+  const { expected } = request;
+  if (expected !== undefined && selected.hits.length > 0 && selected.hits.length !== expected) {
+    return {
+      ask: selected.options.length > 0
+        ? selected.options
+        : [choice('подходящие строки', 'all', selected.hits)],
+      problem: `найдено ${selected.hits.length} строк, а названо ${expected}`,
+    };
+  }
+  return selected;
+}
+
+/** Две таблицы рядом: одна подпись названия или цены дважды, и заняты обе. */
+function sideBySide(view: SheetView, removed: readonly number[]): boolean {
+  const seen = new Map<string, number>();
+  for (const col of columnsOfGrid(view.grid)) {
+    const title = normalize(titleOf(view.grid, col));
+    if (title === '' || !(NAME_TITLE.test(title) || PRICE_TITLE.test(title))) continue;
+    const other = seen.get(title);
+    if (other === undefined) {
+      seen.set(title, col);
+      continue;
+    }
+    const busy = (row: number, at: number): boolean =>
+      (view.grid.byRow.get(row)?.get(at)?.value ?? null) !== null;
+    if (removed.some((row) => busy(row, col) && busy(row, other))) return true;
+  }
+  return false;
+}
+
+const twinProblem = (sheet: string): string =>
+  `на листе «${sheet}» две таблицы рядом: удаление строки задело бы обе`;
+
+/** Ссылки формулы на строки - относительно строки самой формулы. */
+const relative = (formula: string, row: number): string =>
+  formula.replace(
+    /(\$?[A-Z]{1,3})(\$?)(\d+)(?![\d(])/g,
+    (all: string, column: string, fixed: string, at: string) =>
+      fixed === '$' ? all : `${column}[${Number(at) - row}]`,
+  );
+
+/** Столбец по словам сотрудника: буква, подпись или «название»/«вес». */
+function columnOf(view: SheetView, wanted: string): number | undefined {
+  const { cols } = findColumns(view.grid, wanted);
+  const [only] = cols;
+  if (only !== undefined && cols.length === 1) return only;
+  const name = normalize(wanted);
+  const titled = columnsOfGrid(view.grid)
+    .filter((col) => normalize(titleOf(view.grid, col)) === name);
+  if (titled.length === 1) return titled[0];
+  if (cols.length > 0) return undefined;
+  if (NAME_TITLE.test(wanted)) return view.nameCol;
+  return WEIGHT_TITLE.test(wanted) ? view.weightCol : undefined;
+}
+
+/** Число, пришедшее строкой, пишется числом, если в столбце числа. */
+function typed(view: SheetView, col: number, value: string | number): string | number {
+  if (typeof value === 'number') return value;
+  const plain = value.replace(/[ \u00a0]/g, '').replace(',', '.');
+  const digits = plain.replace(/\D/g, '');
+  if (!/^-?\d+(\.\d+)?$/.test(plain) || /^-?0\d/.test(plain)) return value;
+  if (digits.length > MAX_EXACT_DIGITS) return value;
+  const values = view.positions
+    .map(({ row }) => view.grid.byRow.get(row)?.get(col)?.value)
+    .filter((item) => item !== null && item !== undefined);
+  const numbers = values.filter((item) => typeof item === 'number').length;
+  return numbers * 2 > values.length ? Number(plain) : value;
+}
+
+type Anchor =
+  | { after: number; pattern: number }
+  | { ask: RowChoice[]; problem: string };
+
+/** Разделы листа с их строками. */
+function sectionsOf(view: SheetView): Map<string, Hit[]> {
+  const out = new Map<string, Hit[]>();
+  for (const position of view.positions) {
+    const label = position.sections.join(' / ');
+    if (label !== '') out.set(label, [...(out.get(label) ?? []), { view, position }]);
+  }
+  return out;
+}
+
+function anchorOf(view: SheetView, request: AddRequest): Anchor {
+  const sections = sectionsOf(view);
+  const askSection = (entries: Array<[string, Hit[]]>, problem: string): Anchor => ({
+    ask: entries.map(([label, hits]) => ({ ...choice(label, label, hits), sheet: view.sheet })),
+    problem,
+  });
+  const beside = request.after ?? request.before;
+  if (beside !== undefined) {
+    const found = typeof beside === 'number'
+      ? view.positions.filter(({ row }) => row === beside)
+      : findItem(view, beside);
+    const [only] = found;
+    if (only === undefined || found.length > 1) {
+      return {
+        ask: [choice(String(beside), '', found.map((position) => ({ view, position })))],
+        problem: only === undefined
+          ? `позиции «${beside}» нет: после какой строки добавить`
+          : `«${beside}» - это несколько строк: нужна одна`,
+      };
+    }
+    return request.after !== undefined
+      ? { after: only.row, pattern: only.row }
+      : { after: only.row - 1, pattern: only.row };
+  }
+  if (request.section !== undefined) {
+    const wanted = request.section;
+    const all = [...sections];
+    const exact = all.filter(([label]) => normalize(label) === normalize(wanted));
+    const found = exact.length > 0 ? exact : all.filter(([label]) => hasWords(label, wanted));
+    const [only] = found;
+    const last = only?.[1].at(-1)?.position.row;
+    if (last === undefined || found.length > 1) {
+      return askSection(found.length > 0 ? found : all, `в какой раздел добавить («${wanted}»)`);
+    }
+    return { after: last, pattern: last };
+  }
+  if (sections.size > 0) return askSection([...sections], 'в прайсе разделы: в какой добавить');
+  const last = view.positions.at(-1)?.row ?? view.grid.headerEnd;
+  return { after: last, pattern: last };
+}
+
+type Insert = RowEdits['insert'][number];
+
+interface Added {
+  insert: Insert;
+  name: string;
+  empty: string[];
+}
+
+/** Новая строка: значения, копируемые формулы и столбцы, оставшиеся пустыми. */
+function buildInsert(
+  book: PriceWorkbook,
+  view: SheetView,
+  request: AddRequest,
+  anchor: { after: number; pattern: number },
+): Added | { unknown: string } {
+  const values = new Map<number, string | number>();
+  for (const { column, value } of request.values) {
+    const col = columnOf(view, column);
+    if (col === undefined) return { unknown: column };
+    values.set(col, typed(view, col, value));
+  }
+  const formulas = new Set<number>();
+  const empty: string[] = [];
+  const rows = view.positions.map(({ row }) => row);
+  for (const col of columnsOfGrid(view.grid)) {
+    if (values.has(col) || view.sectionCols.includes(col)) continue;
+    const own = view.grid.byRow.get(anchor.pattern)?.get(col)?.formula === true
+      ? book.formulaOf(view.sheet, anchor.pattern, col) : undefined;
+    if (own !== undefined) {
+      const wanted = relative(own, anchor.pattern);
+      const same = rows.filter((row) => {
+        const formula = view.grid.byRow.get(row)?.get(col)?.formula === true
+          ? book.formulaOf(view.sheet, row, col) : undefined;
+        return formula !== undefined && relative(formula, row) === wanted;
+      });
+      if (same.length >= rows.length * FORMULA_SHARE) {
+        formulas.add(col);
+        continue;
+      }
+    }
+    const filled = rows.filter((row) => valueAt(view.grid, row, col) !== '').length;
+    if (filled >= rows.length * USUAL_SHARE && col !== view.numberCol) {
+      empty.push(titleOf(view.grid, col) || columnLetters(col));
+    }
+  }
+  const name = text(values.get(view.nameCol)) ||
+    text([...values.values()].find((item) => typeof item === 'string'));
+  return { insert: { ...anchor, values, formulas }, name: short(name), empty };
+}
+
+/** Что сотрудник должен знать об удалении: пустые разделы и разрывы нумерации. */
+function removalNotes(view: SheetView, removed: ReadonlySet<number>): string[] {
+  const notes: string[] = [];
+  view.sectionRows.forEach(({ row, text: label }, index) => {
+    const next = view.sectionRows[index + 1]?.row ?? Number.POSITIVE_INFINITY;
+    const own = view.positions.filter((item) => item.row > row && item.row < next);
+    if (own.length > 0 && own.every((item) => removed.has(item.row))) {
+      notes.push(`заголовок раздела «${short(label)}» остался без позиций`);
+    }
+  });
+  const kept = view.positions.filter(({ row }) => !removed.has(row));
+  const last = kept.at(-1)?.row ?? 0;
+  if (view.numberCol !== undefined && [...removed].some((row) => row < last)) {
+    notes.push('в столбце «№» остались разрывы: номера не переписаны');
+  }
+  return notes;
+}
+
+/** Спланировать удаление и добавление: всё по номерам строк ДО правки. */
+export function planRows(
+  book: PriceWorkbook,
+  deletes: readonly DeleteRequest[],
+  adds: readonly AddRequest[],
+): RowPlan {
+  const views = book.sheets.map((sheet) => viewOf(book, sheet))
+    .filter((view) => view.positions.length > 0);
+  if (views.length === 0) return { status: 'refused', problem: 'в файле не найдено позиций' };
+
+  const removeHits: Hit[] = [];
+  const keepHits: Hit[] = [];
+  const asked: RowChoice[] = [];
+  const problems: string[] = [];
+  for (const request of deletes) {
+    const selected = selectRows(request, views);
+    if ('refuse' in selected) return { status: 'refused', problem: selected.refuse };
+    if ('ask' in selected) {
+      asked.push(...selected.ask);
+      problems.push(selected.problem);
+      continue;
+    }
+    if (selected.hits.length === 0) {
+      const what = request.weight ?? request.text ?? (request.items ?? request.rows ?? []).join(', ');
+      return { status: 'no_rows', problem: `таких строк нет: «${what}»` };
+    }
+    (request.keep === true ? keepHits : removeHits).push(...selected.hits);
+  }
+  // «Оставь только»: лишними считаются строки только тех листов, где что-то нашлось
+  const kept = views.filter((view) => keepHits.some((hit) => hit.view === view));
+  const dropped = minus(hitsOf(kept, (view) => view.positions), keepHits);
+  const removed = unite(removeHits, dropped);
+
+  const inserts = new Map<SheetView, Added[]>();
+  for (const request of adds) {
+    const scope = scopeOf(views, request.sheet);
+    if (typeof scope === 'string') return { status: 'refused', problem: scope };
+    const [view] = scope;
+    if (view === undefined || scope.length > 1) {
+      asked.push(...scope.map((item) => ({
+        sheet: item.sheet, label: `лист «${item.sheet}»`, match: '', count: 0, names: [],
+      })));
+      problems.push('на какой лист добавить позицию (sheet)');
+      continue;
+    }
+    const anchor = anchorOf(view, request);
+    if ('ask' in anchor) {
+      asked.push(...anchor.ask);
+      problems.push(anchor.problem);
+      continue;
+    }
+    const built = buildInsert(book, view, request, anchor);
+    if ('unknown' in built) {
+      return {
+        status: 'need_column',
+        problem: `столбца «${built.unknown}» нет в шапке`,
+        columns: columnsOfGrid(view.grid)
+          .map((col) => ({
+            sheet: view.sheet, letter: columnLetters(col), title: titleOf(view.grid, col),
+          }))
+          .filter(({ title }) => title !== ''),
+      };
+    }
+    inserts.set(view, [...(inserts.get(view) ?? []), built]);
+  }
+  if (asked.length > 0) {
+    // В двух таблицах рядом позиция «не находится» из-за второй таблицы: честнее отказать сразу
+    const twin = deletes.length > 0 &&
+      views.find((view) => sideBySide(view, view.positions.map(({ row }) => row)));
+    if (twin) return { status: 'refused', problem: twinProblem(twin.sheet) };
+    const unique = [...new Map(asked.map((item) => [stableHash(item), item])).values()];
+    return { status: 'need_choice', choices: unique, problem: problems.join('; ') };
+  }
+
+  const sheets: SheetPlan[] = [];
+  const notes: string[] = [];
+  let left = 0;
+  for (const view of views) {
+    const remove = new Set(
+      removed.filter((hit) => hit.view === view).map(({ position }) => position.row),
+    );
+    const insert = (inserts.get(view) ?? []).map((item) => item.insert);
+    left += view.positions.length - remove.size + insert.length;
+    if (remove.size === 0 && insert.length === 0) continue;
+    if (remove.size === view.positions.length) {
+      return {
+        status: 'refused',
+        problem: `так на листе «${view.sheet}» не останется ни одной позиции`,
+      };
+    }
+    if (sideBySide(view, [...remove])) {
+      return {
+        status: 'refused',
+        problem: twinProblem(view.sheet),
+      };
+    }
+    notes.push(...removalNotes(view, remove));
+    sheets.push({ sheet: view.sheet, edits: { remove, insert } });
+  }
+  const added = views.flatMap((view) => inserts.get(view) ?? []);
+  return {
+    status: 'ok',
+    sheets,
+    removed: removed.map(({ view, position }) => ({
+      sheet: view.sheet, row: position.row, name: short(position.name),
+    })).sort((a, b) => a.row - b.row),
+    added: views.flatMap((view) =>
+      (inserts.get(view) ?? []).map(({ name }) => ({ sheet: view.sheet, name }))),
+    left,
+    emptyColumns: [...new Set(added.flatMap(({ empty }) => empty))],
+    notes,
+  };
+}
