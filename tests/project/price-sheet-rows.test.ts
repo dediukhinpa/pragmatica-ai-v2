@@ -587,3 +587,175 @@ describe('editRows: прочие части', () => {
     expect(sheet).toContain(`${spark('C2:D2', 'F2')}${spark('C4:D4', 'F4')}</x14:sparklines>`);
   });
 });
+
+describe('editRows: две вставки на границе разделов и проверка результата', () => {
+  test('«перед разделом», затем «после предыдущего»: объединения не пересекаются', () => {
+    const { result, book, sheet } = run(price(), edits([], [
+      add(4, 5, [[2, 'вниз']]), add(4, 4, [[2, 'вверх']]),
+    ]));
+    expect(result.inserted).toEqual([6, 5]);
+    expect(sheet).toContain('<mergeCell ref="A2:A5"/><mergeCell ref="A6:A8"/>');
+    expect(values(book, 1)).toContainEqual([6, 'Кофе']);
+    expect(values(book, 2)).toContainEqual([5, 'вверх']);
+  });
+
+  test('пересекающиеся объединения - отказ, книга прежняя', () => {
+    const tail = '<mergeCells count="2"><mergeCell ref="A2:A4"/><mergeCell ref="A4:A5"/>' +
+      '</mergeCells>';
+    const book = new PriceWorkbook(price({ tail }));
+    const before = book.save();
+    expect(() => book.editRows('Прайс', edits([6])))
+      .toThrow('не удалось изменить строки без потерь');
+    expect(book.save()).toEqual(before);
+  });
+});
+
+/** Короткий перебор в наборе; длинный - отдельно: PRICE_ROWS_ROUNDS=2000 PRICE_ROWS_SEED=7. */
+const FUZZ_ROUNDS = Number(process.env['PRICE_ROWS_ROUNDS'] ?? 150);
+const FUZZ_SEED = Number(process.env['PRICE_ROWS_SEED'] ?? 227);
+
+describe('editRows: перебор удалений и вставок у границ разделов', () => {
+  test('разделы, подписи, значения и формулы - по независимой модели; отказов нет', () => {
+    let seed = FUZZ_SEED;
+    const random = (): number => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed / 2_147_483_647;
+    };
+    const int = (from: number, to: number): number => from + Math.floor(random() * (to - from + 1));
+    const failures: string[] = [];
+
+    for (let round = 0; round < FUZZ_ROUNDS; round += 1) {
+      const header = int(1, 2);
+      // Разделы подряд: [первая, последняя строка]; внутри - вложенные объединения цены (E)
+      const sections: Array<[number, number]> = [];
+      const blocks: Array<[number, number]> = [];
+      for (let k = int(1, 5), top = header + 1; k > 0; k -= 1) {
+        const bottom = top + (random() < 0.4 ? 0 : int(1, 4));
+        sections.push([top, bottom]);
+        if (bottom > top && random() < 0.4) {
+          const start = int(top, bottom - 1);
+          blocks.push([start, int(start + 1, bottom)]);
+        }
+        top = bottom + 1;
+      }
+      const first = header + 1;
+      const last = sections.at(-1)?.[1] ?? first;
+      const items = Array.from({ length: last - header }, (_, i) => first + i);
+      const sharedTop = int(first, last);
+      const formula = (line: number): string => {
+        if (line < sharedTop) return `<f>D${line}*2</f>`;
+        return line === sharedTop
+          ? `<f t="shared" ref="C${sharedTop}:C${last}" si="0">D${line}*2</f>`
+          : '<f t="shared" si="0"/>';
+      };
+      const rows = Array.from({ length: header }, (_, i) =>
+        row(i + 1, str(`A${i + 1}`, i === 0 ? 'Шапка' : ''))).join('') +
+        items.map((line) => {
+          const section = sections.findIndex(([a, b]) => a <= line && line <= b);
+          const label = sections[section]?.[0] === line
+            ? str(`A${line}`, `Р${section}`, 3) : `<c r="A${line}" s="3"/>`;
+          const block = blocks.findIndex(([a]) => a === line);
+          return row(line, label + str(`B${line}`, `i${line}`) +
+            `<c r="C${line}" s="2">${formula(line)}<v>${line * 2}</v></c>` + num(`D${line}`, line) +
+            (block < 0 ? `<c r="E${line}" s="3"/>` : str(`E${line}`, `Ц${block}`, 3)));
+        }).join('') +
+        row(last + 1, str(`B${last + 1}`, 'Итого') +
+          fx(`D${last + 1}`, `SUM(D${first}:D${last})`, -1));
+      const merges = [
+        ...(header === 2 ? ['A1:B2'] : []),
+        ...sections.filter(([a, b]) => b > a).map(([a, b]) => `A${a}:A${b}`),
+        ...blocks.map(([a, b]) => `E${a}:E${b}`),
+      ];
+      const tail = merges.length === 0 ? '' : `<mergeCells count="${merges.length}">` +
+        merges.map((ref) => `<mergeCell ref="${ref}"/>`).join('') + '</mergeCells>';
+
+      const rate = random() * 0.6;
+      const remove = new Set(items.filter(() => random() < rate));
+      const inserts: Array<{ edit: RowInsert; section: number }> = [];
+      for (let k = int(random() < 0.3 ? 0 : 1, 4), made = 0; made < k; made += 1) {
+        const section = int(0, sections.length - 1);
+        const [top, bottom] = sections[section] ?? [first, first];
+        const pick = random();
+        const line = pick < 0.4 ? top : pick < 0.8 ? bottom : int(top, bottom);
+        const before = random() < 0.5;
+        const join = random() < (top === bottom ? 0.6 : 0.2);
+        inserts.push({
+          section,
+          edit: {
+            ...add(before ? line - 1 : line, line, [[2, `n${made}`], [4, 1000 + made]], [3]),
+            ...(join ? { joinColumns: new Set([1]) } : {}),
+          },
+        });
+      }
+      const note = JSON.stringify({
+        round, header, sections, blocks, remove: [...remove],
+        add: inserts.map(({ edit }) => [edit.after, edit.pattern, edit.joinColumns !== undefined]),
+      });
+      try {
+        const { result, book, sheet } = run(
+          workbook({ rows, tail }), edits([...remove], inserts.map(({ edit }) => edit)));
+        const at = new Map(book.cells('Прайс').map((c) => [`${c.row}:${c.col}`, c.value]));
+        const merged = [...sheet.matchAll(/<mergeCell ref="([A-Z])(\d+):([A-Z])(\d+)"/g)]
+          
+            .map(([, left = '', top, , bottom]) => ({ left, top: Number(top), bottom: Number(bottom) }));
+        const kept = items.filter((line) => !remove.has(line));
+        const newItems: number[] = [];
+        /** Строки объединения после правки: сплошной кусок с подписью наверху. */
+        const block = (
+          column: string, col: number, members: number[], label: string,
+        ): void => {
+          if (members.length === 0) return;
+          const low = Math.min(...members);
+          const high = Math.max(...members);
+          expect(high - low + 1).toBe(members.length);
+          expect(at.get(`${low}:${col}`)).toBe(label);
+          const found = merged.filter((m) => m.left === column && m.top <= high && m.bottom >= low);
+          expect(found).toEqual(
+            members.length > 1 ? [{ left: column, top: low, bottom: high }] : []);
+        };
+        let previous = header;
+        sections.forEach(([top, bottom], section) => {
+          const own = inserts.flatMap((item, k) =>
+            item.section === section ? [{ ...item.edit, row: result.inserted[k] ?? 0 }] : []);
+          const old = kept.filter((line) => line >= top && line <= bottom)
+            .map((line) => result.moved.get(line) ?? 0);
+          const all = [...old, ...own.map((item) => item.row)].sort((a, b) => a - b);
+          // Строки раздела идут подряд и после предыдущего раздела
+          all.forEach((line, i) => expect(line).toBe(previous + 1 + i));
+          previous += all.length;
+          newItems.push(...all);
+          const grouped = bottom > top || own.some((item) => item.joinColumns !== undefined);
+          if (grouped) block('A', 1, all, `Р${section}`);
+          else {
+            for (const line of old) expect(at.get(`${line}:1`)).toBe(`Р${section}`);
+            for (const item of own) expect(at.get(`${item.row}:1`) ?? null).toBeNull();
+          }
+        });
+        blocks.forEach(([top, bottom], index) => {
+          const members = [
+            ...kept.filter((line) => line >= top && line <= bottom)
+              .map((line) => result.moved.get(line) ?? 0),
+            ...inserts.flatMap(({ edit }, k) =>
+              edit.pattern >= top && edit.pattern <= bottom &&
+              edit.after >= top - 1 && edit.after <= bottom ? [result.inserted[k] ?? 0] : []),
+          ];
+          block('E', 5, members, `Ц${index}`);
+        });
+        for (const line of kept) {
+          expect(at.get(`${result.moved.get(line)}:2`)).toBe(`i${line}`);
+        }
+        inserts.forEach((_item, k) => expect(at.get(`${result.inserted[k]}:2`)).toBe(`n${k}`));
+        for (const line of newItems) expect(book.formulaOf('Прайс', line, 3)).toBe(`D${line}*2`);
+        const total = previous + 1;
+        expect(at.get(`${total}:2`)).toBe('Итого');
+        if (newItems.length > 0) {
+          expect(book.formulaOf('Прайс', total, 4)).toBe(`SUM(D${header + 1}:D${previous})`);
+        }
+        expect(sheet).not.toContain('#REF');
+      } catch (error) {
+        failures.push(`${String(error).split('\n').slice(0, 6).join(' ')} ${note}`);
+      }
+    }
+    expect({ bad: failures.length, first: failures.slice(0, 3) }).toEqual({ bad: 0, first: [] });
+  }, 600_000);
+});

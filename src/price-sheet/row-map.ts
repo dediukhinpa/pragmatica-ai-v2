@@ -58,14 +58,26 @@ export class RowMap {
   /** Новые номера вставленных строк в порядке insert. */
   readonly inserted: number[];
 
-  constructor(readonly edits: RowEdits) {
+  /**
+   * @param rank место образца: общее для строк одного раздела, растёт сверху вниз.
+   */
+  constructor(readonly edits: RowEdits, rank: (pattern: number) => number = (row) => row) {
     this.removed = [...edits.remove].sort((a, b) => a - b);
     this.afters = edits.insert.map(({ after }) => after).sort((a, b) => a - b);
-    const seen = new Map<number, number>();
-    this.inserted = edits.insert.map(({ after }) => {
-      const order = seen.get(after) ?? 0;
-      seen.set(after, order + 1);
-      return this.slot(after) + 1 + order;
+    // Промежуток - число оставшихся строк над ним. В одном промежутке строки идут по разделам
+    // образцов сверху вниз; внутри раздела сначала образец выше места вставки, затем ниже
+    const order = edits.insert
+      .map(({ after, pattern }, index) => ({
+        index,
+        gap: after - below(this.removed, after + 1),
+        rank: rank(pattern),
+        under: pattern > after ? 1 : 0,
+      }))
+      .sort((a, b) =>
+        a.gap - b.gap || a.rank - b.rank || a.under - b.under || a.index - b.index);
+    this.inserted = edits.insert.map(() => 0);
+    order.forEach(({ index, gap }, position) => {
+      this.inserted[index] = gap + position + 1;
     });
   }
 
@@ -90,17 +102,40 @@ export class RowMap {
 
   /** Диапазон после правки; `null` - от него ничего не осталось. */
   range(top: number, bottom: number, growth: Growth): [number, number] | null {
+    if (growth === 'section') return this.section(top, bottom);
     let low = top - below(this.removed, top) + below(this.afters, top);
     let high = this.slot(bottom);
     if (growth !== 'none') {
       for (const { after, pattern } of this.edits.insert) {
-        const own = pattern >= top && pattern <= bottom;
-        if (after === bottom && (own || (growth === 'range' && pattern < top))) high += 1;
-        else if (after === top - 1 && own) low -= 1;
+        if (after === bottom && pattern <= bottom) high += 1;
+        else if (after === top - 1 && pattern >= top && pattern <= bottom) low -= 1;
       }
     }
     if (bottom >= MAX_ROW) high = MAX_ROW;
     return high < low ? null : [Math.min(MAX_ROW, low), Math.min(MAX_ROW, high)];
+  }
+
+  /**
+   * Объединение после правки - по настоящим местам его строк: оставшихся и новых со своим
+   * образцом. Чужая строка на границе в него не входит.
+   */
+  private section(top: number, bottom: number): [number, number] | null {
+    const rows = this.edits.insert.flatMap(({ after, pattern }, index) =>
+      pattern >= top && pattern <= bottom && after >= top - 1 && after <= bottom
+        ? [this.inserted[index] ?? 0] : []);
+    let low = Number.POSITIVE_INFINITY;
+    let high = 0;
+    for (let row = top; row <= bottom; row += 1) {
+      const moved = this.moved(row);
+      if (moved === undefined) continue;
+      low = Math.min(low, moved);
+      high = Math.max(high, moved);
+    }
+    for (const row of rows) {
+      low = Math.min(low, row);
+      high = Math.max(high, row);
+    }
+    return high < low || high === 0 ? null : [Math.min(MAX_ROW, low), Math.min(MAX_ROW, high)];
   }
 
   /** Задел ли диапазон удалённые или новые строки (значения формул по нему изменились). */

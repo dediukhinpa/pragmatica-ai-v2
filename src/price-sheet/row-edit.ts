@@ -5,7 +5,8 @@ import { cellKey, recalculate, type EvalCell } from './row-eval';
 import { copying, dropDead, mapReferences, moving, type Place } from './row-formula';
 import { RowMap, type RowEditResult, type RowEdits } from './row-map';
 import {
-  comments, definedNames, lostNames, mapArea, notes, otherSheetParts, ownSheetParts, rowsOf,
+  comments, definedNames, lostNames, lossy, mapArea, notes, otherSheetParts, ownSheetParts, rowsOf,
+  verifyRows,
   type LostNames,
 } from './row-sheet';
 import {
@@ -265,6 +266,25 @@ function readMerges(xml: string, map: RowMap): Merge[] {
   });
 }
 
+/**
+ * Место образца среди вставок одного промежутка: первая строка сплошного куска с тем же набором
+ * вертикальных объединений, вне объединений - сама строка.
+ */
+function ranking(xml: string): (pattern: number) => number {
+  const blocks = [...xml.matchAll(MERGE)].flatMap(([tag]) => {
+    const rows = rowsOf(attribute(tag, 'ref') ?? '');
+    return rows === undefined || rows[0] === rows[1] ? [] : [rows];
+  });
+  return (pattern) => {
+    const around = blocks.filter(([top, bottom]) => top <= pattern && pattern <= bottom);
+    if (around.length === 0) return pattern;
+    return Math.max(
+      ...around.map(([top]) => top),
+      ...blocks.filter(([, bottom]) => bottom < pattern).map(([, bottom]) => bottom + 1),
+    );
+  };
+}
+
 /** `joinColumns`: новые строки входят в объединение образца; нет объединения - оно создаётся. */
 function joinMerges(merges: Merge[], map: RowMap): void {
   map.edits.insert.forEach(({ pattern, joinColumns }, index) => {
@@ -286,16 +306,31 @@ function joinMerges(merges: Merge[], map: RowMap): void {
     }
   });
   for (const merge of merges) {
-    if (merge.joined !== true || merge.now === null) continue;
-    // Между образцом и новой строкой не должно быть чужих строк
+    if (merge.joined !== true) continue;
+    // Строки с тем же образцом - тоже этот раздел, даже без `joinColumns`
+    map.edits.insert.forEach(({ after, pattern }, index) => {
+      if (pattern < merge.top || pattern > merge.bottom) return;
+      if (after < merge.top - 1 || after > merge.bottom) return;
+      const row = map.inserted[index] ?? 0;
+      const [top, bottom] = merge.now ?? [row, row];
+      merge.now = [Math.min(top, row), Math.max(bottom, row)];
+    });
+    if (merge.now === null) continue;
+    // Чужих строк внутри быть не должно: ни новых с другим образцом, ни старых из других разделов
     const [top, bottom] = merge.now;
-    const own = new Set(map.inserted);
+    const own = new Set<number>();
+    const kept: number[] = [];
     for (let old = merge.top; old <= merge.bottom; old += 1) {
       const moved = map.moved(old);
-      if (moved !== undefined) own.add(moved);
+      if (moved !== undefined) kept.push(moved);
     }
+    map.edits.insert.forEach(({ pattern }, index) => {
+      if (pattern >= merge.top && pattern <= merge.bottom) own.add(map.inserted[index] ?? 0);
+    });
+    for (const row of kept) own.add(row);
     for (let row = top; row <= bottom; row += 1) {
-      if (!own.has(row)) throw refuse('Новая строка не примыкает к разделу образца.');
+      const between = row > Math.min(...kept) && row < Math.max(...kept);
+      if (!own.has(row) && !between) throw refuse('Новая строка не примыкает к разделу образца.');
     }
   }
 }
@@ -556,14 +591,20 @@ function validate(edits: RowEdits): void {
   }
 }
 
+/** Сколько в книге пропавших ссылок. */
+const brokenReferences = (book: BookParts): number =>
+  [WORKBOOK, ...book.sheetParts.values()].reduce(
+    (total, part) => total + book.text(part).split('#REF!').length - 1, 0);
+
 /** Удалить и вставить строки листа. Книгу при отказе восстанавливает вызывающий. */
 export function editSheetRows(book: BookParts, sheet: string, edits: RowEdits): RowEditResult {
   const part = book.sheetParts.get(sheet);
   if (part === undefined) throw refuse(`В файле нет листа «${sheet}».`);
   validate(edits);
-  const map = new RowMap(edits);
-  check(book, sheet, part, map);
+  const before = brokenReferences(book);
   const source = expandShared(book.text(part));
+  const map = new RowMap(edits, ranking(source));
+  check(book, sheet, part, map);
   const rows = readRows(source);
   const merges = readMerges(source, map);
   joinMerges(merges, map);
@@ -590,6 +631,7 @@ export function editSheetRows(book: BookParts, sheet: string, edits: RowEdits): 
   const report = (address: string): void => void frozen.push({ sheet, address });
   const body = `${ownSheetParts(map, head, sheet, names, report)}${writeRows(next)}` +
     ownSheetParts(map, writeMerges(tail, merges, map), sheet, names, report);
+  verifyRows(source, body, map);
   book.setText(part, body);
 
   const tags = (all: ReadonlyMap<number, Row>): Map<number, string> =>
@@ -600,6 +642,7 @@ export function editSheetRows(book: BookParts, sheet: string, edits: RowEdits): 
   moveOtherSheets(book, sheet, context);
   book.setText(WORKBOOK, definedNames(map, book.text(WORKBOOK), sheet, names));
   moveCharts(book, map, sheet, names);
+  if (brokenReferences(book) > before) throw lossy();
 
   const moved = new Map<number, number>();
   const last = Math.max(0, ...rows.keys(), ...edits.remove);

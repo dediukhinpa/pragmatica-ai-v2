@@ -129,7 +129,9 @@ function movedAddress(map: RowMap, from: Point, to: Point | undefined): string |
   const flipped = from.row > to.row;
   const top = flipped ? to.row : from.row;
   const bottom = flipped ? from.row : to.row;
-  const range = map.range(top, bottom, bottom > top ? 'range' : 'none');
+  // «D2:D2» - тоже диапазон по строкам и растёт; «B5:D5» - строка, вниз не растёт
+  const vertical = bottom > top || from.col === to.col;
+  const range = map.range(top, bottom, vertical ? 'range' : 'none');
   if (range === null) return null;
   const [low, high] = range;
   return addressText(
