@@ -315,7 +315,7 @@ describe('editRows: вставка', () => {
   test('несколько вставок после одной строки идут по порядку, одиночная ссылка не растёт', () => {
     const tail = '<mergeCells count="1"><mergeCell ref="B6:C6"/></mergeCells>';
     const second = row(1, fx('A1', 'Прайс!E6', 120));
-    const out = run(price({ tail, second }), 
+    const out = run(price({ tail, second }),
       edits([], [add(6, 6, [[2, 'п']]), add(6, 6, [[2, 'в']])]));
     expect(out.result.inserted).toEqual([7, 8]);
     expect(values(out.book, 2).slice(-3)).toEqual([[7, 'п'], [8, 'в'], [9, 'Итого']]);
