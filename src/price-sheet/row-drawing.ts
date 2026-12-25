@@ -109,6 +109,13 @@ const scaleSizes = (xml: string, scale: number): string =>
     tag.replace(/\b(c[xy])="(\d+)"/g, (_all, name: string, size: string) =>
       `${name}="${Math.round(Number(size) * scale)}"`));
 
+/** У группы сжимается только сама группа: вложенные размеры заданы в её координатах. */
+const scaleAnchor = (xml: string, scale: number): string => {
+  if (!/<(?:\w+:)?grpSp\b/.test(xml)) return scaleSizes(xml, scale);
+  return xml.replace(/<((?:\w+:)?)grpSpPr\b[\s\S]*?<\/\1grpSpPr>/, (own) =>
+    scaleSizes(own, scale));
+};
+
 /** Объединение по строкам: прежние границы и новые (`null` - не осталось). */
 export interface Section {
   top: number;
@@ -116,6 +123,8 @@ export interface Section {
   left: number;
   right: number;
   now: [number, number] | null;
+  /** Объединение расширено или создано вставкой: раздел, даже если был из одной строки. */
+  joined?: boolean;
 }
 
 export interface Layout {
@@ -167,8 +176,8 @@ export function moveDrawing(xml: string, { map, before, after, merges }: Layout)
       if (covered > widest) [column, widest] = [col, covered];
     }
     const section = merges.find(
-      (item) => item.top < item.bottom && item.top <= host && host <= item.bottom &&
-        item.left <= column && column <= item.right,
+      (item) => (item.top < item.bottom || item.joined === true) &&
+        item.top <= host && host <= item.bottom && item.left <= column && column <= item.right,
     );
     const single = map.moved(host);
     const hosts = section !== undefined
@@ -220,7 +229,7 @@ export function moveDrawing(xml: string, { map, before, after, merges }: Layout)
       }
       result = writeMarker(result, 'to', next);
     }
-    return scale === 1 ? result : scaleSizes(result, scale);
+    return scale === 1 ? result : scaleAnchor(result, scale);
   };
 
   const moved = xml.replace(ANCHOR, move).replace(EMPTY_ALTERNATE, '');

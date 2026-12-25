@@ -9,6 +9,10 @@ const REFERENCE =
   /(?<![\p{L}\p{N}_.\]!$'])(\[[^\]]*\])?(?:'((?:[^']|'')+)'!|([\p{L}\p{N}_.]+)!)?(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?\d+:\$?\d+|\$?[A-Z]{1,3}:\$?[A-Z]{1,3})(?![\p{L}\p{N}_(.![])/gu;
 const QUOTED = /("(?:[^"]|"")*")/;
 const DEAD = '\u0000';
+const LIVE = '\u0001';
+/** Сумма одних ссылок: «A1+B2+…» или «SUM(A1,B2:B5,…)» - по каркасу формулы. */
+const PLAIN_SUM = /^[\u0000\u0001](?:\+[\u0000\u0001])*$/;
+const SUM_CALL = /^SUM\([\u0000\u0001](?:,[\u0000\u0001])*\)$/i;
 
 /** Угол ссылки. */
 export interface Point {
@@ -48,19 +52,33 @@ export function pointText({ col, colFixed, row, rowFixed }: Point): string {
 const addressText = (from: Point, to: Point | undefined): string =>
   to === undefined ? pointText(from) : `${pointText(from)}:${pointText(to)}`;
 
-/**
- * Обойти ссылки формулы (кроме текста в кавычках и ссылок на другие книги). Пропавшие ссылки
- * помечаются, `dead` - их число.
- */
-export function mapReferences(formula: string, visit: Visit): { text: string; dead: number } {
+export interface Mapped {
+  /** Новый текст; пропавшие ссылки помечены знаком `\u0000`. */
+  text: string;
+  /** Число пропавших ссылок. */
+  dead: number;
+  /** Формула, где вместо каждой ссылки - один знак: что в ней есть кроме ссылок. */
+  shape: string;
+  /** Новые тексты оставшихся ссылок (с именами листов). */
+  alive: string[];
+}
+
+/** Обойти ссылки формулы (кроме текста в кавычках и ссылок на другие книги). */
+export function mapReferences(formula: string, visit: Visit): Mapped {
   let dead = 0;
+  let shape = '';
+  const alive: string[] = [];
   const text = formula
     .split(QUOTED)
     .map((piece, index) => {
-      if (index % 2 === 1) return piece;
-      return piece.replace(
+      if (index % 2 === 1) {
+        shape += piece;
+        return piece;
+      }
+      let end = 0;
+      const out = piece.replace(
         REFERENCE,
-        (all: string, book?: string, quoted?: string, plain?: string, address = '') => {
+        (all: string, book?: string, quoted?: string, plain?: string, address = '', at = 0) => {
           if (book !== undefined) return all;
           const [first = '', second] = address.split(':');
           const next = visit({
@@ -68,33 +86,34 @@ export function mapReferences(formula: string, visit: Visit): { text: string; de
             from: point(first),
             to: second === undefined ? undefined : point(second),
           });
-          if (next === undefined) return all;
+          shape += `${piece.slice(end, at)}${next === null ? DEAD : LIVE}`;
+          end = at + all.length;
           if (next === null) {
             dead += 1;
             return DEAD;
           }
-          return `${all.slice(0, all.length - address.length)}${next}`;
+          const written =
+            next === undefined ? all : `${all.slice(0, all.length - address.length)}${next}`;
+          alive.push(written);
+          return written;
         },
       );
+      shape += piece.slice(end);
+      return out;
     })
     .join('');
-  return { text, dead };
+  return { text, dead, shape, alive };
 }
 
 /**
- * Убрать пропавшие слагаемые из суммы («SUM(E5,E7)», «J16+J23»), если что-то остаётся: так итог
- * не застывает на старом числе. `null` - формулу сохранить нельзя.
+ * Убрать пропавшие слагаемые («SUM(E5,E7)», «J16+J23»): только когда вся формула - сумма одних
+ * ссылок. Число, коэффициент, вычитание или другая операция - `null`: формулу заменит значение.
  */
-export function dropDead({ text, dead }: { text: string; dead: number }): string | null {
+export function dropDead({ text, dead, shape, alive }: Mapped): string | null {
   if (dead === 0) return text;
-  const sum = /^(SUM\()([^()]*)(\))$/i.exec(text);
-  const body = sum === null ? text : (sum[2] ?? '');
-  const separator = sum === null ? '+' : ',';
-  const terms = body.split(separator);
-  if (sum === null && terms.some((term) => /[-*/^&=<>(),]/.test(term))) return null;
-  const alive = terms.filter((term) => term !== DEAD);
-  if (alive.length === 0 || alive.some((term) => term.includes(DEAD))) return null;
-  return sum === null ? alive.join(separator) : `${sum[1]}${alive.join(separator)})`;
+  if (alive.length === 0) return null;
+  if (PLAIN_SUM.test(shape)) return alive.join('+');
+  return SUM_CALL.test(shape) ? `SUM(${alive.join(',')})` : null;
 }
 
 const inSheet = (reference: Reference, sheet: string, own: boolean): boolean =>

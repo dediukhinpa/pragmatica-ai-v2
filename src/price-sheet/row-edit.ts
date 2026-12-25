@@ -5,7 +5,8 @@ import { cellKey, recalculate, type EvalCell } from './row-eval';
 import { copying, dropDead, mapReferences, moving, type Place } from './row-formula';
 import { RowMap, type RowEditResult, type RowEdits } from './row-map';
 import {
-  comments, definedNames, mapArea, notes, otherSheetParts, ownSheetParts, rowsOf,
+  comments, definedNames, lostNames, mapArea, notes, otherSheetParts, ownSheetParts, rowsOf,
+  type LostNames,
 } from './row-sheet';
 import {
   CELL, ROW, SHEET_DATA, attribute, columnNumber, decodeXml, relsOf,
@@ -30,6 +31,11 @@ const WORKBOOK = 'xl/workbook.xml';
 const CONTENT_TYPES = '[Content_Types].xml';
 const FORMULA = /<f\b([^>]*?)(?:\/>|>([\s\S]*?)<\/f>)/;
 const MERGE = /<mergeCell\b[^>]*?(?:\/>|>\s*<\/mergeCell>)/g;
+/** Элементы листа, которые по схеме стоят до `mergeCells`. */
+const BEFORE_MERGE = [
+  'sheetCalcPr', 'sheetProtection', 'protectedRanges', 'scenarios', 'autoFilter', 'sortState',
+  'dataConsolidate', 'customSheetViews',
+];
 const KEPT_ROW_ATTRIBUTES = ['ht', 'customHeight', 's', 'customFormat', 'outlineLevel'];
 
 const refuse = (message: string): DomainError => new DomainError('invalid_input', message);
@@ -151,11 +157,12 @@ interface CellContext {
   touched: Set<string>;
   frozen: RowEditResult['frozen'];
   name: string;
+  names: LostNames;
 }
 
 /** Ячейка на новом месте: адрес, формула; пропавшая ссылка - сохранённое значение. */
 function moveCell(cell: string, row: number, context: CellContext): string {
-  const { map, place, touched, frozen, name } = context;
+  const { map, place, touched, frozen, name, names } = context;
   const { col } = colOf(/<c\b([^>]*?)\/?>/.exec(cell)?.[1] ?? '');
   const address = `${columnName(col - 1)}${row}`;
   let out = place.own ? cell.replace(/^(<c\b[^>]*?\sr=")[A-Z]+\d+"/, `$1${address}"`) : cell;
@@ -177,7 +184,7 @@ function moveCell(cell: string, row: number, context: CellContext): string {
     } else if (own) changed = true;
     return visit(reference);
   });
-  const text = dropDead(mapped);
+  const text = names.used(decodeXml(inner), name) ? null : dropDead(mapped);
   if (text === null) {
     frozen.push({ sheet: name, address });
     out = out.replace(all, '');
@@ -220,7 +227,10 @@ function insertedRow(
     const value = insert.values.get(col);
     let body = value === undefined ? '' : valueBody(value);
     const formula = FORMULA.exec(source)?.[2];
-    if (value === undefined && insert.formulas.has(col) && formula !== undefined) {
+    if (
+      value === undefined && insert.formulas.has(col) && formula !== undefined &&
+      !context.names.used(decodeXml(formula), context.name)
+    ) {
       const { map, place } = context;
       const copy = dropDead(mapReferences(
         decodeXml(formula),
@@ -236,27 +246,58 @@ function insertedRow(
   return { attrs: ` r="${number}"${attrs}`, cells };
 }
 
-interface Merge {
-  ref: string;
-  top: number;
-  bottom: number;
-  left: number;
-  right: number;
-  now: [number, number] | null;
+interface Merge extends Section {
+  /** Однострочное объединение образца повторяется в новых строках. */
+  repeat: boolean;
 }
 
 function readMerges(xml: string, map: RowMap): Merge[] {
   return [...xml.matchAll(MERGE)].flatMap(([tag]) => {
-    const ref = attribute(tag, 'ref') ?? '';
-    const parsed = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(ref);
+    const parsed = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(attribute(tag, 'ref') ?? '');
     if (parsed === null) return [];
     const [, left = '', top, right = '', bottom] = parsed;
     const rows = [Number(top), Number(bottom)] as const;
     return [{
-      ref, top: rows[0], bottom: rows[1], left: columnNumber(left), right: columnNumber(right),
+      top: rows[0], bottom: rows[1], left: columnNumber(left), right: columnNumber(right),
       now: map.range(rows[0], rows[1], rows[1] > rows[0] ? 'section' : 'none'),
+      repeat: rows[0] === rows[1],
     }];
   });
+}
+
+/** `joinColumns`: новые строки входят в объединение образца; нет объединения - оно создаётся. */
+function joinMerges(merges: Merge[], map: RowMap): void {
+  map.edits.insert.forEach(({ pattern, joinColumns }, index) => {
+    const row = map.inserted[index] ?? 0;
+    for (const col of joinColumns ?? []) {
+      let merge = merges.find((item) =>
+        item.top <= pattern && pattern <= item.bottom && item.left <= col && col <= item.right);
+      if (merge === undefined) {
+        const own = map.moved(pattern);
+        merge = {
+          top: pattern, bottom: pattern, left: col, right: col, repeat: false,
+          now: own === undefined ? null : [own, own],
+        };
+        merges.push(merge);
+      }
+      const [top, bottom] = merge.now ?? [row, row];
+      merge.now = [Math.min(top, row), Math.max(bottom, row)];
+      merge.joined = true;
+    }
+  });
+  for (const merge of merges) {
+    if (merge.joined !== true || merge.now === null) continue;
+    // Между образцом и новой строкой не должно быть чужих строк
+    const [top, bottom] = merge.now;
+    const own = new Set(map.inserted);
+    for (let old = merge.top; old <= merge.bottom; old += 1) {
+      const moved = map.moved(old);
+      if (moved !== undefined) own.add(moved);
+    }
+    for (let row = top; row <= bottom; row += 1) {
+      if (!own.has(row)) throw refuse('Новая строка не примыкает к разделу образца.');
+    }
+  }
 }
 
 const mergeTag = (merge: Merge, top: number, bottom: number): string =>
@@ -269,14 +310,74 @@ function writeMerges(xml: string, merges: readonly Merge[], map: RowMap): string
     const [top, bottom] = merge.now;
     return top === bottom && merge.left === merge.right ? [] : [mergeTag(merge, top, bottom)];
   });
-  map.edits.insert.forEach(({ pattern }, index) => {
+  map.edits.insert.forEach(({ pattern, joinColumns }, index) => {
     const row = map.inserted[index] ?? 0;
     for (const merge of merges) {
-      if (merge.top === pattern && merge.bottom === pattern) tags.push(mergeTag(merge, row, row));
+      const joined = [...(joinColumns ?? [])].some(
+        (col) => merge.left <= col && col <= merge.right);
+      if (merge.repeat && merge.top === pattern && !joined) tags.push(mergeTag(merge, row, row));
     }
   });
-  return xml.replace(/<mergeCells\b[^>]*>[\s\S]*?<\/mergeCells>/, () =>
-    tags.length === 0 ? '' : `<mergeCells count="${tags.length}">${tags.join('')}</mergeCells>`);
+  const block = tags.length === 0
+    ? '' : `<mergeCells count="${tags.length}">${tags.join('')}</mergeCells>`;
+  const present = /<mergeCells\b[^>]*>[\s\S]*?<\/mergeCells>/;
+  if (present.test(xml)) return xml.replace(present, () => block);
+  return block === '' ? xml : insertMergeBlock(xml, block);
+}
+
+/** Блок объединений встаёт после последнего из элементов, которые по схеме стоят раньше. */
+function insertMergeBlock(tail: string, block: string): string {
+  let at = 0;
+  for (const name of BEFORE_MERGE) {
+    const found = new RegExp(`<${name}\\b[^>]*/>|<${name}\\b[\\s\\S]*?</${name}>`).exec(tail);
+    if (found !== null) at = Math.max(at, found.index + found[0].length);
+  }
+  return `${tail.slice(0, at)}${block}${tail.slice(at)}`;
+}
+
+/** Ячейка только со стилем: содержимое ушло в главную ячейку объединения. */
+function blank(cell: string): string {
+  const open = /^<c\b[^>]*?(?=\/?>)/.exec(cell)?.[0] ?? '';
+  return `${open.replace(/\st="[^"]*"/, '')}/>`;
+}
+
+const hasContent = (cell: string): boolean => /<(?:v|f|is)\b/.test(cell);
+
+/**
+ * Верх объединения стал другой строкой (верхняя удалена или строки вставлены над ней): подпись и
+ * стиль главной ячейки переезжают туда.
+ */
+function carryMasters(
+  rows: ReadonlyMap<number, Row>,
+  next: Map<number, Row>,
+  merges: readonly Merge[],
+  context: CellContext,
+): void {
+  const { map } = context;
+  for (const { top, left, now, joined } of merges) {
+    if (now === null) continue;
+    const [high, low] = now;
+    const cell = rows.get(top)?.cells.get(left);
+    const old = map.moved(top);
+    if (cell !== undefined && old !== high) {
+      const row = next.get(high) ?? { attrs: ` r="${high}"`, cells: new Map<number, string>() };
+      const present = row.cells.get(left);
+      if (hasContent(cell) || present === undefined || !hasContent(present)) {
+        row.cells.set(left, moveCell(cell, high, context));
+      }
+      next.set(high, row);
+      const source = old === undefined ? undefined : next.get(old)?.cells;
+      const stale = source?.get(left);
+      if (stale !== undefined) source?.set(left, blank(stale));
+    }
+    if (joined !== true) continue;
+    // Значения новых строк внутри объединения Excel не покажет: не храним
+    for (const number of map.inserted) {
+      const cells = next.get(number)?.cells;
+      const inner = cells?.get(left);
+      if (number > high && number <= low && inner !== undefined) cells?.set(left, blank(inner));
+    }
+  }
 }
 
 const writeRows = (rows: ReadonlyMap<number, Row>): string =>
@@ -403,14 +504,16 @@ function moveAttached(
 }
 
 /** Диаграммы, оставшиеся в книге: их ряды ссылаются на строки. */
-function moveCharts(book: BookParts, map: RowMap, sheet: string): void {
+function moveCharts(book: BookParts, map: RowMap, sheet: string, names: LostNames): void {
   const visit = moving(map, { sheet, own: false });
   for (const part of book.names()) {
     if (!/^xl\/charts\/chart[^/]*\.xml$/.test(part)) continue;
     const xml = book.text(part).replace(
       /(<(?:\w+:)?f>)([^<]*)</g,
       (_all, open: string, inner: string) => {
-        const next = dropDead(mapReferences(decodeXml(inner), visit));
+        const next = names.used(decodeXml(inner), sheet)
+          ? null
+          : dropDead(mapReferences(decodeXml(inner), visit));
         if (next === null) throw refuse('Диаграмма построена на удаляемых строках.');
         return `${open}${escapeXml(next)}<`;
       },
@@ -427,13 +530,16 @@ function moveOtherSheets(book: BookParts, sheet: string, context: SharedContext)
   for (const [name, part] of book.sheetParts) {
     if (name === sheet) continue;
     let xml = book.text(part);
-    if (xml.includes('t="shared"') && mentions(xml, sheet)) xml = expandShared(xml);
+    const unnamed = context.names.tags.size > 0;
+    if (xml.includes('t="shared"') && (unnamed || mentions(xml, sheet))) xml = expandShared(xml);
     const place = { sheet, own: false };
     xml = xml.replace(CELL, (cell, attrs: string, inner?: string) =>
       inner === undefined || !inner.includes('<f')
         ? cell
         : moveCell(cell, colOf(attrs).row, { ...context, touched: new Set(), place, name }));
-    book.setText(part, otherSheetParts(map, xml, sheet));
+    const report = (address: string): void => void context.frozen.push({ sheet: name, address });
+    const lost = { names: context.names, on: name, report };
+    book.setText(part, otherSheetParts(map, xml, sheet, lost));
   }
 }
 
@@ -460,18 +566,12 @@ export function editSheetRows(book: BookParts, sheet: string, edits: RowEdits): 
   const source = expandShared(book.text(part));
   const rows = readRows(source);
   const merges = readMerges(source, map);
+  joinMerges(merges, map);
   const place: Place = { sheet, own: true };
   const frozen: RowEditResult['frozen'] = [];
-  const context: CellContext = { map, place, touched: new Set(), frozen, name: sheet };
+  const names = lostNames(map, book.text(WORKBOOK), sheet, [...book.sheetParts.keys()]);
+  const context: CellContext = { map, place, touched: new Set(), frozen, name: sheet, names };
 
-  // Удалена верхняя строка объединения: содержимое переезжает в новую верхнюю
-  const carried = new Map<string, string>();
-  for (const { top, left, now } of merges) {
-    const cell = rows.get(top)?.cells.get(left);
-    if (now !== null && map.isRemoved(top) && cell !== undefined) {
-      carried.set(cellKey(now[0], left), cell);
-    }
-  }
   const next = new Map<number, Row>();
   for (const [number, { attrs, cells }] of rows) {
     const moved = map.moved(number);
@@ -483,31 +583,23 @@ export function editSheetRows(book: BookParts, sheet: string, edits: RowEdits): 
     const number = map.inserted[index] ?? 0;
     next.set(number, insertedRow(insert, number, rows.get(insert.pattern), context));
   });
-  for (const [key, cell] of carried) {
-    const [number = 0, col = 0] = key.split(':').map(Number);
-    const row = next.get(number) ?? { attrs: ` r="${number}"`, cells: new Map<number, string>() };
-    const inserted = map.inserted.indexOf(number);
-    if (edits.insert[inserted]?.values.has(col) !== true) {
-      row.cells.set(col, moveCell(cell, number, context));
-    }
-    next.set(number, row);
-  }
+  carryMasters(rows, next, merges, context);
   refresh(next, sheet, context.touched);
 
   const [head = '', tail = ''] = source.split(SHEET_DATA);
-  const body = `${ownSheetParts(map, head, sheet)}${writeRows(next)}` +
-    ownSheetParts(map, writeMerges(tail, merges, map), sheet);
+  const report = (address: string): void => void frozen.push({ sheet, address });
+  const body = `${ownSheetParts(map, head, sheet, names, report)}${writeRows(next)}` +
+    ownSheetParts(map, writeMerges(tail, merges, map), sheet, names, report);
   book.setText(part, body);
 
   const tags = (all: ReadonlyMap<number, Row>): Map<number, string> =>
     new Map([...all].map(([number, { attrs }]) => [number, attrs]));
-  const sections: Section[] = merges;
   const pictures = moveAttached(book, part, sheet, {
-    map, merges: sections, before: gridOf(source, tags(rows)), after: gridOf(body, tags(next)),
+    map, merges, before: gridOf(source, tags(rows)), after: gridOf(body, tags(next)),
   });
   moveOtherSheets(book, sheet, context);
-  book.setText(WORKBOOK, definedNames(map, book.text(WORKBOOK), sheet));
-  moveCharts(book, map, sheet);
+  book.setText(WORKBOOK, definedNames(map, book.text(WORKBOOK), sheet, names));
+  moveCharts(book, map, sheet, names);
 
   const moved = new Map<number, number>();
   const last = Math.max(0, ...rows.keys(), ...edits.remove);

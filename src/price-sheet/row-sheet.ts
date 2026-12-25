@@ -58,10 +58,90 @@ function mapList(map: RowMap, list: string): string | null {
 const topOf = (list: string): number =>
   list.split(/\s+/).reduce((min, area) => Math.min(min, rowsOf(area)?.[0] ?? min), MAX_ROW);
 
-/** Формулы правил и списков: `null` - какая-то ссылается только на удалённое. */
-function mapRuleFormulas(block: string, visit: Visit): string | null {
+/** Имена книги, от которых ничего не останется: формулы с ними нельзя оставить. */
+export interface LostNames {
+  /** Есть ли в формуле листа `sheet` такое имя. */
+  used: (formula: string, sheet: string) => boolean;
+  /** Открывающие теги удаляемых имён. */
+  tags: ReadonlySet<string>;
+}
+
+/** Правило, убранное из-за пропавшего имени: его называют в ответе. */
+export type Report = (area: string) => void;
+
+const DEFINED_NAME = /(<definedName\b[^>]*(?<!\/)>)([^<]*)<\/definedName>/g;
+
+/** Есть ли в формуле имя: не часть другого слова, не функция и не текст в кавычках. */
+function mentionsName(formula: string, name: string): RegExpMatchArray | null {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const qualifier = `(?:(?:'((?:[^']|'')+)'|([\\p{L}\\p{N}_.]+))!)?`;
+  const word = `(?<![\\p{L}\\p{N}_.])${escaped}(?![\\p{L}\\p{N}_.(!'])`;
+  const pattern = new RegExp(`${qualifier}${word}`, 'iu');
+  return pattern.exec(formula.replace(/"(?:[^"]|"")*"/g, '""'));
+}
+
+/**
+ * Найти имена, от которых правка ничего не оставит, - и имена, построенные на них. Имя с
+ * `localSheetId` действует на своём листе и закрывает там одноимённое общее.
+ */
+export function lostNames(
+  map: RowMap,
+  xml: string,
+  sheet: string,
+  sheets: readonly string[],
+): LostNames {
+  const visit = moving(map, { sheet, own: false });
+  const names = [...xml.matchAll(DEFINED_NAME)].map(([, tag = '', inner = '']) => {
+    const local = attribute(tag, 'localSheetId');
+    const { text, dead } = mapReferences(decodeXml(inner), visit);
+    const areas = text.split(/,(?=(?:[^']*'[^']*')*[^']*$)/);
+    return {
+      tag,
+      name: attribute(tag, 'name') ?? '',
+      scope: local === undefined ? undefined : sheets[Number(local)],
+      formula: decodeXml(inner),
+      lost: dead > 0 && areas.every((area) => area.includes('\u0000')),
+    };
+  });
+  const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+  const used = (formula: string, on: string): boolean =>
+    names.some((item) => {
+      if (!item.lost) return false;
+      const found = mentionsName(formula, item.name);
+      if (found === null) return false;
+      const target = found[1]?.replaceAll("''", "'") ?? found[2] ?? on;
+      if (item.scope !== undefined) return same(item.scope, target);
+      return !names.some((other) =>
+        other.scope !== undefined && same(other.name, item.name) && same(other.scope, target));
+    });
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const item of names) {
+      if (item.lost || !used(item.formula, item.scope ?? '')) continue;
+      item.lost = true;
+      grew = true;
+    }
+  }
+  return { used, tags: new Set(names.filter(({ lost }) => lost).map(({ tag }) => tag)) };
+}
+
+/** Как переносить формулы правил одного листа. */
+interface Rules {
+  visit: Visit;
+  /** Формула с пропавшим именем. */
+  named: (formula: string) => boolean;
+  report: () => void;
+}
+
+/** Формулы правил и списков: `null` - ссылается на удалённое или на пропавшее имя. */
+function mapRuleFormulas(block: string, { visit, named, report }: Rules): string | null {
   let lost = false;
   const out = block.replace(FORMULA_TAG, (_all, open: string, _name: string, inner: string) => {
+    if (named(decodeXml(inner))) {
+      lost = true;
+      report();
+      return open;
+    }
     const next = dropDead(mapReferences(decodeXml(inner), visit));
     lost ||= next === null;
     return `${open}${escapeXml(next ?? '')}`;
@@ -69,8 +149,21 @@ function mapRuleFormulas(block: string, visit: Visit): string | null {
   return lost ? null : out;
 }
 
+interface Lost {
+  names: LostNames;
+  /** Лист, на котором стоят правила. */
+  on: string;
+  report: Report;
+}
+
+const rules = (visit: Visit, { names, on, report }: Lost, area: string): Rules => ({
+  visit,
+  named: (formula) => names.used(formula, on),
+  report: () => report(area),
+});
+
 /** Правило оформления или проверка на правленом листе: адрес и формулы вместе. */
-function ruleBlock(map: RowMap, block: string, place: Place): string {
+function ruleBlock(map: RowMap, block: string, place: Place, lost: Lost): string {
   const found = /\ssqref="([^"]*)"|<xm:sqref>([^<]*)</.exec(block);
   const old = found?.[1] ?? found?.[2];
   if (old === undefined) return block;
@@ -85,13 +178,14 @@ function ruleBlock(map: RowMap, block: string, place: Place): string {
   const moved = block
     .replace(/(\ssqref=")[^"]*"/, (_all, head: string) => `${head}${next}"`)
     .replace(/(<xm:sqref>)[^<]*/, (_all, head: string) => `${head}${next}`);
-  return mapRuleFormulas(moved, own) ?? '';
+  return mapRuleFormulas(moved, rules(own, lost, next)) ?? '';
 }
 
 /** Спарклайн: данные `xm:f` и ячейка `xm:sqref`. */
-function sparklines(map: RowMap, xml: string, place: Place): string {
+function sparklines(map: RowMap, xml: string, place: Place, lost: Lost): string {
   return xml.replace(/<x14:sparkline>[\s\S]*?<\/x14:sparkline>/g, (block) => {
-    const moved = mapRuleFormulas(block, moving(map, place));
+    const area = /<xm:sqref>([^<]*)</.exec(block)?.[1] ?? '';
+    const moved = mapRuleFormulas(block, rules(moving(map, place), lost, area));
     const cell = /<xm:sqref>([^<]*)</.exec(block)?.[1];
     if (!place.own || cell === undefined || moved === null) return moved ?? '';
     const next = mapList(map, cell);
@@ -170,13 +264,20 @@ function view(map: RowMap, xml: string): string {
 }
 
 /** Всё на правленом листе вне `sheetData`, кроме объединений. */
-export function ownSheetParts(map: RowMap, xml: string, sheet: string): string {
+export function ownSheetParts(
+  map: RowMap,
+  xml: string,
+  sheet: string,
+  names: LostNames,
+  report: Report,
+): string {
   const place: Place = { sheet, own: true };
+  const lost: Lost = { names, on: sheet, report };
   let out = view(map, xml);
   for (const pattern of SQREF_BLOCKS) {
-    out = out.replace(pattern, (block) => ruleBlock(map, block, place));
+    out = out.replace(pattern, (block) => ruleBlock(map, block, place, lost));
   }
-  out = sparklines(map, out, place)
+  out = sparklines(map, out, place, lost)
     .replace(/<rowBreaks\b[\s\S]*?<\/rowBreaks>/g, (block) => rowBreaks(map, block))
     .replace(
       /<(hyperlink|autoFilter|sortState|sortCondition|dimension|dataRef)\b[^>]*>/g,
@@ -199,21 +300,32 @@ export function ownSheetParts(map: RowMap, xml: string, sheet: string): string {
 }
 
 /** Ссылки на правленый лист в другом листе (кроме ячеек). */
-export function otherSheetParts(map: RowMap, xml: string, sheet: string): string {
+export function otherSheetParts(
+  map: RowMap,
+  xml: string,
+  sheet: string,
+  lost: Lost,
+): string {
   const place: Place = { sheet, own: false };
   let out = xml;
   for (const pattern of SQREF_BLOCKS.slice(0, 2)) {
-    out = out.replace(pattern, (block) => mapRuleFormulas(block, moving(map, place)) ?? '');
+    out = out.replace(pattern, (block) => {
+      const area = /\ssqref="([^"]*)"|<xm:sqref>([^<]*)</.exec(block);
+      return mapRuleFormulas(
+        block, rules(moving(map, place), lost, area?.[1] ?? area?.[2] ?? ''),
+      ) ?? '';
+    });
   }
-  return tidy(locations(map, sparklines(map, out, place), place));
+  return tidy(locations(map, sparklines(map, out, place, lost), place));
 }
 
 /** Имена книги: имя, от которого ничего не осталось, удаляется. */
-export function definedNames(map: RowMap, xml: string, sheet: string): string {
+export function definedNames(map: RowMap, xml: string, sheet: string, lost: LostNames): string {
   const visit = moving(map, { sheet, own: false });
   const out = xml.replace(
     /<definedName\b[^>]*(?<!\/)>([^<]*)<\/definedName>/g,
     (tag, inner: string) => {
+      if (lost.tags.has(/^<[^>]*>/.exec(tag)?.[0] ?? '')) return '';
       const { text, dead } = mapReferences(decodeXml(inner), visit);
       let next = text;
       if (dead > 0) {
