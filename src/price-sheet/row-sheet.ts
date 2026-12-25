@@ -1,0 +1,262 @@
+import { columnName, escapeXml } from '../adapters/xlsx-core';
+import { copying, dropDead, mapReferences, moving, type Place, type Visit } from './row-formula';
+import { MAX_ROW, type RowMap } from './row-map';
+import { attribute, decodeXml } from './row-xml';
+
+/** Адреса вне `sheetData` и в прочих частях пакета при удалении и вставке строк. */
+
+const FORMULA_TAG = /(<(formula|formula1|formula2|xm:f)>)([^<]*)(?=<\/)/g;
+const ADDRESS_ROW = /(\$?[A-Z]{0,3}\$?)(\d+)/g;
+/** Блоки, адрес которых - `sqref`: пропал весь адрес - пропадает и блок. */
+const SQREF_BLOCKS = [
+  'conditionalFormatting', 'dataValidation', 'ignoredError', 'protectedRange',
+].map((name) =>
+  new RegExp(`<((?:x14:)?)${name}\\b[^>]*?(?:/>|>[\\s\\S]*?</\\1${name}>)`, 'g'));
+/** Пустые контейнеры убираются: пустой список Excel не читает. Порядок - изнутри наружу. */
+const CONTAINERS = [
+  'dataValidations', 'x14:dataValidations', 'ignoredErrors', 'protectedRanges', 'hyperlinks',
+  'mergeCells', 'x14:conditionalFormattings', 'x14:sparklines', 'x14:sparklineGroup',
+  'x14:sparklineGroups', 'ext', 'extLst', 'rowBreaks',
+];
+
+/** Закрепление без строк: закреплённые слева столбцы остаются. */
+export function columnsOnlyPane(tag: string): string {
+  const split = attribute(tag, 'xSplit');
+  if (split === undefined || Number(split) === 0) return '';
+  const first = columnName(Number(split));
+  return `<pane xSplit="${split}" topLeftCell="${first}1" activePane="topRight" state="frozen"/>`;
+}
+
+/** Строки адреса «A1» или «A1:B5»; у столбцов целиком строк нет. */
+export function rowsOf(address: string): [number, number] | undefined {
+  const rows = [...address.matchAll(ADDRESS_ROW)].map((match) => Number(match[2]));
+  return rows.length === 0 ? undefined : [Math.min(...rows), Math.max(...rows)];
+}
+
+/** Один адрес атрибута; `null` - от него ничего не осталось. */
+export function mapArea(map: RowMap, address: string): string | null {
+  const rows = rowsOf(address);
+  if (rows === undefined) return address;
+  const range = map.range(rows[0], rows[1], 'range');
+  if (range === null) return null;
+  const [low, high] = range;
+  const single = !address.includes(':');
+  let index = 0;
+  const mapped = address.replace(ADDRESS_ROW, (_all, head: string) => {
+    index += 1;
+    return `${head}${index === 1 ? low : high}`;
+  });
+  return single && high > low ? `${mapped}:${mapped.replace(String(low), String(high))}` : mapped;
+}
+
+/** Список адресов через пробел. */
+function mapList(map: RowMap, list: string): string | null {
+  const areas = list.split(/\s+/).flatMap((area) => mapArea(map, area) ?? []);
+  return areas.length === 0 ? null : areas.join(' ');
+}
+
+const topOf = (list: string): number =>
+  list.split(/\s+/).reduce((min, area) => Math.min(min, rowsOf(area)?.[0] ?? min), MAX_ROW);
+
+/** Формулы правил и списков: `null` - какая-то ссылается только на удалённое. */
+function mapRuleFormulas(block: string, visit: Visit): string | null {
+  let lost = false;
+  const out = block.replace(FORMULA_TAG, (_all, open: string, _name: string, inner: string) => {
+    const next = dropDead(mapReferences(decodeXml(inner), visit));
+    lost ||= next === null;
+    return `${open}${escapeXml(next ?? '')}`;
+  });
+  return lost ? null : out;
+}
+
+/** Правило оформления или проверка на правленом листе: адрес и формулы вместе. */
+function ruleBlock(map: RowMap, block: string, place: Place): string {
+  const found = /\ssqref="([^"]*)"|<xm:sqref>([^<]*)</.exec(block);
+  const old = found?.[1] ?? found?.[2];
+  if (old === undefined) return block;
+  const next = mapList(map, old);
+  if (next === null) return '';
+  // Относительные ссылки правила считаются от верхней левой ячейки его области
+  const visit = copying(topOf(next) - topOf(old), 0, { map, place });
+  const own: Visit = (reference) =>
+    reference.sheet !== undefined && reference.sheet.toLowerCase() !== place.sheet.toLowerCase()
+      ? undefined
+      : visit(reference);
+  const moved = block
+    .replace(/(\ssqref=")[^"]*"/, (_all, head: string) => `${head}${next}"`)
+    .replace(/(<xm:sqref>)[^<]*/, (_all, head: string) => `${head}${next}`);
+  return mapRuleFormulas(moved, own) ?? '';
+}
+
+/** Спарклайн: данные `xm:f` и ячейка `xm:sqref`. */
+function sparklines(map: RowMap, xml: string, place: Place): string {
+  return xml.replace(/<x14:sparkline>[\s\S]*?<\/x14:sparkline>/g, (block) => {
+    const moved = mapRuleFormulas(block, moving(map, place));
+    const cell = /<xm:sqref>([^<]*)</.exec(block)?.[1];
+    if (!place.own || cell === undefined || moved === null) return moved ?? '';
+    const next = mapList(map, cell);
+    return next === null ? '' : moved.replace(/(<xm:sqref>)[^<]*/, `$1${next}`);
+  });
+}
+
+/** Цель ссылки внутри книги («Лист1!A5», «Лист1!R5C1»): удалённая строка - следующая за ней. */
+function mapLocation(map: RowMap, target: string, { sheet, own }: Place): string {
+  const bang = target.lastIndexOf('!');
+  const name = target.slice(0, Math.max(0, bang)).replace(/^'|'$/g, '').replaceAll("''", "'");
+  if (bang < 0 ? !own : name.toLowerCase() !== sheet.toLowerCase()) return target;
+  const address = target.slice(bang + 1);
+  const next = (row: string): number => Math.max(1, map.from(Number(row)));
+  const absolute = /^R(\d+)C(\d+)$/.exec(address);
+  if (absolute !== null) {
+    return `${target.slice(0, bang + 1)}R${next(absolute[1] ?? '1')}C${absolute[2]}`;
+  }
+  if (!/^\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?$/.test(address)) return target;
+  const moved = address.replace(ADDRESS_ROW, (_all, head: string, row: string) =>
+    `${head}${next(row)}`);
+  return `${target.slice(0, bang + 1)}${moved}`;
+}
+
+const locations = (map: RowMap, xml: string, place: Place): string =>
+  xml.replace(/(<hyperlink\b[^>]*?\slocation=")([^"]*)"/g, (_all, head: string, target: string) =>
+    `${head}${escapeXml(mapLocation(map, decodeXml(target), place))}"`);
+
+/** Убрать опустевшие контейнеры и поправить их `count`. */
+function tidy(xml: string): string {
+  let out = xml;
+  for (const name of CONTAINERS) {
+    out = out.replace(new RegExp(`<${name}\\b[^>]*(?<!/)>\\s*</${name}>`, 'g'), '');
+  }
+  for (const [container, item] of [
+    ['dataValidations', 'dataValidation'], ['x14:dataValidations', 'x14:dataValidation'],
+    ['rowBreaks', 'brk'], ['mergeCells', 'mergeCell'],
+  ] as const) {
+    out = out.replace(new RegExp(`<${container}\\b[\\s\\S]*?</${container}>`, 'g'), (block) => {
+      const count = [...block.matchAll(new RegExp(`<${item}\\b`, 'g'))].length;
+      return block
+        .replace(/(\scount=")\d+"/, `$1${count}"`)
+        .replace(/(\smanualBreakCount=")\d+"/, `$1${count}"`);
+    });
+  }
+  return out;
+}
+
+function rowBreaks(map: RowMap, block: string): string {
+  const seen = new Set<number>();
+  return block.replace(/<brk\b[^>]*?(?:\/>|>\s*<\/brk>)/g, (tag) => {
+    const next = map.slot(Number(attribute(tag, 'id')));
+    if (next < 1 || seen.has(next)) return '';
+    seen.add(next);
+    return tag.replace(/(\sid=")\d+"/, `$1${next}"`);
+  });
+}
+
+/** Вид листа: закрепление, выделение и первая видимая ячейка. */
+function view(map: RowMap, xml: string): string {
+  const clamp = (list: string): string =>
+    list.replace(ADDRESS_ROW, (_all, head: string, row: string) =>
+      `${head}${Math.max(1, map.from(Number(row)))}`);
+  return xml
+    .replace(/<pane\b[^>]*\/>/g, (tag) => {
+      const split = attribute(tag, 'ySplit');
+      if (split === undefined || !(attribute(tag, 'state') ?? '').startsWith('frozen')) return tag;
+      const next = map.slot(Number(split));
+      return next > 0 ? tag.replace(/(\sySplit=")[^"]*"/, `$1${next}"`) : columnsOnlyPane(tag);
+    })
+    .replace(/<(?:sheetView|pane|selection)\b[^>]*>/g, (tag) =>
+      tag.replace(
+        /(\s(?:topLeftCell|activeCell|sqref)=")([^"]*)"/g,
+        (_all, head: string, list: string) => `${head}${clamp(list)}"`,
+      ));
+}
+
+/** Всё на правленом листе вне `sheetData`, кроме объединений. */
+export function ownSheetParts(map: RowMap, xml: string, sheet: string): string {
+  const place: Place = { sheet, own: true };
+  let out = view(map, xml);
+  for (const pattern of SQREF_BLOCKS) {
+    out = out.replace(pattern, (block) => ruleBlock(map, block, place));
+  }
+  out = sparklines(map, out, place)
+    .replace(/<rowBreaks\b[\s\S]*?<\/rowBreaks>/g, (block) => rowBreaks(map, block))
+    .replace(
+      /<(hyperlink|autoFilter|sortState|sortCondition|dimension|dataRef)\b[^>]*>/g,
+      (tag, name: string) => {
+        const ref = attribute(tag, 'ref');
+        if (ref === undefined) return tag;
+        // Ссылка одной ячейки на новые строки не расползается
+        const rows = rowsOf(ref);
+        const single = name === 'hyperlink' && !ref.includes(':') && rows !== undefined;
+        const next = single
+          ? map.moved(rows[0]) === undefined
+            ? null
+            : ref.replace(/\d+$/, String(map.moved(rows[0])))
+          : mapArea(map, ref);
+        if (next !== null) return tag.replace(/(\sref=")[^"]*"/, `$1${next}"`);
+        return tag.endsWith('/>') ? '' : tag;
+      },
+    );
+  return tidy(locations(map, out, place));
+}
+
+/** Ссылки на правленый лист в другом листе (кроме ячеек). */
+export function otherSheetParts(map: RowMap, xml: string, sheet: string): string {
+  const place: Place = { sheet, own: false };
+  let out = xml;
+  for (const pattern of SQREF_BLOCKS.slice(0, 2)) {
+    out = out.replace(pattern, (block) => mapRuleFormulas(block, moving(map, place)) ?? '');
+  }
+  return tidy(locations(map, sparklines(map, out, place), place));
+}
+
+/** Имена книги: имя, от которого ничего не осталось, удаляется. */
+export function definedNames(map: RowMap, xml: string, sheet: string): string {
+  const visit = moving(map, { sheet, own: false });
+  const out = xml.replace(
+    /<definedName\b[^>]*(?<!\/)>([^<]*)<\/definedName>/g,
+    (tag, inner: string) => {
+      const { text, dead } = mapReferences(decodeXml(inner), visit);
+      let next = text;
+      if (dead > 0) {
+        const areas = text.split(/,(?=(?:[^']*'[^']*')*[^']*$)/);
+        next = areas.filter((area) => !area.includes('\u0000')).join(',');
+      }
+      return next === '' ? '' : tag.replace(/>[^<]*</, () => `>${escapeXml(next)}<`);
+    },
+  );
+  return out.replace(/<definedNames>\s*<\/definedNames>/, '');
+}
+
+/** Примечания: удалённые строки - без примечаний, остальные переезжают. */
+export function comments(map: RowMap, xml: string): string {
+  return xml.replace(
+    /<comment\b[^>]*?\sref="([A-Z]+)(\d+)"[^>]*?(?:\/>|>[\s\S]*?<\/comment>)/g,
+    (block, letters: string, row: string) => {
+      const next = map.moved(Number(row));
+      return next === undefined
+        ? ''
+        : block.replace(`ref="${letters}${row}"`, `ref="${letters}${next}"`);
+    },
+  );
+}
+
+/** Рамки примечаний в старом рисунке. */
+export function notes(map: RowMap, xml: string): string {
+  return xml.replace(/<v:shape\b[\s\S]*?<\/v:shape>|<x:ClientData\b[\s\S]*?<\/x:ClientData>/g,
+    (shape) => {
+      const found = /<x:Row>\s*(\d+)/.exec(shape)?.[1];
+      if (found === undefined) return shape;
+      const next = map.moved(Number(found) + 1);
+      if (next === undefined) return '';
+      const by = next - 1 - Number(found);
+      return shape
+        .replace(/(<x:Row>\s*)\d+/, `$1${next - 1}`)
+        .replace(/(<x:Anchor>)([^<]*)/, (_all, open: string, value: string) => {
+          // Левый столбец, отступ, верхняя строка, отступ, правый столбец, отступ, нижняя строка
+          const cells = value.split(',').map((item) => item.trim());
+          for (const index of [2, 6]) {
+            cells[index] = String(Math.max(0, Number(cells[index] ?? 0) + by));
+          }
+          return `${open}${cells.join(', ')}`;
+        });
+    });
+}

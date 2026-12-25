@@ -2,6 +2,15 @@ import { DomainError } from '@business-ai/core';
 import { columnName, escapeXml } from '../adapters/xlsx-core';
 import { zipParts } from '../adapters/zip-parts';
 import { readPackageParts } from '../template-blank-tags';
+import { editSheetRows, expandShared, type BookParts } from './row-edit';
+import type { RowEditResult, RowEdits } from './row-map';
+import { columnsOnlyPane } from './row-sheet';
+import {
+  CELL, ROW, SHEET_DATA, attribute, columnNumber, decodeXml, relsOf, resolveTarget,
+} from './row-xml';
+
+export type { RowEditResult, RowEdits, RowInsert } from './row-map';
+export { columnNumber };
 
 /**
  * Правка xlsx на месте (жалоба 21.12): меняются только названные ячейки и, если нужна шапка,
@@ -17,12 +26,7 @@ const STYLES = 'xl/styles.xml';
 const CONTENT_TYPES = '[Content_Types].xml';
 const CALC_CHAIN = 'xl/calcChain.xml';
 const MAX_ROW = 1_048_576;
-const LETTERS = 26;
-const CODE_BEFORE_A = 64;
 
-const ROW = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
-const CELL = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
-const SHEET_DATA = /<sheetData\s*\/>|<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/;
 /** Части листа, привязку которых к строкам код не сдвигает. */
 const UNSHIFTABLE = /<(?:legacyDrawingHF|tableParts|oleObjects|controls)\b/;
 /** Ссылка в формуле: книга, лист и адрес ячейки, области или строк. */
@@ -41,14 +45,6 @@ export interface SheetCell {
   value: string | number | null;
   style: string | undefined;
   formula: boolean;
-}
-
-/** Закрепление без строк: закреплённые слева столбцы остаются, высокая шапка им не мешает. */
-function columnsOnlyPane(tag: string): string {
-  const split = attribute(tag, 'xSplit');
-  if (split === undefined || Number(split) === 0) return '';
-  const first = columnLetters(Number(split) + 1);
-  return `<pane xSplit="${split}" topLeftCell="${first}1" activePane="topRight" state="frozen"/>`;
 }
 
 /** Объединённая область (границы включительно, с 1). */
@@ -70,31 +66,8 @@ export interface CellWrite {
 
 const refuse = (message: string): DomainError => new DomainError('invalid_input', message);
 
-/** Номер столбца по буквам: A - 1. */
-export function columnNumber(letters: string): number {
-  let number = 0;
-  for (const letter of letters) number = number * LETTERS + letter.charCodeAt(0) - CODE_BEFORE_A;
-  return number;
-}
-
 /** Буквы столбца по номеру с 1. */
 export const columnLetters = (column: number): string => columnName(column - 1);
-
-function decodeXml(text: string): string {
-  return text
-    .replace(/&#x([0-9a-f]+);/gi, (_all, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_all, code: string) => String.fromCodePoint(Number(code)))
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&apos;', "'")
-    .replaceAll('&amp;', '&');
-}
-
-function attribute(tag: string, name: string): string | undefined {
-  const found = new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(tag)?.[1];
-  return found === undefined ? undefined : decodeXml(found);
-}
 
 /** Текст строки xlsx: все `<t>`, кроме подсказок произношения. */
 function textOf(xml: string): string {
@@ -136,19 +109,6 @@ export function shiftFormula(formula: string, sheet: string, own: boolean, by: n
 
 const shiftXmlFormula = (xml: string, sheet: string, own: boolean, by: number): string =>
   escapeXml(shiftFormula(decodeXml(xml), sheet, own, by));
-
-/** Путь части по ссылке из `_rels` части `from`. */
-function resolveTarget(from: string, target: string): string {
-  if (target.startsWith('/')) return target.slice(1);
-  const path = from.split('/').slice(0, -1);
-  for (const piece of target.split('/')) {
-    if (piece === '..') path.pop();
-    else if (piece !== '.') path.push(piece);
-  }
-  return path.join('/');
-}
-
-const relsOf = (part: string): string => part.replace(/([^/]+)$/, '_rels/$1.rels');
 
 /** Открытая книга: части пакета в памяти, изменённые части пересобираются при `save`. */
 export class PriceWorkbook {
@@ -329,6 +289,49 @@ export class PriceWorkbook {
     this.shiftReferences(sheet, by);
     this.growDimension(sheet, [{ row: 1, col: left, value: '' }]);
     return { freezeRemoved };
+  }
+
+  /**
+   * Удалить и вставить строки листа (все номера - по листу до правки). Всё привязанное к строкам
+   * переезжает вместе с ними; при отказе книга не меняется.
+   */
+  editRows(sheet: string, edits: RowEdits): RowEditResult {
+    const parts = new Map(this.parts);
+    const texts = new Map(this.texts);
+    const book: BookParts = {
+      sheetParts: this.sheetParts,
+      names: () => [...this.parts.keys()],
+      text: (part) => this.text(part),
+      setText: (part, text) => void this.texts.set(part, text),
+      remove: (part) => {
+        this.parts.delete(part);
+        this.texts.delete(part);
+      },
+      relations: (part) => this.relations(part),
+    };
+    try {
+      const result = editSheetRows(book, sheet, edits);
+      this.recalculateOnOpen();
+      return result;
+    } catch (error) {
+      for (const [target, saved] of [[this.parts, parts], [this.texts, texts]] as const) {
+        target.clear();
+        // Порядок частей в архиве сохраняется
+        for (const [key, value] of saved) (target as Map<string, unknown>).set(key, value);
+      }
+      throw error;
+    }
+  }
+
+  /** Текст формулы ячейки без `=`; общая формула развёрнута. */
+  formulaOf(sheet: string, row: number, col: number): string | undefined {
+    const address = `${columnLetters(col)}${row}`;
+    const cell = new RegExp(`<c\\b[^>]*?\\sr="${address}"[^>]*?(?:/>|>([\\s\\S]*?)</c>)`);
+    const xml = this.sheetXml(sheet);
+    let inner = cell.exec(xml)?.[1];
+    if (inner?.includes('t="shared"') === true) inner = cell.exec(expandShared(xml))?.[1];
+    const text = /<f\b[^>]*?(?<!\/)>([\s\S]*?)<\/f>/.exec(inner ?? '')?.[1];
+    return text === undefined ? undefined : decodeXml(text);
   }
 
   /** Собрать файл: неизменённые части - прежние байты. */
