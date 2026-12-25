@@ -183,6 +183,7 @@ const OWNED_ROOT_FILES = [
   'shortlist-place.ts',
   'supplier-site-contacts.ts',
   'contact-values-prompt.ts',
+  'create-file-price-guard.ts',
   // patch-147: маршрут «пополнение базы или заявка» (признаки реплики хода).
   'supplier-discovery-intent.ts',
   'supplier-discovery-state.ts',
