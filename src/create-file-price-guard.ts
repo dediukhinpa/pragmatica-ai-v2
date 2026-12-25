@@ -17,6 +17,9 @@ import { lastTurnFileOf } from './turn-file-buffer';
 
 /** Доля совпавших столбцов и строк, с которой таблица считается повтором прайса. */
 const SAME_SHARE = 0.7;
+/** Доля заполненных и взятых из прайса значений, отличающая новый столбец. */
+const NEW_FILLED_SHARE = 0.5;
+const CENTS = 100;
 /** В прайсе меньше позиций сравнивать не с чем: совпадение было бы случайным. */
 const MIN_POSITIONS = 3;
 /** Столько последних присланных файлов смотрим. */
@@ -76,15 +79,52 @@ function headerRowsOf(rows: readonly string[][]): number {
   return Math.min(1, rows.length);
 }
 
-/** Новая таблица: подписи столбцов и тексты ячеек каждой строки. */
+/** Значение для сравнения: число - до копеек, текст - без регистра и знаков. */
+function keyOf(value: string): string {
+  if (!isNumber(value)) return normalize(value);
+  return String(Math.round(Number(value.replace(/\s/g, '').replace(',', '.')) * CENTS) / CENTS);
+}
+
+/** Новая таблица: подписи столбцов и значения каждой строки. */
 interface Asked {
   columns: string[];
   rows: string[][];
 }
 
+/** Значения строк прайса под названиями и все его значения. */
+function valuesOf(body: readonly string[][], nameCol: number, all: readonly string[][]): {
+  own: Map<string, Set<string>>;
+  any: Set<string>;
+} {
+  const own = new Map<string, Set<string>>();
+  for (const row of body) {
+    const name = keyOf(row[nameCol] ?? '');
+    if (name === '' || isNumber(name)) continue;
+    own.set(name, new Set([...(own.get(name) ?? []), ...row.map(keyOf)]));
+  }
+  return { own, any: new Set(all.flat().map(keyOf)) };
+}
+
+/** Столбец принёс новое: заполнен не меньше чем в половине строк, и значения не из прайса. */
+function isNewColumn(
+  col: number,
+  rows: readonly string[][],
+  { own, any }: ReturnType<typeof valuesOf>,
+): boolean {
+  const filled = rows.filter((row) => (row[col] ?? '') !== '');
+  const taken = filled.filter((row) => {
+    const value = row[col] ?? '';
+    const source = row.map((cell) => own.get(cell)).find((found) => found !== undefined);
+    // Число берётся только из своей строки: совпадение с чужой ценой случайно
+    return source?.has(value) === true || (!isNumber(value) && any.has(value));
+  }).length;
+  const enough = filled.length >= rows.length * NEW_FILLED_SHARE;
+  return enough && taken < filled.length * NEW_FILLED_SHARE;
+}
+
 /**
- * Повтор листа: те же столбцы (лишних нет) и строки - позиции прайса, сколько бы их ни было.
- * Выборку и «оставь только» делает updatePriceSheet, а добавление столбца остаётся createFile.
+ * Повтор листа: строки - позиции прайса, столбцы прайса на месте, и ни один столбец не принёс
+ * новых значений - сколько бы их ни было. Выборку и «оставь только» делает updatePriceSheet.
  */
 function repeats(table: Table, asked: Asked): boolean {
   const header = table.rows.slice(0, table.headerRows);
@@ -101,18 +141,15 @@ function repeats(table: Table, asked: Asked): boolean {
     [...new Set(texts(col))].reduce((total, value) => total + value.length, 0);
   const nameCol = Array.from({ length: width }, (_, col) => col)
     .sort((a, b) => length(b) - length(a))[0] ?? 0;
-  const names = new Set(texts(nameCol).map(normalize).filter((value) => value !== ''));
+  const prices = valuesOf(body, nameCol, table.rows);
   const { columns, rows } = asked;
-  if (names.size < MIN_POSITIONS || rows.length === 0 || columns.length > titles.length) {
-    return false;
-  }
+  if (prices.own.size < MIN_POSITIONS || rows.length === 0) return false;
   const matches = (parts: readonly string[], column: string): boolean =>
     parts.includes(column) || parts.join(' ') === column;
-  const known = columns.filter((column) => titles.some((parts) => matches(parts, column)));
   const covered = titles.filter((parts) => columns.some((column) => matches(parts, column)));
-  const sameRows = rows.filter((row) => row.some((value) => names.has(value))).length;
-  return known.length >= columns.length * SAME_SHARE &&
-    covered.length >= titles.length * SAME_SHARE && sameRows >= rows.length * SAME_SHARE;
+  const sameRows = rows.filter((row) => row.some((value) => prices.own.has(value))).length;
+  return covered.length >= titles.length * SAME_SHARE && sameRows >= rows.length * SAME_SHARE &&
+    !columns.some((_column, col) => isNewColumn(col, rows, prices));
 }
 
 /** Прайс, с которым сравнивать: имя для ответа, путь для updatePriceSheet и его листы. */
@@ -168,7 +205,7 @@ export async function refusePriceRepeat(
   const asked: Asked = {
     columns: input.columns.map(normalize),
     rows: input.rows
-      .map((row) => row.map((value) => normalize(String(value ?? ''))))
+      .map((row) => row.map((value) => keyOf(String(value ?? ''))))
       .filter((row) => row.some((value) => value !== '')),
   };
   let found: Candidate | undefined;

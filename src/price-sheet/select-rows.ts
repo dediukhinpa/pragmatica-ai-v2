@@ -81,6 +81,8 @@ export interface Position {
   name: string;
   /** Подписи разделов, к которым строка относится. */
   sections: string[];
+  /** Строка-заголовок, под которой стоит позиция. */
+  header?: number | undefined;
 }
 
 /** Лист глазами отбора строк. */
@@ -95,8 +97,8 @@ export interface SheetView {
   sectionCols: number[];
   positions: Position[];
   totals: ReadonlySet<number>;
-  /** Заголовки разделов отдельной строкой. */
-  sectionRows: Array<{ row: number; text: string }>;
+  /** Строки с одним текстом: объединённые на столбцы - разделы, остальные неясные. */
+  sectionRows: Array<{ row: number; text: string; vague: boolean }>;
 }
 
 /** Названий в одном списке ответа: число всегда полное. */
@@ -108,12 +110,19 @@ const USUAL_SHARE = 0.5;
 const FORMULA_SHARE = 0.9;
 /** Основа слова короче этого не режется. */
 const MIN_STEM = 3;
-/** Окончания существительных и прилагательных (после замены «ё» на «е»). */
-const ENDINGS: ReadonlySet<string> = new Set((
-  'а я о е ы и у ю ь й ов ев ей ой ий ый ом ем ам ям ах ях ым им ых их ую юю ая яя ое ее ые ие ' +
-  'ью ья ье ьи ею ою ами ями ыми ими ого его ому ему ией ия ию ии ием иям иями иях ьев ьям ' +
-  'ьями ьях'
+/** Окончания существительных (после замены «ё» на «е»); «ье», «ья» и суффиксы - не окончания. */
+const NOUN_ENDINGS: ReadonlySet<string> = new Set((
+  'а я о е ы и у ю ь й ов ев ей ом ем ам ям ах ях ами ями ью ия ию ии ией ием иям иями иях ' +
+  'ьев ьям ьями ьях'
 ).split(' '));
+/** Окончания прилагательных: принимаются, только когда слово запроса само прилагательное. */
+const ADJECTIVE_ENDINGS: ReadonlySet<string> = new Set((
+  'ый ий ой ая яя ое ее ые ие ого его ому ему ым им ом ем ых их ую юю ыми ими ей ою ею'
+).split(' '));
+const ADJECTIVE = /(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|его|ому|ему|ыми|ими|ых|их|ую|юю)$/u;
+const ENDINGS: ReadonlySet<string> = new Set([...NOUN_ENDINGS, ...ADJECTIVE_ENDINGS]);
+/** Формы слова с основой на гласную: «чай», «чая», «чаем». */
+const IOTATED_ENDINGS: ReadonlySet<string> = new Set('й я ю ем и ев ям ями ях'.split(' '));
 const LONGEST_ENDING = 4;
 /** «Чай», «чая», «чаем»: основа из двух букв и гласной дополняется «й». */
 const SHORT_IOTATED = /^([а-я][аеиоуыэюя])(?:й|я|ю|ем|и|ев|ям|ями|ях)$/u;
@@ -222,16 +231,11 @@ export function viewOf(book: PriceWorkbook, sheet: string): SheetView {
   const totals = new Set<number>();
   const sectionRows: SheetView['sectionRows'] = [];
   const positions: Position[] = [];
-  let header = '';
+  let header: { row: number; text: string } | undefined;
   const filled = (row: number): SheetCell[] =>
     [...(grid.byRow.get(row)?.values() ?? [])].filter(({ value }) => value !== null);
-  // Стиль названий у позиций с данными: заголовок раздела отличается от него
-  const styles = new Map<string | undefined, number>();
-  for (const row of below) {
-    const style = grid.byRow.get(row)?.get(nameCol)?.style;
-    if (filled(row).length > 1) styles.set(style, (styles.get(style) ?? 0) + 1);
-  }
-  const nameStyle = [...styles].sort((a, b) => b[1] - a[1])[0]?.[0];
+  // В списке из одного столбца каждая строка - позиция: сравнить не с чем
+  const tabular = below.some((row) => filled(row).length > 1);
   for (const row of below) {
     const cells = filled(row);
     if (cells.length === 0) continue;
@@ -246,21 +250,22 @@ export function viewOf(book: PriceWorkbook, sheet: string): SheetView {
       continue;
     }
     const [only] = cells;
-    const inSection = only !== undefined && sectionCols.includes(only.col);
-    const lone = cells.length === 1 && only !== undefined && typeof only.value === 'string' &&
-      !inSection;
-    const wide = grid.merged.some((item) =>
-      item.top <= row && row <= item.bottom && item.left < item.right && item.left === only?.col);
-    // Одинокое название в своём столбце и в стиле названий - позиция без данных, не заголовок
-    if (lone && (wide || only.col !== nameCol || only.style !== nameStyle)) {
-      header = String(only.value).trim();
-      sectionRows.push({ row, text: header });
+    const covered = sectionCols.some((col) => grid.merged.some((item) =>
+      item.left === col && item.top <= row && row <= item.bottom && item.bottom > item.top));
+    const lone = tabular && cells.length === 1 && only !== undefined &&
+      typeof only.value === 'string' && !sectionCols.includes(only.col) && !covered;
+    if (lone) {
+      // Стиль ничего не решает: без объединения это может быть и раздел, и товар
+      const wide = grid.merged.some((item) => item.top <= row && row <= item.bottom &&
+        item.left < item.right && item.left === only.col);
+      header = { row, text: String(only.value).trim() };
+      sectionRows.push({ ...header, vague: !wide });
       continue;
     }
     if (name === '') continue;
-    const sections = sectionCols.map((col) => valueAt(grid, row, col)).concat(header)
+    const sections = sectionCols.map((col) => valueAt(grid, row, col)).concat(header?.text ?? '')
       .filter((item) => item !== '');
-    positions.push({ row, name, sections });
+    positions.push({ row, name, sections, header: header?.row });
   }
   const codeCols = columnsOfGrid(grid)
     .filter((col) => col !== nameCol && CODE_TITLE.test(titleOf(grid, col)));
@@ -326,14 +331,49 @@ function stemOf(word: string): string {
 /** Как текст отвечает словам запроса: теми же словами, производными от них или никак. */
 export type Likeness = 'exact' | 'derived' | 'none';
 
-/** Одно слово: то же с точностью до окончания или лишь начинается с той же основы. */
-function likeWord(words: readonly string[], asked: string): Likeness {
+type Polarity = 'с' | 'без' | '';
+
+/** Под «с» или «без» стоит слово: предлог рядом, в том числе через «и» и «добавления». */
+function polarity(words: readonly string[], at: number): Polarity {
+  const before = words[at - 1];
+  if (before === 'без') return 'без';
+  if (before === 'с' || before === 'со') return 'с';
+  if (before === 'и') return polarity(words, at - 2);
+  return before !== undefined && /^(?:добав|содержан)/u.test(before)
+    ? polarity(words, at - 1) : '';
+}
+
+/** Форма того же слова, производное от той же основы или другое слово. */
+function formOf(words: readonly string[], at: number, asked: string): Likeness {
+  const word = words[at] ?? '';
+  if (word === asked) return 'exact';
+  if (asked === 'без') return 'none';
   const stem = stemOf(asked);
-  const starting = words.filter((word) => word.startsWith(stem));
-  const same = starting.some((word) =>
-    stemOf(word) === stem || word === stem || ENDINGS.has(word.slice(stem.length)));
-  if (same || words.some((word) => stemOf(word) === stem)) return 'exact';
-  return starting.length > 0 ? 'derived' : 'none';
+  if (SHORT_IOTATED.test(asked)) {
+    const base = stem.slice(0, -1);
+    if (word.startsWith(base) && IOTATED_ENDINGS.has(word.slice(base.length))) return 'exact';
+  }
+  if (!word.startsWith(stem)) return 'none';
+  const ending = word.slice(stem.length);
+  if (ADJECTIVE.test(asked)) return ADJECTIVE_ENDINGS.has(ending) ? 'exact' : 'derived';
+  if (ending === '' || NOUN_ENDINGS.has(ending)) return 'exact';
+  // «С малиной» - форма существительного; «сырой» при «сыр» - уже другое слово
+  const after = ['с', 'со', 'и'].includes(words[at - 1] ?? '');
+  return (ending === 'ой' || ending === 'ою') && /[аяуюыи]$/u.test(asked) && after
+    ? 'exact' : 'derived';
+}
+
+/** Одно слово запроса: «с X» не подходит к «без X», «без X» - только к «без X». */
+function likeWord(words: readonly string[], asked: string, wanted: Polarity): Likeness {
+  let best: Likeness = 'none';
+  words.forEach((_word, at) => {
+    const form = formOf(words, at, asked);
+    if (form === 'none' || best === 'exact') return;
+    const own = polarity(words, at);
+    if ((wanted === 'без' && own !== 'без') || (wanted === 'с' && own === 'без')) return;
+    best = wanted === '' && own === 'без' ? 'derived' : form;
+  });
+  return best;
 }
 
 /** Латиница и артикулы - только целиком: «ABC-1» не находит «ABC-12». */
@@ -356,12 +396,15 @@ function skippedWords(haystack: string, wanted: string): boolean {
 /** Все слова запроса в тексте; хоть одно производное делает производным всё совпадение. */
 export function likenessOf(haystack: string, wanted: string): Likeness {
   const words = normalize(haystack).split(' ');
-  const found = wanted.split(/\s+/u).flatMap((chunk) =>
-    /[а-яё]/iu.test(chunk)
-      ? normalize(chunk).split(' ')
-        .filter((word) => !OPTIONAL_WORDS.has(word))
-        .map((word) => likeWord(words, word))
-      : normalize(chunk) === '' ? [] : [likeCode(haystack, chunk)]);
+  const chunks = wanted.split(/\s+/u);
+  const cyrillic = (chunk: string): boolean => /[а-яё]/iu.test(chunk);
+  const asked = normalize(chunks.filter(cyrillic).join(' ')).split(' ').filter((w) => w !== '');
+  const found = [
+    ...asked.flatMap((word, at) => (OPTIONAL_WORDS.has(word)
+      ? [] : [likeWord(words, word, polarity(asked, at))])),
+    ...chunks.filter((chunk) => !cyrillic(chunk) && normalize(chunk) !== '')
+      .map((chunk) => likeCode(haystack, chunk)),
+  ];
   if (found.length === 0 || found.includes('none')) return 'none';
   return found.includes('derived') ? 'derived' : 'exact';
 }
@@ -444,7 +487,7 @@ const choice = (label: string, match: string, hits: readonly Hit[]): RowChoice =
 
 /** Итог одного условия: строки или вопрос. */
 type Selected =
-  | { hits: Hit[]; options: RowChoice[]; note?: string | undefined }
+  | { hits: Hit[]; options: RowChoice[]; note?: string | undefined; headers?: Hit[] }
   | { ask: RowChoice[]; problem: string }
   | { refuse: string };
 
@@ -639,7 +682,10 @@ function byRows(
     };
   }
   const rows = new Set(request.rows ?? []);
-  const excel = hitsOf(views, () => view.positions.filter(({ row }) => rows.has(row)));
+  // Строку с одним текстом по номеру удалить можно: сотрудник назвал именно её
+  const lone = view.sectionRows.filter((item) => item.vague && rows.has(item.row))
+    .map((item) => headerHit(view, item));
+  const excel = unite(hitsOf(views, () => view.positions.filter(({ row }) => rows.has(row))), lone);
   const { numberCol } = view;
   const list = numberCol === undefined ? [] : hitsOf(views, () => view.positions.filter(
     ({ row }) => rows.has(Number(valueAt(view.grid, row, numberCol) || Number.NaN))));
@@ -688,6 +734,91 @@ function scopeOf(views: readonly SheetView[], sheet: string | undefined): SheetV
   return found.length > 0 ? found : `на листе «${sheet}» позиций нет`;
 }
 
+/** Строка-заголовок в виде позиции: чтобы назвать и удалить её. */
+const headerHit = (view: SheetView, { row, text: name }: { row: number; text: string }): Hit =>
+  ({ view, position: { row, name, sections: [] } });
+
+/** Строки-заголовки, отвечающие условию: неясные (`vague`) или явные разделы. */
+function headersHit(request: DeleteRequest, views: readonly SheetView[], vague: boolean): Hit[] {
+  const [weight] = weightsOf(request.weight ?? '');
+  const like = (label: string): boolean => {
+    if (weight !== undefined) return weightsOf(label).includes(weight);
+    const asked = request.text !== undefined ? [request.text] : (request.items ?? []);
+    return asked.some((item) => {
+      if (normalize(label) === normalize(item)) return true;
+      // Есть позиция ровно с таким названием: похожий заголовок ей не соперник
+      const whole = views.some((view) =>
+        view.positions.some(({ name }) => normalize(name) === normalize(item)));
+      const found = likenessOf(label, item);
+      return !whole && (vague ? found !== 'none' : found === 'exact');
+    });
+  };
+  return views.flatMap((view) => view.sectionRows
+    .filter((item) => item.vague === vague && like(item.text))
+    .map((item) => headerHit(view, item)));
+}
+
+const under = (hits: readonly Hit[]): Hit[] => hits.flatMap(({ view, position }) =>
+  view.positions.filter(({ header }) => header === position.row)
+    .map((item) => ({ view, position: item })));
+
+/** Условие попало в строку с одним текстом: удалить только её или весь раздел под ней. */
+function byVague(request: DeleteRequest, views: readonly SheetView[], vague: Hit[]): Selected {
+  const [weight] = weightsOf(request.weight ?? '');
+  const inside = under(vague);
+  // Позиции вне этих разделов, отвечающие условию точно, удаляются при любом ответе
+  const outside = minus(hitsOf(views, (view) => view.positions.filter((item) => {
+    if (weight !== undefined) {
+      return weightsOf(item.name).includes(weight) || cellWeights(view, item.row).includes(weight);
+    }
+    if (request.text !== undefined) return likenessOf(item.name, request.text) === 'exact';
+    return (request.items ?? []).some((one) => normalize(one) === normalize(item.name));
+  })), inside);
+  // Остальные названия из того же списка - обычным порядком
+  const others = (request.items ?? []).filter((item) =>
+    !vague.some(({ position }) => likenessOf(position.name, item) !== 'none'));
+  const rest = others.length > 0 ? byItems({ ...request, items: others }, views) : undefined;
+  if (rest !== undefined && !('hits' in rest)) return rest;
+  const extra = rest?.hits ?? [];
+  const row = unite(vague, outside, extra);
+  const section = unite(inside, outside, extra);
+  const label = vague.map(({ position }) => `«${short(position.name)}»`).join(', ');
+  const options: RowChoice[] = [
+    choice(`только строка ${label}`, 'строка', row),
+    {
+      ...choice(`строка ${label} и ${inside.length} позиций под ней`, 'раздел', section),
+      names: [...vague, ...section].slice(0, MAX_NAMES).map((hit) => short(hit.position.name)),
+    },
+  ];
+  const match = normalize(request.match ?? '');
+  if (match === 'строка') return { hits: row, options };
+  if (match === 'раздел') return { hits: section, options, headers: vague };
+  return { ask: options, problem: `${label} - это товар или название раздела` };
+}
+
+/** Обычный отбор и явные разделы: раздел, удалённый целиком, уходит вместе со своей строкой. */
+function byCondition(request: DeleteRequest, views: readonly SheetView[]): Selected {
+  const vague = headersHit(request, views, true);
+  if (vague.length > 0) return byVague(request, views, vague);
+  const titles = headersHit(request, views, false);
+  const named = (item: string): boolean =>
+    titles.some(({ position }) => normalize(position.name) === normalize(item));
+  const items = request.items?.filter((item) => !named(item));
+  const selected: Selected = request.items !== undefined
+    ? byItems({ ...request, items }, views)
+    : request.weight !== undefined ? byWeight(request, views) : byText(request, views);
+  if (!('hits' in selected) || titles.length === 0 || request.keep === true) return selected;
+  const asked = titles.filter(({ position }) =>
+    request.items?.some((item) => normalize(item) === normalize(position.name)) === true);
+  const hits = unite(selected.hits, under(asked));
+  const taken = new Set(hits.map(keyOfHit));
+  const headers = titles.filter((title) => {
+    const own = under([title]);
+    return own.length > 0 && own.every((hit) => taken.has(keyOfHit(hit)));
+  });
+  return { ...selected, hits, headers };
+}
+
 function selectRows(
   request: DeleteRequest,
   views: readonly SheetView[],
@@ -695,10 +826,9 @@ function selectRows(
 ): Selected {
   const scope = scopeOf(views, request.sheet);
   if (typeof scope === 'string') return { refuse: scope };
-  const selected = request.items !== undefined ? byItems(request, scope)
-    : request.weight !== undefined ? byWeight(request, scope)
-      : request.text !== undefined ? byText(request, scope)
-        : byRows(request, scope, removedBefore);
+  const selected = request.rows !== undefined
+    ? byRows(request, scope, removedBefore)
+    : byCondition(request, scope);
   if (!('hits' in selected)) return selected;
   const { expected } = request;
   if (expected !== undefined && selected.hits.length > 0 && selected.hits.length !== expected) {
@@ -773,21 +903,43 @@ type Anchor =
   | { after: number; pattern: number }
   | { ask: RowChoice[]; problem: string };
 
-/** Разделы листа с их строками. */
-function sectionsOf(view: SheetView): Map<string, Hit[]> {
-  const out = new Map<string, Hit[]>();
+/** Ответ на вопрос о разделе: добавить после последней позиции. */
+const TABLE_END = 'в конец таблицы';
+
+/** Разделы листа с их строками; заголовок без позиций - пустой раздел. */
+function sectionsOf(view: SheetView): Map<string, { after: number; hits: Hit[] }> {
+  const out = new Map<string, { after: number; hits: Hit[] }>();
   for (const position of view.positions) {
     const label = position.sections.join(' / ');
-    if (label !== '') out.set(label, [...(out.get(label) ?? []), { view, position }]);
+    if (label === '') continue;
+    const hits = [...(out.get(label)?.hits ?? []), { view, position }];
+    out.set(label, { after: position.row, hits });
+  }
+  for (const { row, text: label } of view.sectionRows) {
+    if (!view.positions.some(({ header }) => header === row)) {
+      out.set(label, { after: row, hits: [] });
+    }
   }
   return out;
 }
 
+/** Конец таблицы: после последней позиции с данными, до итога и сноски. */
+function tableEnd(view: SheetView): Anchor {
+  const first = view.positions[0]?.row ?? 0;
+  const total = [...view.totals].find((row) => row > first) ?? Number.POSITIVE_INFINITY;
+  const last = view.positions.filter(({ row }) => row < total).at(-1) ?? view.positions.at(-1);
+  const row = last?.row ?? view.grid.headerEnd;
+  return { after: row, pattern: row };
+}
+
 function anchorOf(view: SheetView, request: AddRequest): Anchor {
   const sections = sectionsOf(view);
-  const askSection = (entries: Array<[string, Hit[]]>, problem: string): Anchor => ({
-    ask: entries.map(([label, hits]) => ({ ...choice(label, label, hits), sheet: view.sheet })),
-    problem,
+  const askSection = (entries: Array<[string, { hits: Hit[] }]>, problem: string): Anchor => ({
+    ask: [
+      ...entries.map(([label, { hits }]) => ({ ...choice(label, label, hits), sheet: view.sheet })),
+      { sheet: view.sheet, label: TABLE_END, match: TABLE_END, count: 0, names: [] },
+    ],
+    problem: `${problem}; выбранное передай в section`,
   });
   const beside = request.after ?? request.before;
   if (beside !== undefined) {
@@ -809,28 +961,26 @@ function anchorOf(view: SheetView, request: AddRequest): Anchor {
       ? { after: only.row, pattern: only.row }
       : { after: only.row - 1, pattern: only.row };
   }
-  if (request.section !== undefined) {
-    const wanted = request.section;
-    const all = [...sections];
-    const exact = all.filter(([label]) => normalize(label) === normalize(wanted));
-    const near = preferExact(all, ([label]) => likenessOf(label, wanted));
-    const found = exact.length > 0 ? exact : near.items;
-    const [only] = found;
-    const last = only?.[1].at(-1)?.position.row;
-    if (last === undefined || found.length > 1 || (exact.length === 0 && near.derived)) {
-      return askSection(found.length > 0 ? found : all, `в какой раздел добавить («${wanted}»)`);
-    }
-    return { after: last, pattern: last };
+  const filled = [...sections].filter(([, { hits }]) => hits.length > 0);
+  const wanted = request.section;
+  if (wanted === undefined) {
+    return filled.length > 0
+      ? askSection(filled, 'в прайсе разделы: в какой добавить')
+      : tableEnd(view);
   }
-  if (sections.size > 0) return askSection([...sections], 'в прайсе разделы: в какой добавить');
-  const first = view.positions[0]?.row ?? 0;
-  const total = [...view.totals].find((row) => row > first) ?? Number.POSITIVE_INFINITY;
-  // Сноска под таблицей - строка с одним текстом: новая позиция встаёт перед ней
-  const withData = view.positions.filter(({ row }) => row < total &&
-    [...(view.grid.byRow.get(row)?.values() ?? [])].filter(({ value }) => value !== null)
-      .length > 1);
-  const last = (withData.at(-1) ?? view.positions.at(-1))?.row ?? view.grid.headerEnd;
-  return { after: last, pattern: last };
+  if (normalize(wanted) === TABLE_END) return tableEnd(view);
+  const all = [...sections];
+  const exact = all.filter(([label]) => normalize(label) === normalize(wanted));
+  const near = preferExact(all, ([label]) => likenessOf(label, wanted));
+  const found = exact.length > 0 ? exact : near.items;
+  const [only] = found;
+  if (only === undefined || found.length > 1 || (exact.length === 0 && near.derived)) {
+    return askSection(found.length > 0 ? found : filled, `в какой раздел добавить («${wanted}»)`);
+  }
+  const { after, hits } = only[1];
+  // Пустой раздел: оформление берётся у соседней позиции
+  const neighbour = view.positions.filter(({ row }) => row < after).at(-1) ?? view.positions[0];
+  return { after, pattern: hits.at(-1)?.position.row ?? neighbour?.row ?? after };
 }
 
 type Insert = RowEdits['insert'][number];
@@ -894,7 +1044,7 @@ function removalNotes(view: SheetView, removed: ReadonlySet<number>): string[] {
   view.sectionRows.forEach(({ row, text: label }, index) => {
     const next = view.sectionRows[index + 1]?.row ?? Number.POSITIVE_INFINITY;
     const own = view.positions.filter((item) => item.row > row && item.row < next);
-    if (own.length > 0 && own.every((item) => removed.has(item.row))) {
+    if (!removed.has(row) && own.length > 0 && own.every((item) => removed.has(item.row))) {
       notes.push(`заголовок раздела «${short(label)}» остался без позиций`);
     }
   });
@@ -919,6 +1069,7 @@ export function planRows(
 
   const removeHits: Hit[] = [];
   const keepHits: Hit[] = [];
+  const headers: Hit[] = [];
   const asked: RowChoice[] = [];
   const problems: string[] = [];
   const notes: string[] = [];
@@ -930,6 +1081,7 @@ export function planRows(
       problems.push(selected.problem);
       continue;
     }
+    headers.push(...(request.keep === true ? [] : selected.headers ?? []));
     if (selected.hits.length === 0) {
       const what = request.weight ?? request.text ?? (request.items ?? request.rows ?? []).join(', ');
       return { status: 'no_rows', problem: `таких строк нет: «${what}»` };
@@ -941,6 +1093,11 @@ export function planRows(
   const kept = views.filter((view) => keepHits.some((hit) => hit.view === view));
   const dropped = minus(hitsOf(kept, (view) => view.positions), keepHits);
   const removed = unite(removeHits, dropped);
+  const titles = minus(unite(headers), removed);
+  if (titles.length > 0) {
+    const labels = titles.map(({ position }) => `«${short(position.name)}»`).join(', ');
+    notes.push(`убраны и строки разделов: ${labels}`);
+  }
 
   const inserts = new Map<SheetView, Added[]>();
   for (const request of adds) {
@@ -987,12 +1144,14 @@ export function planRows(
   let left = 0;
   for (const view of views) {
     const remove = new Set(
-      removed.filter((hit) => hit.view === view).map(({ position }) => position.row),
+      [...removed, ...titles].filter((hit) => hit.view === view)
+        .map(({ position }) => position.row),
     );
+    const gone = view.positions.filter(({ row }) => remove.has(row)).length;
     const insert = (inserts.get(view) ?? []).map((item) => item.insert);
-    left += view.positions.length - remove.size + insert.length;
+    left += view.positions.length - gone + insert.length;
     if (remove.size === 0 && insert.length === 0) continue;
-    if (remove.size === view.positions.length) {
+    if (gone === view.positions.length) {
       return {
         status: 'refused',
         problem: `так на листе «${view.sheet}» не останется ни одной позиции`,
@@ -1006,6 +1165,10 @@ export function planRows(
     }
     notes.push(...removalNotes(view, remove));
     sheets.push({ sheet: view.sheet, edits: { remove, insert } });
+  }
+  // Просьба о строках была, а менять нечего: файл без изменений не отправляется
+  if ((deletes.length > 0 || adds.length > 0) && sheets.length === 0) {
+    return { status: 'no_rows', problem: 'по этой просьбе нет ни одной строки для правки' };
   }
   const added = views.flatMap((view) => inserts.get(view) ?? []);
   return {

@@ -13,7 +13,8 @@ import {
   employeeContext,
   type FullPricesDeps,
 } from '../agents/prices-support';
-import { HEADERS, NAMES, sweets } from './price-rows-fixture';
+import { PriceWorkbook } from '../../src/price-sheet/workbook';
+import { FIRST, HEADERS, NAMES, sweets } from './price-rows-fixture';
 import { buildPragmatika } from './support';
 
 afterAll(removeTempDirs);
@@ -45,12 +46,40 @@ function createFile(input: object) {
   return tool.execute(tool.inputSchema.parse(input), deps, ctx);
 }
 
+/** Значения позиций прайса как их читает модель: название, вес, цена, РРЦ, штрихкод. */
+const ITEM_ROWS: string[][] = (() => {
+  const cells = new PriceWorkbook(sweets()).cells('Лист1');
+  return NAMES.map((_name, index) =>
+    HEADERS.map((_title, col) => String(
+      cells.find((c) => c.row === FIRST + index && c.col === col + 2)?.value ?? '',
+    )));
+})();
+
 const table = (names: readonly string[], columns: readonly string[] = HEADERS) => ({
   kind: 'xlsx',
   fileName: 'Копия',
   columns: [...columns],
-  rows: names.map((name) => columns.map((_c, i) => (i === 0 ? name : '1'))),
+  rows: names.map((name, at) => {
+    const row = ITEM_ROWS[NAMES.indexOf(name)] ?? ITEM_ROWS[at % ITEM_ROWS.length] ?? [];
+    return columns.map((_title, col) => (col === 0 ? name : (row[col] ?? '')));
+  }),
 });
+
+/** Повтор всех позиций с добавленными столбцами: значения каждого задаются по номеру строки. */
+const widened = (...extra: Array<[string, (at: number) => string]>) => {
+  const base = table(NAMES);
+  return {
+    ...base,
+    columns: [...base.columns, ...extra.map(([title]) => title)],
+    rows: base.rows.map((row, at) => [...row, ...extra.map(([, value]) => value(at))]),
+  };
+};
+/** Раздел, протянутый вниз по строкам: в прайсе это одна объединённая ячейка. */
+const SECTION: [string, (at: number) => string] = [
+  'Раздел', (at) => (at < 4 ? 'Коробка' : at < 6 ? 'НАБОРЫ' : at < 8 ? 'ДЖЕМЫ' : 'СИРОПЫ'),
+];
+const EMPTY_NOTE: [string, (at: number) => string] = ['Примечание', () => ''];
+const STOCK: [string, (at: number) => string] = ['Остаток', (at) => String(501 + at)];
 
 /** 9 из 10 позиций, один заголовок и одно название искажены. */
 const DISTORTED = table(
@@ -70,12 +99,25 @@ describe('createFile у агента цен', () => {
   test('два столбца, лишний столбец, csv и посторонняя таблица проходят', async () => {
     await putPrice();
     await createFile(table(NAMES, ['Название', 'Цена за кг']));
-    await createFile(table(NAMES, [HEADERS[0] ?? '', 'Название', ...HEADERS.slice(1), 'Остаток']));
+    await createFile(widened(STOCK));
+    await createFile(widened(SECTION, STOCK));
     await createFile({ ...table(NAMES), kind: 'csv' });
     await createFile(table(['Стул', 'Стол', 'Шкаф'], HEADERS));
     await createFile({ kind: 'docx', fileName: 'Письмо', text: 'Здравствуйте' });
-    expect(sent).toHaveLength(5);
+    expect(sent).toHaveLength(6);
   });
+
+  test('копия с пустыми или взятыми из прайса столбцами отклоняется при любом их числе',
+    async () => {
+      await putPrice();
+      const copies = [
+        table(NAMES), widened(EMPTY_NOTE), widened(EMPTY_NOTE, ['Заметка', () => '']),
+        widened(SECTION), widened(['Наличие', (at) => (at < 2 ? 'есть' : '')]),
+        widened(['Цена опт', (at) => ITEM_ROWS[at]?.[2] ?? '']),
+      ];
+      for (const copy of copies) await expect(createFile(copy)).rejects.toThrow('keep=true');
+      expect(sent).toEqual([]);
+    });
 
   test('выборка строк теми же столбцами отклоняется и называет keep=true', async () => {
     await putPrice();
@@ -95,12 +137,18 @@ describe('createFile у агента цен', () => {
     deps.chat = turnFileChat(deps.chat) as FullPricesDeps['chat'];
     await updatePriceSheet.execute(input, deps, ctx);
     deps.intake.list = async () => [];
-    await expect(createFile(DISTORTED)).rejects.toThrow('path="last"');
+    // Повтор отправленного: цены в нём уже удвоены
+    const doubled = {
+      ...DISTORTED,
+      rows: DISTORTED.rows.map((row) =>
+        row.map((value, col) => (col === 2 ? String(Number(value) * 2) : value))),
+    };
+    await expect(createFile(doubled)).rejects.toThrow('path="last"');
   });
 
   test('xls читается тем же разбором, что и readIntakeFile', async () => {
     await deps.intake.put(EMPLOYEE_THREAD, 'Старый.xls', new Uint8Array(XLS_HEAD));
-    const rows = [HEADERS, ...NAMES.map((name) => [name, '1кг', '10', '17', '460'])];
+    const rows = [HEADERS, ...ITEM_ROWS];
     deps.parser = {
       parse: async () => ({
         tables: [rows], text: '', needsOcr: false, hasHiddenContent: false, hiddenSheets: [],

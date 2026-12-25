@@ -478,13 +478,20 @@ async function chatOf(deps: PricesDeps, context: ToolContext): Promise<string> {
   return thread ?? context.threadId;
 }
 
-/** Номера, уже удалённые из этого файла: продолжение той же цепочки правок их копит. */
+/**
+ * Номера, уже удалённые из этого файла: продолжение той же цепочки правок их копит. Шапка,
+ * добавление или удаление не по номерам сдвигают строки - прежние номера забываются.
+ */
 function rememberRemoved(
   thread: string,
   name: string,
-  deletes: SheetEdits['deleteRows'],
+  { deletes, shifted }: { deletes: SheetEdits['deleteRows']; shifted: boolean },
   continued: boolean,
 ): void {
+  if (shifted) {
+    removedNumbers.delete(thread);
+    return;
+  }
   const before = continued ? removedNumbers.get(thread) : undefined;
   const rows = new Set([
     ...(before?.file === fileKey(name) ? before.rows : []),
@@ -781,7 +788,12 @@ async function updateSheet(
   const content = book.save();
   await send(deps, context, opened.name, content, keyOf(PRICE_SHEET_TOOL, input));
   rememberRemoved(
-    await chatOf(deps, context), opened.name, edits.deleteRows,
+    await chatOf(deps, context), opened.name,
+    {
+      deletes: edits.deleteRows,
+      shifted: withHeader || edits.addRows.length > 0 ||
+        edits.deleteRows.some(({ rows }) => rows === undefined),
+    },
     input.path === LAST_FILE || earlier !== undefined,
   );
   rememberTurn(key, source, opened.name, edits, content);
