@@ -17,7 +17,7 @@ import {
   employeeContext,
   type FullPricesDeps,
 } from '../agents/prices-support';
-import { FIRST, NAMES, TOTAL, book, numbered, sweets } from './price-rows-fixture';
+import { FIRST, NAMES, TOTAL, book, numbered, sweets, type Value } from './price-rows-fixture';
 
 afterAll(removeTempDirs);
 
@@ -467,6 +467,49 @@ describe('ревью 1: чего нельзя удалить молча', () => 
     const notes = (await update(del({ items: ['Ирис'] }), ruled)).rows?.notes.join(' | ') ?? '';
     expect(notes).toContain('заменены прежним значением или убраны: «Лист1»!C2');
     expect(notes).toContain('убраны правила оформления или проверки в диапазонах «Лист1»!A2:B3');
+  });
+
+  const goods3: Value[][] = [head, ['Ирис', '1кг', 1], ['Нуга', '1кг', 2], ['Халва', '1кг', 3]];
+  const rule = (sqref: string, formula: string): string =>
+    `<conditionalFormatting sqref="${sqref}"><cfRule type="expression" priority="1">` +
+    `<formula>${formula}</formula></cfRule></conditionalFormatting>`;
+  const notesAfter = async (rules: string): Promise<string> => {
+    const out = await update(del({ items: ['Ирис'] }), book({ rows: goods3, rules }));
+    return out.rows?.notes.join(' | ') ?? '';
+  };
+
+  test('правило, убранное из-за ссылки на удалённую строку, названо', async () => {
+    const notes = await notesAfter(rule('A3:B4', '$C$2&gt;$C$2'));
+    expect(notes).toContain('убраны правила оформления или проверки в диапазонах «Лист1»!A2:B3');
+    expect(notes.split('A2:B3')).toHaveLength(2);
+  });
+
+  test('правило, ушедшее вместе со своими строками или уцелевшее, не упоминается', async () => {
+    expect(await notesAfter(rule('A2:C2', '$C$2&gt;0'))).not.toContain('правила');
+    expect(await notesAfter(rule('A2:B4', 'A2&gt;0'))).not.toContain('правила');
+  });
+
+  test('предлоги и союз в словах запроса необязательны, «без» и «для» значимы', async () => {
+    const goods = book({
+      rows: [head, ['Зефир МАНГО', '1кг', 1], ['Сбитень без сахара', '1кг', 2], ['Ирис', '1кг', 3]],
+    });
+    for (const request of [{ items: ['зефир с манго'] }, { text: 'зефир со вкусом' }]) {
+      const out = await update(del(request), goods);
+      expect(out.status).toBe(request.items === undefined ? 'no_rows' : 'sent');
+    }
+    for (const words of ['сбитень для сахара', 'ирис без', 'с и в', 'из']) {
+      expect((await update(del({ items: [words] }), goods)).status).not.toBe('sent');
+    }
+    const two = book({
+      rows: [head, ['Зефир МАНГО', '1кг', 1], ['Зефир МАНГО крем', '1кг', 2], ['Ирис', '1кг', 3]],
+    });
+    for (const request of [{ text: 'зефир с манго' }, { items: ['манго с зефиром'] }]) {
+      expect((await update(del(request), two)).status).toBe('need_choice');
+    }
+    const all = await update(del({ text: 'зефир с манго', match: 'all' }), two);
+    expect(all.rows?.removedCount).toBe(2);
+    const exact = await update(del({ items: ['зефир манго'] }), two);
+    expect(exact.rows?.removedCount).toBe(1);
   });
 
   test('М1: «Итоговый набор» - товар', async () => {

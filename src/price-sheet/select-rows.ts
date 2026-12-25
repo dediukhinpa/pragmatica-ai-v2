@@ -343,12 +343,24 @@ function likeCode(haystack: string, asked: string): Likeness {
   return whole.test(haystack) ? 'exact' : 'none';
 }
 
+/** Предлоги и союз из запроса в названии не обязательны; «без» и «для» меняют смысл. */
+const OPTIONAL_WORDS = new Set(['с', 'со', 'и', 'в', 'во', 'на', 'из', 'от']);
+
+/** Нашлось ли только потому, что предлог запроса пропущен. */
+function skippedWords(haystack: string, wanted: string): boolean {
+  const words = new Set(normalize(haystack).split(' '));
+  return normalize(wanted).split(' ')
+    .some((word) => OPTIONAL_WORDS.has(word) && !words.has(word));
+}
+
 /** Все слова запроса в тексте; хоть одно производное делает производным всё совпадение. */
 export function likenessOf(haystack: string, wanted: string): Likeness {
   const words = normalize(haystack).split(' ');
   const found = wanted.split(/\s+/u).flatMap((chunk) =>
     /[а-яё]/iu.test(chunk)
-      ? normalize(chunk).split(' ').map((word) => likeWord(words, word))
+      ? normalize(chunk).split(' ')
+        .filter((word) => !OPTIONAL_WORDS.has(word))
+        .map((word) => likeWord(words, word))
       : normalize(chunk) === '' ? [] : [likeCode(haystack, chunk)]);
   if (found.length === 0 || found.includes('none')) return 'none';
   return found.includes('derived') ? 'derived' : 'exact';
@@ -556,8 +568,14 @@ function byText(request: DeleteRequest, views: readonly SheetView[]): Selected {
         `производных ${extra}, взято ${hits.length}`
       : undefined,
   });
+  // Без предлога под запрос подошло несколько строк: какие из них, решает сотрудник
+  const loose = every.length > 1 && every.some(({ position }) =>
+    skippedWords([position.name, ...position.sections].join(' '), wanted));
   if (match === 'точно') return took(exact);
-  if (extra > 0 && match === 'all') return took(every);
+  if ((extra > 0 || loose) && match === 'all') return took(every);
+  if (loose && match === '') {
+    return { ask: options, problem: `«${wanted}» без предлогов подходит к нескольким строкам` };
+  }
   if (extra > 0 && match === '') {
     return { ask: options, problem: `«${wanted}» встречается и в других словах` };
   }
