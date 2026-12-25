@@ -1,7 +1,9 @@
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { removeTempDirs } from '@business-ai/testing';
 import { PriceWorkbook } from '../../src/price-sheet/workbook';
-import { likenessOf, planRows, weightsOf, type Likeness } from '../../src/price-sheet/select-rows';
+import {
+  MAX_NAMES, likenessOf, planRows, weightsOf, type Likeness,
+} from '../../src/price-sheet/select-rows';
 import { PRICE_SHEET_PROMPT, updatePriceSheet } from '../../src/price-sheet-tool';
 import {
   configureTurnFileBuffer,
@@ -845,6 +847,8 @@ describe('ревью 2: неясные строки, «без», разделы'
       };
       const keep = 'keep' in condition;
       for (const [match, rows] of Object.entries(named)) {
+        // «Оставить только строку заголовка» - позиций не останется
+        if (keep && match === 'строка') continue;
         const out = await update(del({ ...condition, match }), catalogue());
         const gone = keep ? ALL.filter((name) => !rows.includes(name)) : rows;
         expect(out.status).toBe('sent');
@@ -905,6 +909,91 @@ describe('ревью 2: неясные строки, «без», разделы'
     expect(out.choices.map(({ match }) => match)).toEqual(['строка', 'название', 'all']);
   });
 
+  const sweetsTree = (merges: string[] = []) => book({
+    rows: [
+      head, ['КОНФЕТЫ'], ['МИШКИ'], ['Мишка белый', '1кг', 1], ['Мишка бурый', '1кг', 2],
+      ['БЕЛКИ'], ['Белка', '1кг', 3],
+    ],
+    merges,
+  });
+
+  test.each<[string, string[]]>([['неясный', []], ['объединённый', ['A2:C2']]])(
+    'Г3 (%s): заголовок без своих позиций сразу не выполняется', async (_name, merges) => {
+      for (const keep of [false, true]) {
+        const condition = { text: 'конфеты', ...(keep ? { keep } : {}) };
+        const out = await update(del(condition), sweetsTree(merges));
+        expect(out).toMatchObject({ status: 'need_choice', delivered: false });
+        expect(out.choices.map(({ match }) => match)).toEqual(
+          keep ? ['подразделы'] : ['строка', 'подразделы'],
+        );
+        expect(out.choices.at(-1)?.label).toContain('«МИШКИ», «БЕЛКИ»');
+      }
+      const all = await update(del({ text: 'конфеты', match: 'подразделы' }), sweetsTree(merges));
+      expect(all).toMatchObject({ status: 'refused', delivered: false });
+      const row = await update(del({ text: 'конфеты', match: 'строка' }), sweetsTree(merges));
+      expect(row.status).toBe('sent');
+      expect(sent).toHaveLength(1);
+    });
+
+  test('Г3: оставить одну строку заголовка нельзя: позиций не останется', async () => {
+    const out = await update(del({ text: 'наборы', keep: true, match: 'строка' }), catalogue());
+    expect(out).toMatchObject({ status: 'refused', delivered: false });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('Г4: «разделочная» - не «раздел», «групповой» - не «группа»', async () => {
+    const boards = book({
+      rows: [
+        ['Раздел', 'Наименование', 'Цена'], ['Доска', 'Доска разделочная', 1],
+        [null, 'Доска сырная', 2], ['Прочее', 'Нож', 3],
+      ],
+      merges: ['A2:A3'],
+    });
+    for (const request of [{ text: 'разделочная доска' }, { items: ['разделочная доска'] }]) {
+      const out = await update(del(request), boards);
+      expect(out.rows?.removed.map(({ name }) => name)).toEqual(['Доска разделочная']);
+    }
+    for (const request of [{ text: 'раздел доска' }, { text: 'доска из раздела' }]) {
+      const out = await update(del(request), boards);
+      expect(out.rows?.removedCount).toBe(2);
+    }
+    const two = book({
+      rows: [
+        ['Раздел', 'Наименование', 'Цена'], ['ПОДАРКИ ДЕТЯМ', 'Ирис', 1], [null, 'Куб', 2],
+        ['ПРОЧЕЕ', 'Коробка детям', 3], [null, 'Нуга', 4],
+      ],
+      merges: ['A2:A3', 'A4:A5'],
+    });
+    const answers = [['групповой набор', 'need_choice'], ['по группе', 'sent']] as const;
+    for (const [match, status] of answers) {
+      expect((await update(del({ text: 'детям', match }), two)).status).toBe(status);
+    }
+  });
+
+  test('раздел, названный лишь частью подписи, без вопроса не удаляется', async () => {
+    const goods = book({
+      rows: [
+        ['Раздел', 'Наименование', 'Цена'], ['НАБОРЫ ДОСОК', 'Ирис', 1], [null, 'Куб', 2],
+        ['ПРОЧЕЕ', 'Нож', 3],
+      ],
+      merges: ['A2:A3'],
+    });
+    const out = await update(del({ text: 'наборы' }), goods);
+    expect(out).toMatchObject({ status: 'need_choice', delivered: false });
+    const section = await update(del({ text: 'наборы', match: 'раздел' }), goods);
+    expect(section.rows?.removedCount).toBe(2);
+  });
+
+  test('раздел под шапкой с названием на «товар…» остаётся разделом', async () => {
+    const goods = book({
+      rows: [
+        head, ['Товары для дома'], ['Ведро', '1кг', 1], ['ПРОЧЕЕ'], ['Нож для дома', '1кг', 2],
+      ],
+    });
+    const out = await update(del({ text: 'товары для дома' }), goods);
+    expect(out.status).toBe('need_choice');
+  });
+
   test('повтор названия в разделе добавляется, но называется', async () => {
     const values = [{ column: 'Наименование', value: 'Коробка конфет' }];
     const twice = await update({ addRows: [{ section: 'наборы', values }] }, catalogue());
@@ -921,16 +1010,22 @@ describe('ревью 2: неясные строки, «без», разделы'
     expect(out.choices.map(({ label }) => label).join()).not.toContain('со словом');
   });
 
-  test('перебор: раздел по названию - вопрос или он сам, чужое без вопроса не удаляется', () => {
+  test('перебор: без вопроса уходит только названное или названный раздел', () => {
     let seed = 20261225;
     const random = (limit: number): number => {
       seed = (seed * 48271) % 2147483647;
       return seed % limit;
     };
-    const WORDS = ['наборы', 'джемы', 'сиропы', 'чай'];
+    // «Разделочная» и «разделанный» начинаются как «раздел», но это другие слова
+    const WORDS = ['наборы', 'чай', 'доска', 'разделочная', 'разделанный'];
     const word = (): string => WORDS[random(WORDS.length)] ?? '';
+    const phrase = (): string => (random(4) === 0
+      ? [...new Set([word(), word()])].join(' ') : word());
+    const wordsOf = (value: string): string[] =>
+      value.split(' ').filter((item) => item !== '' && item !== 'раздел').sort();
     const cases = Number(process.env['PRICE_FUZZ_CASES'] ?? FUZZ_CASES);
     let asked = 0;
+    let done = 0;
     for (let at = 0; at < cases; at += 1) {
       const rows: Value[][] = [['Раздел', 'Наименование', 'Цена']];
       const merges: string[] = [];
@@ -940,63 +1035,81 @@ describe('ревью 2: неясные строки, «без», разделы'
       let id = 0;
       const item = (): string => {
         id += 1;
-        const name = random(4) === 0 ? `Товар${id} ${word()}` : `Товар${id}`;
+        const name = random(3) === 0 ? `Товар${id} ${phrase()}` : `Товар${id}`;
         names.push(name);
         return name;
       };
-      const merged = random(2) === 0;
+      const merged = random(3) === 0;
+      /** Строка с одним названием: неясная или объединённая на столбцы. */
+      const title = (label: string): void => {
+        if (random(2) === 0) merges.push(`A${rows.length + 1}:C${rows.length + 1}`);
+        rows.push([label]);
+      };
       for (let block = 0; block < 2 + random(3); block += 1) {
-        const label = word();
+        // Заголовок над подразделом: своих позиций у него нет
+        if (random(4) === 0) title(phrase());
+        const label = phrase();
         const inside = Array.from({ length: 2 + random(3) }, item);
         sections.push([label, inside]);
         if (merged) {
           merges.push(`A${rows.length + 1}:A${rows.length + inside.length}`);
           inside.forEach((name, i) => rows.push([i === 0 ? label : null, name, id]));
         } else {
-          // Строка раздела: с объединением на столбцы или без него
-          if (random(2) === 0) merges.push(`A${rows.length + 1}:C${rows.length + 1}`);
-          rows.push([label]);
+          title(label);
           inside.forEach((name) => rows.push(['-', name, id]));
         }
       }
-      const wanted = word();
-      const keep = random(4) === 0;
+      const wanted = phrase();
+      const said = random(4) === 0 ? `раздел ${wanted}` : wanted;
+      const keep = random(3) === 0;
       const condition = {
-        ...(random(2) === 0 ? { text: wanted } : { items: [wanted] }),
+        ...(random(2) === 0 ? { text: said } : { items: [said] }),
         ...(keep ? { keep } : {}),
       };
       const table = new PriceWorkbook(book({ rows, merges }));
-      const own = sections.filter(([label]) => label === wanted).flatMap(([, list]) => list);
-      const named = names.filter((name) => name.split(' ').includes(wanted));
-      const plan = planRows(table, [condition], []);
+      const mine = String(wordsOf(wanted));
+      const own = sections.filter(([label]) => String(wordsOf(label)) === mine)
+        .flatMap(([, list]) => list);
+      const named = names.filter((name) =>
+        wordsOf(wanted).every((one) => name.split(' ').includes(one)));
+      const allowed = new Set([...own, ...named]);
       const where = JSON.stringify({ at, rows, merges, condition });
-      const removedBy = (made: typeof plan): string[] =>
-        made.status === 'ok' ? made.removed.map(({ name }) => name).sort() : [];
-      const inverse = (list: string[]): string[] =>
-        (keep ? names.filter((name) => !list.includes(name)) : list).sort();
+      const removedBy = (made: ReturnType<typeof planRows>): string[] =>
+        made.status === 'ok' ? made.removed.map(({ name }) => name) : [];
+      /** Инвариант 3: файл без единой позиции не уходит. */
+      const someLeft = (made: ReturnType<typeof planRows>): void => {
+        if (made.status !== 'ok') return;
+        const gone = removedBy(made).filter((name) => names.includes(name)).length;
+        expect([where, gone < names.length && made.left > 0]).toEqual([where, true]);
+      };
+      const plan = planRows(table, [condition], []);
+      someLeft(plan);
       if (plan.status === 'ok') {
+        done += 1;
         const gone = removedBy(plan);
-        if (own.length > 0) expect([where, gone]).toEqual([where, inverse(own)]);
-        else if (!keep) {
-          expect([where, gone.filter((name) => !named.includes(name))]).toEqual([where, []]);
+        if (keep) {
+          const kept = names.filter((name) => !gone.includes(name));
+          const lost = [...allowed].filter((name) => !kept.includes(name));
+          expect([where, lost, kept.length > 0]).toEqual([where, [], true]);
+        } else {
+          expect([where, gone.filter((name) => !allowed.has(name))]).toEqual([where, []]);
         }
       }
       if (plan.status !== 'need_choice') continue;
       asked += 1;
       for (const choice of plan.choices.filter(({ match }) => match !== '')) {
         const picked = planRows(table, [{ ...condition, match: choice.match }], []);
-        if (picked.status === 'refused') continue;
-        const listed = choice.names.filter((name) =>
-          names.includes(name) || choice.match === 'строка');
-        const rowOnly = choice.match === 'строка';
-        const expected = rowOnly && !keep ? listed.sort() : inverse(listed.filter(
-          (name) => names.includes(name)));
-        // «Оставить всё» - удалять нечего, файл не отправляется
-        expect([where, choice.match, picked.status, removedBy(picked)])
-          .toEqual([where, choice.match, expected.length > 0 ? 'ok' : 'no_rows', expected]);
+        someLeft(picked);
+        if (picked.status !== 'ok') continue;
+        const listed = choice.names.filter((name) => names.includes(name));
+        const gone = removedBy(picked).filter((name) => names.includes(name)).sort();
+        const expected = keep ? names.filter((name) => !listed.includes(name)) : listed;
+        if (choice.names.length < MAX_NAMES) {
+          expect([where, choice.match, gone]).toEqual([where, choice.match, expected.sort()]);
+        }
       }
     }
-    expect(asked).toBeGreaterThan(0);
+    expect([asked > 0, done > 0]).toEqual([true, true]);
   }, FUZZ_TIMEOUT_MS);
 
   test('память номеров: правка исходного файла начинает цепочку заново', async () => {

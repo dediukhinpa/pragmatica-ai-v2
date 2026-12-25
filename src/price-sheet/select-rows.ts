@@ -138,6 +138,23 @@ const WEIGHT_TITLE = /(?<!\p{L})вес(?!\p{L})|масса|фасовк|объ[�
 const NOT_WEIGHT_TITLE = /заказ|короб|брутто|транспорт|паллет|цен/iu;
 const NUMBER_TITLE = /^\s*(?:№(?:\s*п\s*[/\\.]?\s*п\.?)?|n\s*п\/п)\s*$/iu;
 const PRICE_TITLE = /цен|стоим|ррц|руб|₽/iu;
+/** Только сами формы слова «раздел»: «разделочная» - другое слово. */
+const SECTION_WORDS: ReadonlySet<string> = new Set(
+  'раздел раздела разделу разделом разделе разделы разделов разделам разделами разделах'
+    .split(' '),
+);
+/** Ответ «по разделу» или «по группе» - целыми словами: «групповой набор» им не является. */
+const BY_SECTION =
+  /(?<!\p{L})(?:раздел(?:а|у|ом|е|ы|ов|ам|ами|ах)?|групп(?:а|ы|е|у|ой|ам|ами|ах)?)(?!\p{L})/u;
+/** Ответ «по весу» из столбца. */
+const BY_WEIGHT =
+  /(?<!\p{L})(?:вес(?:а|у|ом|е)?|фасовк(?:а|и|е|у|ой)|масс(?:а|ы|е|у|ой)|объем(?:а|у|ом|е)?)(?!\p{L})/u;
+const NO_UNIT = new RegExp(`без единиц|${BY_WEIGHT.source}`, 'u');
+/** Ответ «по названию». */
+const BY_NAME = /(?<!\p{L})(?:название|названию|названия|названии|наименовани[еюяи])(?!\p{L})/u;
+/** Подпись столбца названий целиком: раздел «Товары для дома» ею не является. */
+const HEADER_WORD =
+  /^\s*(?:наименование|название|товар|номенклатура|продукция)(?:\s+(?:товара|продукции))?\s*$/iu;
 /** «Сумма Вашего заказа» с формулой - тоже итог, хотя слова «итого» в ней нет. */
 const ORDER_TOTAL = /сумма[^.]{0,40}заказ/iu;
 const CODE_TITLE = /артикул|(?<!\p{L})(?:код|арт\.?|sku|ean)(?!\p{L})|штрих|barcode/iu;
@@ -145,7 +162,7 @@ const CODE_TITLE = /артикул|(?<!\p{L})(?:код|арт\.?|sku|ean)(?!\p{L
 const NOT_CODE_TITLE =
   /цен|стоим|ррц|мрц|опт|розн|руб|₽|(?<!\p{L})вес|масса|фасовк|объ[её]м|кол|шт|срок|дней|годн|остат/iu;
 const UNIT_WORD =
-  /(?<!\p{L})(килограмм\p{L}*|кг|грамм\p{L}*|гр|г|миллилитр\p{L}*|мл|литр\p{L}*|л)(?!\p{L})/iu;
+  /(?<!\p{L})((?:кило|милли)?(?:грамм|литр)(?:ы|ах|ов|а)?|кг|гр|г|мл|л)(?!\p{L})/iu;
 /** Число без единицы в столбце веса: килограммы или граммы, неизвестно. */
 const PLAIN_NUMBER = /^\d+(?:[.,]\d+)?$/;
 const WEIGHT_TOKEN =
@@ -223,7 +240,7 @@ function titlesUnderHeader(grid: Grid, nameCol: number): number[] {
       item.left <= only.col && only.col <= item.right);
     const vertical = area !== undefined && area.bottom > area.top;
     // Подзаголовки шапки стоят правее названий, строки разделов - под ними или левее
-    if (vertical || only.col > nameCol || NAME_TITLE.test(only.value)) break;
+    if (vertical || only.col > nameCol || HEADER_WORD.test(only.value)) break;
     out.unshift(row);
   }
   // Без строки подписей выше это не раздел, а сама шапка
@@ -363,7 +380,7 @@ function polarity(words: readonly string[], at: number): Polarity {
   if (before === 'без') return 'без';
   if (before === 'с' || before === 'со') return 'с';
   if (before === 'и') return polarity(words, at - 2);
-  return before !== undefined && /^(?:добав|содержан)/u.test(before)
+  return before !== undefined && /^(?:добавлени[яей]|содержани[яей])$/u.test(before)
     ? polarity(words, at - 1) : '';
 }
 
@@ -545,7 +562,7 @@ function twoWays(
   const byName: [string, Hit[]] = ['по названию', named];
   const byOther: [string, Hit[]] = [other.label, other.hits];
   if (match === 'all') return took(all, [byName, byOther]);
-  if (/назван|наименован/u.test(match)) return took(named, [byName]);
+  if (BY_NAME.test(match)) return took(named, [byName]);
   if (match !== '') {
     const asked = match === normalize(other.match) || other.aliases.test(match) ||
       other.letters.includes(match);
@@ -590,7 +607,7 @@ function byWeight(request: DeleteRequest, views: readonly SheetView[]): Selected
         label: `в столбце «${title}» стоит ` +
           `${bareWeight(first.view, first.position.row, wanted)} без единицы`,
         match: 'без единицы',
-        aliases: /без единиц|вес|фасовк|масса/u,
+        aliases: NO_UNIT,
         letters: col === undefined ? [] : [columnLetters(col).toLowerCase()],
       },
       minus(both, named).length > 0,
@@ -603,7 +620,7 @@ function byWeight(request: DeleteRequest, views: readonly SheetView[]): Selected
       hits: column,
       label: `по столбцу «${title}»`,
       match: title,
-      aliases: /вес|фасовк|масса|объем/u,
+      aliases: BY_WEIGHT,
       letters: col === undefined ? [] : [columnLetters(col).toLowerCase()],
     },
     (nameConflict && column.length > 0) || (columnConflict && named.length > 0),
@@ -668,12 +685,13 @@ function byText(
   }
   const named = hitting(inName, 'exact');
   const section = hitting(inSection, 'exact');
-  const nested = minus(named, section).length === 0 || minus(section, named).length === 0;
+  // Сюда доходят подписи длиннее условия: раздел, названный лишь частью, сразу не удаляется
+  const partial = minus(section, named).length > 0;
   return twoWays(
     request,
     named,
-    { hits: section, label: 'по разделу', match: 'раздел', aliases: /раздел|групп/u, letters: [] },
-    !nested,
+    { hits: section, label: 'по разделу', match: 'раздел', aliases: BY_SECTION, letters: [] },
+    partial,
   );
 }
 
@@ -886,9 +904,51 @@ function allSections(views: readonly SheetView[]): Section[] {
   });
 }
 
+/** Подразделы заголовка без своих позиций: строки под ним до следующего такого же. */
+function subsectionsOf({ view, position }: Hit): Array<{ title: Hit; hits: Hit[] }> {
+  const after = view.sectionRows.filter(({ row }) => row > position.row)
+    .map((row) => headerHit(view, row))
+    .map((title) => ({ title, hits: under([title]) }));
+  const next = after.findIndex(({ hits }) => hits.length === 0);
+  return next < 0 ? after : after.slice(0, next);
+}
+
+/** Заголовок без своих позиций названием раздела не удаляется и не оставляется сразу. */
+function byEmptyTitle(
+  request: DeleteRequest,
+  titles: readonly Hit[],
+  label: string,
+): Selected {
+  const subs = titles.flatMap(subsectionsOf);
+  const hits = unite(...subs.map((sub) => sub.hits));
+  const names = subs.map((sub) => `«${short(sub.title.position.name)}»`).join(', ');
+  const heads = unite(titles, subs.map((sub) => sub.title));
+  const below: RowChoice = {
+    ...choice(`подразделы под «${label}»: ${names}`, 'подразделы', hits),
+    names: unite(request.keep === true ? [] : heads, hits).slice(0, MAX_NAMES)
+      .map(({ position }) => short(position.name)),
+  };
+  const options = [
+    ...(request.keep === true ? [] : [choice(`только строка «${label}»`, 'строка', titles)]),
+    ...(hits.length > 0 ? [below] : []),
+  ];
+  const match = normalize(request.match ?? '');
+  if (match === 'подразделы' && hits.length > 0) return { hits, options, headers: heads };
+  if (match === 'строка' && request.keep !== true) return { hits: [...titles], options };
+  if (options.length === 0) return { refuse: `под заголовком «${label}» нет позиций` };
+  return {
+    ask: options,
+    problem: `под заголовком «${label}» своих позиций нет` +
+      (names === '' ? '' : `, под ним подразделы ${names}: что именно нужно`),
+  };
+}
+
 /** Слово «раздел» в просьбе и в подписи подписью не считается. */
-const bare = (value: string): string =>
-  normalize(value).split(' ').filter((word) => !word.startsWith('раздел')).join(' ');
+const bare = (value: string): string => normalize(value).split(' ')
+  // «Из раздела X»: предлог уходит вместе со словом «раздел»
+  .filter((word, at, words) => !SECTION_WORDS.has(word) &&
+    !(OPTIONAL_WORDS.has(word) && SECTION_WORDS.has(words[at + 1] ?? '')))
+  .join(' ');
 
 /** Условие и подпись раздела - одни и те же слова. */
 function isNamed({ label, vague }: Section, asked: string): boolean {
@@ -916,10 +976,15 @@ function bySection(request: DeleteRequest, views: readonly SheetView[]): Selecte
   const rows = unite(...found.filter(({ vague }) => vague).map(({ title }) => title));
   const titles = unite(...found.map(({ title }) => title));
   const direct = unite(...covered.map((item) => directly(request, views, bare(item))));
+  const label = titles.length > 0 ? short(titles[0]?.position.name ?? '') : (covered[0] ?? '');
+  const bareTitle = found.some(({ hits }) => hits.length === 0);
+  // Свои позиции есть только у совпадений по названию - их предлагает общий вопрос ниже
+  if (own.length === 0 && direct.length === 0 && extra.length === 0) {
+    return byEmptyTitle(request, titles, label);
+  }
   // Позиция ровно с названием раздела внутри него: удалить её одну или весь раздел
   const twin = request.items !== undefined && own.length > 1 && direct.some(({ position }) =>
     covered.some((item) => normalize(position.name) === normalize(item)));
-  const label = titles.length > 0 ? short(titles[0]?.position.name ?? '') : (covered[0] ?? '');
   const named: Array<[string, string, Hit[], Hit[]]> = [
     ...(rows.length > 0
       ? [[`только строка «${label}»`, 'строка', unite(rows, extra), []] as
@@ -944,7 +1009,7 @@ function bySection(request: DeleteRequest, views: readonly SheetView[]): Selecte
     return { ...item, names: listed.slice(0, MAX_NAMES) };
   });
   const match = normalize(request.match ?? '');
-  const sure = rows.length === 0 && !twin && minus(direct, own).length === 0;
+  const sure = rows.length === 0 && !twin && !bareTitle && minus(direct, own).length === 0;
   const picked = named.find(([, value]) => value === match) ??
     (sure ? named.find(([, value]) => value === 'раздел') : undefined);
   if (picked === undefined) {
@@ -1380,10 +1445,8 @@ export function planRows(
     const insert = (inserts.get(view) ?? []).map((item) => item.insert);
     left += view.positions.length - gone + insert.length;
     if (remove.size === 0 && insert.length === 0) continue;
-    // «Оставь только строку»: сама строка остаётся на листе
-    const rowKept = keepHits.some((hit) =>
-      hit.view === view && !view.positions.includes(hit.position));
-    if (gone === view.positions.length && !rowKept) {
+    // Строка заголовка позицией не считается: файл без позиций не уходит никогда
+    if (gone === view.positions.length) {
       return {
         status: 'refused',
         problem: `так на листе «${view.sheet}» не останется ни одной позиции`,
