@@ -9,7 +9,7 @@
 # PORTFOLIO_DISK_SYNC_ENABLED=true, SUPPLIER_MAIL_PROPOSALS_INFO_ENABLED=true,
 # SUPPLIER_FILES_ENABLED=true, BITRIX24_LARGE_UPLOAD_MODE=link, заданы BITRIX24_WEBHOOK_URL,
 # BITRIX24_LARGE_UPLOAD_FOLDER_ID, CRM_SUPPLIERS_REPORT_THREAD_ID, INFO_MAILBOX_ENRICH_ADDRESS
-# (непустые, значения не печатаются). Миграций .84 нет (033 - в учёте с patch-226): 031 и 032 уже применены патчем 216, к
+# (непустые, значения не печатаются). Миграций .84 нет: 031, 032 (patch-216), 033 (patch-226), к
 # базе патч не обращается (сборщик проверяет, что db/ после ревизии боя не менялась). Перед
 # пересозданием app патч
 # запускает контроль паузы ботов (tools/check-bots-idle.sh, только чтение): занято - ждёт и

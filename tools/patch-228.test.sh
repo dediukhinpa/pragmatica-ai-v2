@@ -974,7 +974,7 @@ assert "патч не делает копий базы и миграций (не
 assert "контроль паузы ботов только читает (нет записей и изменяющих команд docker)" \
   "! grep -vE '^[[:space:]]*#' '$ROOT/tools/check-bots-idle.sh' \
      '$ROOT/deploy/lib/bots-idle-gate.sh' \
-   | grep -qE 'INSERT|UPDATE |DELETE|DROP|ALTER|docker (stop|rm|restart|kill|up)| up -d'" 
+   | grep -qE 'INSERT|UPDATE |DELETE|DROP|ALTER|docker (stop|rm|restart|kill|up)| up -d'"
 assert "digest образов в патче не закреплены (только сумма lock 201)" \
   "! grep -qE 'sha256:[0-9a-f]{64}' '$SRC/patch.sh'"
 KNOWN="$(sed -n 's/^KNOWN_LOCK_SUM_227="\(.*\)"$/\1/p' "$SRC/patch.sh")"
