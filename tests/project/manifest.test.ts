@@ -29,7 +29,7 @@ describe('манифест Прагматики', () => {
       'supplier-help',
       'supplier-template',
     ]);
-    expect(pragmatikaProject.chat.fileHandlers).toHaveLength(1);
+    expect(pragmatikaProject.chat.fileHandlers).toHaveLength(2);
   });
 
   test('плановые задачи: мониторинг, диск, почта, архив, реестр, CRM, дообогащение', () => {
