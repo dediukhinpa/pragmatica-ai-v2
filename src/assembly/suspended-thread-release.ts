@@ -4,6 +4,7 @@ import { isRepeatGuardQuestion } from './repeat-call-guard';
 import { forgetEmployeeText } from '../request-intake-grounding';
 import { pragmatikaRuntime } from '../runtime';
 import { dropRowQuestion } from '../price-sheet-question';
+import { dropRecap } from '../price-turn-recap';
 import type {
   AgentDeclaration,
   AgentEvent,
@@ -62,7 +63,10 @@ type RuntimeMethods = Pick<AgentRuntime, 'run' | 'stream' | 'resume' | 'streamRe
 /** Метка на прототипе: обёртки уже установлены. */
 const INSTALLED = Symbol.for('pragmatika.suspendedRelease.installed');
 
-const current: { log: WrapLog | undefined } = { log: undefined };
+const current: {
+  log: WrapLog | undefined;
+  otherBot: ((threadId: string) => boolean) | undefined;
+} = { log: undefined, otherBot: undefined };
 
 function note(event: string, fields: Record<string, string | number>): void {
   try {
@@ -302,6 +306,10 @@ function installNewDialog(): void {
       await forgetEmployeeText(pragmatikaRuntime()?.state, threadId).catch(() => undefined);
       // .84i: и вопрос о строках прайса: переписки с ним больше нет.
       await dropRowQuestion(pragmatikaRuntime()?.state, threadId).catch(() => undefined);
+      // Пакет 230: и справку о прошлом ходе.
+      if (current.otherBot?.(threadId) !== true) {
+        await dropRecap(pragmatikaRuntime()?.state, threadId).catch(() => undefined);
+      }
     }
     // Только ручная кнопка (`rejectRunning`); автосессия приостановленный тред не трогает.
     if (result.status !== 'suspended' || options?.rejectRunning !== true) return result;
@@ -323,7 +331,12 @@ function installNewDialog(): void {
 }
 
 /** Настроить журнал и поставить обёртки (вызывает сборка агентов; повтор заменяет журнал). */
-export function configureSuspendedRelease(options: { log?: WrapLog | undefined }): void {
+export function configureSuspendedRelease(options: {
+  log?: WrapLog | undefined;
+  /** Тред заведомо не бота прайсов: его справку при «Новом диалоге» не трогаем. */
+  otherBot?: ((threadId: string) => boolean) | undefined;
+}): void {
   current.log = options.log;
+  current.otherBot = options.otherBot;
   install();
 }

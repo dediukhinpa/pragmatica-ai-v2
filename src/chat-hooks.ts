@@ -68,6 +68,7 @@ import { SUPPLIER_HELP_TEXT } from './agents/suppliers/prompt';
 import { retiredPriceJumpButton } from './kit/app/chat-pump.owned';
 import { directiveOfRead, readIncoming } from './incoming-reading-flow';
 import { dropRowQuestion, noteRowReply } from './price-sheet-question';
+import { dropRecap, noteRecapReply, priceRecapBlock } from './price-turn-recap';
 import { pragmatikaRuntime, type PragmatikaRuntime } from './runtime';
 import {
   DISCOVERY_FORCE_BLOCK_ID,
@@ -663,6 +664,8 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
   // .84i: агенту прайсов разбирается ответ на вопрос о строках; прочих агентов это не касается.
   if (services.agentId === PRICES_AGENT_ID && event.userId !== '') {
     const now = pragmatikaRuntime()?.clock.now() ?? new Date();
+    // Пакет 230: факты прошлого хода переходят в показ на этой реплике; сбоев не бросает.
+    await noteRecapReply(services.state, event.threadId, event.text, event.sourceKey, now);
     await noteRowReply(
       services.state, event.threadId, event.text, event.sourceKey, now,
     );
@@ -685,6 +688,8 @@ export const rowQuestionFileHandler: ChatFileHandler = {
   async handle(_file, context) {
     if (context.agentId !== PRICES_AGENT_ID) return null;
     await dropRowQuestion(pragmatikaRuntime()?.state, context.threadId).catch(() => undefined);
+    // Пакет 230: с новым файлом прошлая справка не связана.
+    await dropRecap(pragmatikaRuntime()?.state, context.threadId).catch(() => undefined);
     return null;
   },
 };
@@ -783,7 +788,8 @@ async function noteEmployeeContact(
 /**
  * Блоки состояния хода агента «Поиск поставщика»: активная заявка треда и открытое предложение
  * завести карточки по письмам. Блоки независимы: сбой одного (в журнал - только код) не отнимает
- * другой. У остальных агентов блоков нет.
+ * другой. Агенту прайсов - справка о прошлом
+ * ходе (пакет 230).
  */
 export const projectStateBlock: ChatStateBlock = async (threadId, agentId) => {
   const runtime = pragmatikaRuntime();
@@ -795,6 +801,10 @@ export const projectStateBlock: ChatStateBlock = async (threadId, agentId) => {
     threadId,
     runtime.clock.now(),
   ).catch(() => []);
+  if (agentId === PRICES_AGENT_ID) {
+    const recap = await priceRecapBlock(runtime.state, threadId, runtime.clock.now());
+    if (recap !== null) return [...switchBlocks, recap];
+  }
   if (agentId !== ORDER_CALC_AGENT_ID) return switchBlocks.length === 0 ? null : switchBlocks;
   const active = await activeRequestBlocks(runtime.orderCalc, threadId);
   // patch-154: просьба о базе в реплике хода - блок-принуждение первым (важнее справок).
