@@ -343,6 +343,7 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/create-file-price-guard.ts',
   'src/price-sheet-tool.ts',
   'src/price-sheet-question.ts',
+  'src/price-turn-recap.ts',
   'src/employee-reason.ts',
   'src/price-sheet/steps.ts',
   'src/turn-file-buffer.ts',

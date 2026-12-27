@@ -86,6 +86,8 @@ const OWNED_ROOT_FILES = [
   // Пакет 225: расчёт столбца и шапка на месте, перевод старого xls.
   'price-sheet-question.ts',
   'price-sheet-tool.ts',
+  // Пакет 230: справка боту прайсов о прошлом ходе.
+  'price-turn-recap.ts',
   'xls-convert-client.ts',
   'price-column-client.ts',
   'price-edit-db-write.ts',

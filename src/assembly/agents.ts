@@ -15,6 +15,7 @@ import {
   WebSearchLimiter,
   createDurableSteps,
   isValidBotId,
+  parseBindingThread,
   type AgentDeclaration,
   type FileChange,
   type FileEntry,
@@ -96,6 +97,7 @@ import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { configureSuspendedRelease } from './suspended-thread-release';
 import { installVoiceIncoming } from './voice-incoming';
+import { withPriceRecap } from '../price-turn-recap';
 import { watchChatFailures } from '../chat-failure-watch';
 import { configureFillReportGuard } from './fill-report-guard';
 import { withPriceCopyTools } from './price-copy-tools';
@@ -359,7 +361,13 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
   applyChatReplyRedelivery(services.chat, services.log);
   // Жалоба 5 (18.12): пути с `_` не должны становиться курсивом `[i]` платформы.
   applyPathItalicGuard(services.chat);
-  configureSuspendedRelease({ log: services.log });
+  // Пакет 230: «Новый диалог» в чате другого бота справку прайсов не трогает.
+  const pricesBot = botOf(ctx, PRICES_AGENT_ID);
+  configureSuspendedRelease({
+    log: services.log,
+    otherBot: (threadId) =>
+      pricesBot !== undefined && (parseBindingThread(threadId)?.botId ?? pricesBot) !== pricesBot,
+  });
   installVoiceIncoming();
   // patch-199: сообщение сотрудника с отказом - событие журнала; повтор подряд - сообщение
   // оператору в тред владельца.
@@ -1499,7 +1507,8 @@ function declarationsOf(
         });
   const guardedTools = (declaration: AgentDeclaration): AgentDeclaration =>
     withWorkbookNotes(withSiteBudget(withToolCallNotes(
-      repeatGuard.wrapDeclaration(
+      // Пакет 230: факты вызовов агента прайсов для справки следующей реплики.
+      withPriceRecap(repeatGuard.wrapDeclaration(
         withFormArgsMemory(
           // patch-163: контакты поставщика показывает код (`showSupplierContacts`); повторный
           // показ шорт-листа кодом получает свой ключ операции.
@@ -1528,7 +1537,7 @@ function declarationsOf(
           services.clock,
           services.log,
         ),
-      ),
+      ), services.state, services.clock),
     )));
   // patch-172: имена всех инструментов агента - для страховки итога (`scrubToolNames`).
   const guarded = (declaration: AgentDeclaration): AgentDeclaration =>

@@ -42,7 +42,7 @@ export const PRICE_SHEET_TOOL = 'updatePriceSheet';
 /** Новый прайс с шапкой из текста сотрудника. */
 export const PRICE_TABLE_TOOL = 'createPriceTable';
 /** Вместо пути: последний файл, который бот отправил в этот чат. */
-const LAST_FILE = 'last';
+export const LAST_FILE = 'last';
 
 /** Вместо столбца: все столбцы с ценами. */
 const ALL_PRICES = '*';

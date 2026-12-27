@@ -205,11 +205,15 @@ export interface TurnFileStore {
   closed: boolean;
   /** Что сделать по окончании хода, после отправки файлов. */
   readonly afterClose: Array<() => void>;
+  /** Отложенные файлы, не дошедшие до сотрудника (ключи как в `pending`); после flush. */
+  readonly undelivered: Set<string>;
 }
 
 /** Создать пустое хранилище хода. */
 export function createTurnFileStore(): TurnFileStore {
-  return { pending: new Map(), pendingBytes: 0, closed: false, afterClose: [] };
+  return {
+    pending: new Map(), pendingBytes: 0, closed: false, afterClose: [], undelivered: new Set(),
+  };
 }
 
 const turnContext = new AsyncLocalStorage<TurnFileStore>();
@@ -479,12 +483,14 @@ export async function flushTurnFiles(
 ): Promise<void> {
   try {
     const files = [...store.pending.values()];
+    // Пока отправка не подтверждена, файл считается не дошедшим
+    for (const key of store.pending.keys()) store.undelivered.add(key);
     store.pending.clear();
     store.pendingBytes = 0;
     store.closed = true;
     if (files.length === 0) return;
     try {
-      await sendAll(files, outcome);
+      await sendAll(files, outcome, store.undelivered);
     } finally {
       // Файлы на диске, до которых отправка не дошла (сбой посреди конца хода), не остаются.
       for (const file of files) await releaseDisk(file);
@@ -497,7 +503,9 @@ export async function flushTurnFiles(
 }
 
 /** Отправить файлы хода по порядку и при ошибке хода - пометку на каждый тред. */
-async function sendAll(files: readonly PendingFile[], outcome: 'ok' | 'failed'): Promise<void> {
+async function sendAll(
+  files: readonly PendingFile[], outcome: 'ok' | 'failed', undelivered: Set<string>,
+): Promise<void> {
   const threads = new Map<string, { inner: ChatChannel; keys: string[] }>();
   let sent = 0;
   for (const file of files) {
@@ -506,6 +514,7 @@ async function sendAll(files: readonly PendingFile[], outcome: 'ok' | 'failed'):
     threads.set(file.threadId, thread);
     if (await sendPending(file)) {
       sent += 1;
+      undelivered.delete(`${file.threadId}\u0000${file.name}`);
     } else {
       const key = noteKey('failed-file', file.threadId, [file.key]);
       await sendNote(file.inner, file.threadId, fileSendFailedText(file.name), key);
