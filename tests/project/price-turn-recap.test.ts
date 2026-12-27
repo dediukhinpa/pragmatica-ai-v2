@@ -13,6 +13,8 @@ import type {
 import { composeProduction, type ProductionConfig } from '@business-ai/core/compose';
 import { ORDER_CALC_AGENT_ID } from '../../src/agents/order-calc';
 import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
+import { setActiveRequest } from '../../src/agents/order-calc/active-request';
+import { notifyVoiceText } from '../../src/assembly/voice-incoming';
 import { DISK_SYNC_THREAD_PREFIX } from '../../src/agents/prices/price-disk-sync';
 import { configureSuspendedRelease } from '../../src/assembly/suspended-thread-release';
 import { projectOnIncoming, projectStateBlock, rowQuestionFileHandler } from '../../src/chat-hooks';
@@ -33,6 +35,7 @@ import {
 import {
   EMPLOYEE_THREAD, buildFullPricesDeps, type FullPricesDeps,
 } from '../agents/prices-support';
+import { REQUEST_ID, buildOrderDeps } from '../agents/order-support';
 import { messageEvent } from './chat-support';
 import { book, type Value } from './price-rows-fixture';
 import { nullDb, pragmatikaEnv } from './support';
@@ -229,12 +232,17 @@ describe('белый список', () => {
         samples: [{ how: '+10%' }],
       }, {
         source: 'C', target: 'D', written: 2, priceRows: 3,
-        samples: [{ how: '+10%, Мармелад, -50 руб, ×1,92, НДС 10% -> 22%, без НДС 22%' }],
+        samples: [{ how: '+10%, +10%, -50 руб, ×1,92, НДС 10% -> 22%, без НДС 22%' }],
+      }, {
+        source: 'C', target: 'E', written: 2, priceRows: 3,
+        samples: [{ how: '×1,92' }, { how: '+10%, Мармелад' }],
       }],
     });
     expect(facts.status).toBeUndefined();
-    expect(facts.fills).toEqual([{ source: 'C', target: 'D', written: 2, priceRows: 3 }]);
-    expect(facts.steps).toEqual(['+10%', '-50 руб', '×1,92', 'НДС 10% -> 22%', 'без НДС 22%']);
+    expect(facts.fills).toEqual([{
+      source: 'C', target: 'D', written: 2, priceRows: 3,
+      how: ['+10%, +10%, -50 руб, ×1,92, НДС 10% -> 22%, без НДС 22%'],
+    }, { source: 'C', target: 'E', written: 2, priceRows: 3, how: [] }]);
   });
 });
 
@@ -260,7 +268,7 @@ describe('настоящие ответы updatePriceSheet', () => {
       '- updatePriceSheet: status=need_choice, delivered=false; нужен выбор строк: ' +
         'по названию - 12, по столбцу - 1, все - 13',
       '- updatePriceSheet: status=sent, delivered=true, headerRows=4; ' +
-        'столбцы C→C (посчитано 3 из 3); действия +10%; удалено 13, добавлено 0, осталось 3',
+        'столбец C→C (посчитано 3 из 3): +10%; удалено 13, добавлено 0, осталось 3',
     ]);
     expect(text).toStartWith('Справка кода о прошлом ходе: это факты, а не просьба сотрудника.');
     expect(text?.length).toBeLessThanOrEqual(PRICE_RECAP_MAX_CHARS);
@@ -337,12 +345,15 @@ describe('что записывается', () => {
 
   test('после отправленного файла названо, к какому файлу просьба; без файла - нет', () => {
     const sent = { tool: 'updatePriceSheet', status: 'sent', delivered: true,
-      steps: ['+10%', '+1 500 руб'] };
-    expect(recapText([sent])).toContain('path="last"');
-    expect(recapText([sent])).toContain('+1 500 руб');
+      fills: [{
+        source: 'C', target: 'C', written: 1, priceRows: 1, how: ['+10%, +1 500 руб'],
+      }] };
+    expect(recapText([sent], false)).not.toContain('path="last"');
+    expect(recapText([sent], true)).toContain('path="last"');
+    expect(recapText([sent], true)).toContain('+1 500 руб');
     const asked = { tool: 'updatePriceSheet', status: 'need_choice', delivered: false };
-    expect(recapText([asked])).not.toContain('last');
-    expect(recapText([sent, asked]).length).toBeLessThanOrEqual(PRICE_RECAP_MAX_CHARS);
+    expect(recapText([asked], true)).not.toContain('last');
+    expect(recapText([sent, asked], true).length).toBeLessThanOrEqual(PRICE_RECAP_MAX_CHARS);
   });
 
   test('суммы скана не пишутся, длинный текст не длиннее предела', async () => {
@@ -352,14 +363,14 @@ describe('что записывается', () => {
       tool: `normalizePriceTable${index}`,
       numbers: { sourceRowCount: 100_000, itemsCount: 100_000, skippedCount: 100_000 },
     }));
-    const text = recapText(long);
+    const text = recapText(long, true);
     expect(text.length).toBeLessThanOrEqual(PRICE_RECAP_MAX_CHARS);
     // Отбрасываются самые ранние, последний вызов остаётся
     expect(text).toContain('normalizePriceTable5');
     expect(text).not.toContain('normalizePriceTable0');
     const huge = { tool: 'x', numbers: Object.fromEntries(
       Array.from({ length: 60 }, (_, index) => [`field${index}`, 100_000])) };
-    expect(recapText([huge]).length).toBeLessThanOrEqual(PRICE_RECAP_MAX_CHARS);
+    expect(recapText([huge], true).length).toBeLessThanOrEqual(PRICE_RECAP_MAX_CHARS);
   });
 });
 
@@ -477,6 +488,148 @@ describe('что снимает справку', () => {
     await armed();
     deps.clock.advance(13 * HOUR_MS);
     expect(await priceRecapBlock(deps.state, EMPLOYEE_THREAD, deps.clock.now())).toBeNull();
+  });
+});
+
+describe('файл дошёл или нет', () => {
+  const priced = async (): Promise<void> => {
+    await hear('подними на 10%');
+    await sheet({
+      path: await put(), fills: [{ source: 'Цена', target: 'Цена', steps: ['+10%'] }],
+    });
+  };
+
+  test('дошёл: «отправлено» и подсказка о последнем файле', async () => {
+    await priced();
+    await hear('спасибо');
+    const text = await block();
+    expect(text).toContain('status=sent, delivered=true');
+    expect(text).toContain('path="last"');
+  });
+
+  test('канал не принял: «файл не дошёл», без «отправлено» и подсказки', async () => {
+    deps = await buildFullPricesDeps();
+    deps.chat.sendFile = async () => {
+      throw new Error('портал недоступен');
+    };
+    deps.chat = turnFileChat(deps.chat) as FullPricesDeps['chat'];
+    configureTurnFileBuffer({ enabled: true, retryDelayMs: 0 });
+    setPragmatikaRuntime(
+      { state: deps.state, clock: deps.clock } as unknown as PragmatikaRuntime);
+    tool = wrap(updatePriceSheet as unknown as AnyToolDefinition);
+    await priced();
+    await hear('где файл?');
+    const text = await block();
+    expect(text).toContain('- updatePriceSheet: файл не дошёл до сотрудника; ');
+    expect(text).not.toContain('status=sent');
+    expect(text).not.toContain('delivered');
+    expect(text).not.toContain('path="last"');
+  });
+
+  test('до конца хода отправка не подтверждена', async () => {
+    await hear('подними');
+    const store = createTurnFileStore();
+    const input = updatePriceSheet.inputSchema.parse({
+      path: await put(), fills: [{ source: 'Цена', target: 'Цена', steps: ['+10%'] }],
+    });
+    await runInTurnFileStore(store, () => tool.execute(input, deps, context()));
+    // Конец хода не случился (процесс упал): отправленным файл не называется
+    await hear('что там?');
+    const text = await block();
+    expect(text).toContain('отправка файла не подтверждена');
+    expect(text).not.toContain('status=sent');
+    expect(text).not.toContain('path="last"');
+  });
+
+  test('последнего файла в кэше нет: подсказки нет', async () => {
+    await priced();
+    await hear('спасибо');
+    resetTurnFileBufferForTests();
+    const text = await block();
+    expect(text).toContain('status=sent');
+    expect(text).not.toContain('path="last"');
+  });
+});
+
+describe('действия по столбцам', () => {
+  const lines = async (fills: object[]): Promise<string> => {
+    await hear('посчитай');
+    await sheet({ path: await put(), fills });
+    await hear('сделай так же');
+    return (await block()) ?? '';
+  };
+
+  test('у каждого столбца свои, повторы не склеены', async () => {
+    const text = await lines([
+      { source: 'Цена', target: 'Цена', steps: ['+10%', '+10%'] },
+      { source: 'Цена', target: 'РРЦ', steps: ['+20%'] },
+    ]);
+    expect(text).toContain('столбец C→C (посчитано 16 из 16): +10%, +10%; ' +
+      'столбец C→D (посчитано 16 из 16): +20%');
+  });
+
+  test('разные действия по строкам', async () => {
+    const text = await lines([{
+      source: 'Цена', target: 'РРЦ',
+      byColumn: { column: 'Вес, кг', rules: [
+        { equals: '3 кг', steps: ['*1,92'] }, { equals: '2 кг', steps: ['*1,71'] },
+      ] },
+    }]);
+    expect(text).toContain('): по строкам по-разному: ×1,92 | ×1,71');
+  });
+});
+
+describe('голосовое', () => {
+  /** Насос ровно в той части, которой пользуется обёртка голосовых. */
+  async function voice(text: string, sourceKey: string): Promise<void> {
+    const message = messageEvent(text, { threadId: EMPLOYEE_THREAD });
+    const origins = new WeakMap<object, object>([[message, { kind: 'file', sourceKey }]]);
+    turnNumber += 1;
+    await notifyVoiceText({
+      origins,
+      agentOf: () => ({ id: PRICES_AGENT_ID }),
+      notifyIncoming: (event: Extract<ChatEvent, { kind: 'message' }>) =>
+        projectOnIncoming(event, {
+          state: deps.state, agentId: PRICES_AGENT_ID, log: () => undefined,
+        }),
+    }, message as Extract<ChatEvent, { kind: 'message' }>);
+  }
+
+  test.each(['после текста', 'после голосового'])(
+    '«да» %s - новая реплика, а не повтор', async (before) => {
+      await hear('раз');
+      await call('reportToManager', { delivered: true });
+      if (before === 'после текста') await hear('да');
+      else await voice('да', 'v1');
+      await call('markPriceMailHandled', { status: 'handled' });
+      await voice('да', 'v2');
+      expect(await block()).toContain('markPriceMailHandled');
+      expect(await block()).not.toContain('reportToManager');
+      // Повтор того же голосового показывает то же
+      const shown = await block();
+      await voice('да', 'v2');
+      expect(await block()).toBe(shown);
+    });
+});
+
+describe('блоки агента заказов', () => {
+  test('байт в байт: со справкой в хранилище и без неё', async () => {
+    const order = await buildOrderDeps();
+    await setActiveRequest(order, EMPLOYEE_THREAD, REQUEST_ID);
+    setPragmatikaRuntime(
+      { state: order.state, clock: order.clock, orderCalc: order } as unknown as PragmatikaRuntime);
+    const blocks = async (): Promise<string> =>
+      JSON.stringify(await projectStateBlock(EMPLOYEE_THREAD, ORDER_CALC_AGENT_ID));
+    const without = await blocks();
+    expect(without).toContain('"text"');
+    const slot = {
+      turn: 1, expiresAt: '2999-01-01T00:00:00.000Z',
+      calls: [{ tool: 'updatePriceSheet', status: 'sent', delivered: true }],
+    };
+    await order.state.put(
+      PRICE_RECAP_NAMESPACE, EMPLOYEE_THREAD, { shown: slot, pending: slot });
+    expect(await priceRecapBlock(order.state, EMPLOYEE_THREAD, order.clock.now())).not.toBeNull();
+    expect(await blocks()).toBe(without);
   });
 });
 

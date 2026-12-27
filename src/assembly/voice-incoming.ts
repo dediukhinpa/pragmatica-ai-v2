@@ -1,5 +1,6 @@
 import type { ChatEvent } from '@business-ai/core';
 import { ChatPump } from '@business-ai/core/compose';
+import { noteVoiceSourceKey } from '../price-turn-recap';
 
 /**
  * R1 (.82): распознанное голосовое проходит хук входящих так же, как текст.
@@ -67,7 +68,10 @@ export async function notifyVoiceText(
   try {
     const origins = Reflect.get(pump, 'origins') as WeakMap<ChatEvent, ChatEvent> | undefined;
     if (!(origins instanceof WeakMap)) return reportMissing(pump, 'origins');
-    if (origins.get(event)?.kind !== 'file') return;
+    const origin = origins.get(event);
+    if (origin?.kind !== 'file') return;
+    // Пакет 230: два голосовых «да» - разные реплики, справка различает их по ключу события.
+    noteVoiceSourceKey(event, origin.sourceKey);
     const notify = Reflect.get(pump, 'notifyIncoming') as Notify | undefined;
     const agentOf = Reflect.get(pump, 'agentOf') as ((e: ChatEvent) => unknown) | undefined;
     if (typeof notify !== 'function') return reportMissing(pump, 'notifyIncoming');

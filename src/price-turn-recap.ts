@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   chatThreadOf, CancelledError, isDomainError, readState, stableHash, ToolSuspension, writeState,
 } from '@business-ai/core';
@@ -10,6 +12,9 @@ import { PRICES_AGENT_ID } from './agents/prices/deps';
 import { DISK_SYNC_THREAD_PREFIX } from './agents/prices/price-disk-sync';
 import { kindOf } from './price-sheet-question';
 import { LAST_FILE, PRICE_SHEET_TOOL } from './price-sheet-tool';
+import {
+  currentTurnFiles, isTurnFileBufferEnabled, lastTurnFileOf, type TurnFileStore,
+} from './turn-file-buffer';
 
 /**
  * Справка боту прайсов о прошлом ходе (пакет 230). Между репликами модель видит только тексты и
@@ -33,7 +38,8 @@ const TTL_MS = TTL_HOURS * MS_PER_HOUR;
 const PRINT_CHARS = 16;
 const MAX_NUMBERS = 8;
 const MAX_FILLS = 4;
-const MAX_STEPS = 6;
+/** Столько разных действий по строкам называет сам расчёт (`price-sheet/fill.ts`, samples). */
+const MAX_VARIANTS = 4;
 const MAX_CHOICES = 6;
 
 const HEADER =
@@ -75,8 +81,14 @@ const callSchema = z.object({
   numbers: z.record(count).optional(),
   fills: z.array(z.object({
     source: z.string(), target: z.string(), written: count, priceRows: count,
+    /** Действия этого столбца: по строке на каждый разный набор, повторы внутри не склеены. */
+    how: z.array(z.string()),
   })).optional(),
-  steps: z.array(z.string()).optional(),
+  moreFills: count.optional(),
+  /** Файл ещё не ушёл (`pending`) или не дошёл (`lost`); нет - ушёл или его не было. */
+  file: z.enum(['pending', 'lost']).optional(),
+  /** Метка вызова: по ней конец хода дописывает исход отправки. */
+  ref: z.string().optional(),
   rows: z.object({ removed: count, added: count, left: count }).optional(),
   choices: z.array(z.object({
     kind: z.enum(['name', 'column', 'section', 'all', 'other']), count,
@@ -115,20 +127,28 @@ const sheetSchema = z.object({
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/**
+ * Действия одного столбца. Одна чужая запись - не называется ничего: по неполному перечню модель
+ * посчитала бы неверно.
+ */
+function actionsOf(samples: ReadonlyArray<{ how: string }>): string[] {
+  const variants = [...new Set(samples.map(({ how }) => how))].filter((how) => how !== '');
+  return variants.every((how) => how.split(', ').every((step) => STEP.test(step)))
+    ? variants.slice(0, MAX_VARIANTS) : [];
+}
+
 function sheetFacts(output: unknown): Partial<RecapCall> {
   const parsed = sheetSchema.safeParse(output);
   if (!parsed.success) return {};
   const { rows, choices } = parsed.data;
   const fills = parsed.data.fills.filter(
     ({ source, target }) => COLUMN_LETTERS.test(source) && COLUMN_LETTERS.test(target));
-  const steps = [...new Set(fills.flatMap(({ samples }) =>
-    samples.flatMap(({ how }) => how.split(', '))))].filter((step) => STEP.test(step));
   return {
     ...(fills.length === 0 ? {} : {
-      fills: fills.slice(0, MAX_FILLS).map(({ source, target, written, priceRows }) =>
-        ({ source, target, written, priceRows })),
+      fills: fills.slice(0, MAX_FILLS).map(({ source, target, written, priceRows, samples }) =>
+        ({ source, target, written, priceRows, how: actionsOf(samples) })),
     }),
-    ...(steps.length === 0 ? {} : { steps: steps.slice(0, MAX_STEPS) }),
+    ...(fills.length > MAX_FILLS ? { moreFills: fills.length - MAX_FILLS } : {}),
     ...(rows === undefined ? {} : {
       rows: { removed: rows.removedCount, added: rows.addedCount, left: rows.left },
     }),
@@ -185,6 +205,18 @@ async function save(state: WorkflowStateStore, threadId: string, value: Recap): 
 const live = (slot: Slot | undefined, now: Date): Slot | undefined =>
   slot !== undefined && Date.parse(slot.expiresAt) > now.getTime() ? slot : undefined;
 
+/** Ключи событий голосовых: у собранного из расшифровки сообщения своего ключа нет. */
+const voiceKeys = new WeakMap<object, string>();
+
+/** Запомнить ключ файлового события, из которого насос собрал сообщение. */
+export function noteVoiceSourceKey(message: object, sourceKey: string | undefined): void {
+  if (sourceKey !== undefined) voiceKeys.set(message, sourceKey);
+}
+
+/** Ключ реплики для справки; вопрос о строках (пакет 228) им не пользуется. */
+export const recapSourceKey = (event: { sourceKey?: string | undefined }): string | undefined =>
+  event.sourceKey ?? voiceKeys.get(event);
+
 /**
  * Реплика сотрудника: факты прошлого хода переходят в показ, прежний показ снимается. Повтор той
  * же реплики (ретрай, перезапуск) ничего не меняет. Отметка пишется и без фактов: иначе повтор
@@ -215,16 +247,16 @@ export async function noteRecapReply(
   }
 }
 
-/** Добавить факт вызова к идущему ходу. */
+/** Добавить факт вызова к идущему ходу; вернуть тред записи или null, если не записано. */
 async function noteCall(
   state: WorkflowStateStore, clock: Clock, context: ToolContext, call: RecapCall,
-): Promise<void> {
+): Promise<string | null> {
   // Только ход сотрудника: вложенные, плановые и обход диска справку не пишут
   if (context.initiator.kind !== 'user' || context.mode === 'call' || context.depth > 0 ||
-    context.threadId.startsWith(DISK_SYNC_THREAD_PREFIX)) return;
+    context.threadId.startsWith(DISK_SYNC_THREAD_PREFIX)) return null;
   try {
     const thread = await chatThreadOf(state, context);
-    if (thread === null) return;
+    if (thread === null) return null;
     await inQueue(thread, async () => {
       const prior = await load(state, thread);
       const turn = context.turnNumber;
@@ -238,9 +270,65 @@ async function noteCall(
         },
       });
     });
+    return thread;
   } catch {
     // Сбой хранилища ход не ломает
+    return null;
   }
+}
+
+/** Имя файла, об отправке которого говорит ответ инструмента; нет - ответ не про файл. */
+function claimedFile(output: unknown): string | undefined {
+  if (!isRecord(output)) return undefined;
+  const { fileName, status, delivered } = output;
+  return typeof fileName === 'string' && delivered !== false &&
+    (status === undefined || status === 'sent') ? fileName : undefined;
+}
+
+/** Дописать вызову исход отправки, известный только в конце хода. */
+async function settle(
+  state: WorkflowStateStore, threadId: string, ref: string, lost: boolean,
+): Promise<void> {
+  const prior = await load(state, threadId);
+  if (prior === null) return;
+  const settled = (slot: Slot): Slot => ({
+    ...slot,
+    calls: slot.calls.map((call) => {
+      if (call.ref !== ref) return call;
+      const { ref: _ref, file: _file, ...rest } = call;
+      return lost ? { ...rest, file: 'lost' as const } : rest;
+    }),
+  });
+  const { pending, shown } = prior;
+  await save(state, threadId, {
+    ...prior,
+    ...(pending === undefined ? {} : { pending: settled(pending) }),
+    ...(shown === undefined ? {} : { shown: settled(shown) }),
+  });
+}
+
+/**
+ * Записать успешный вызов. Файл хода уходит после инструмента, в конце хода: до подтверждения он
+ * не считается отправленным, а исход берётся из `flushTurnFiles`.
+ */
+async function noteResult(
+  state: WorkflowStateStore, clock: Clock, context: ToolContext, tool: string, output: unknown,
+): Promise<void> {
+  const call = recapFacts(tool, output);
+  const name = claimedFile(output);
+  const store: TurnFileStore | undefined = currentTurnFiles();
+  if (name === undefined || !isTurnFileBufferEnabled() || store === undefined || store.closed) {
+    await noteCall(state, clock, context, call);
+    return;
+  }
+  const ref = randomUUID();
+  const thread = await noteCall(state, clock, context, { ...call, file: 'pending', ref });
+  if (thread === null) return;
+  store.afterClose.push(() => {
+    const lost = [...store.undelivered].some((key) => key.endsWith(`\u0000${name}`));
+    // Очередь треда занимается сразу: следующая реплика прочтёт уже исправленную запись
+    void inQueue(thread, () => settle(state, thread, ref, lost)).catch(() => undefined);
+  });
 }
 
 /** Снять справку треда: «Новый диалог», присланный файл. */
@@ -266,7 +354,7 @@ export function withPriceRecap(
       execute: async (input, deps, context) => {
         try {
           const output = await tool.execute(input, deps, context);
-          await noteCall(state, clock, context, recapFacts(tool.name, output));
+          await noteResult(state, clock, context, tool.name, output);
           return output;
         } catch (error) {
           // Приостановка и отмена хода - не исход вызова
@@ -289,10 +377,30 @@ const KINDS: Record<NonNullable<RecapCall['choices']>[number]['kind'], string> =
   other: 'другой вариант',
 };
 
+const FILE_STATES: Record<NonNullable<RecapCall['file']>, string> = {
+  pending: 'отправка файла не подтверждена',
+  lost: 'файл не дошёл до сотрудника',
+};
+
+function fillPart(
+  { source, target, written, priceRows, how }: NonNullable<RecapCall['fills']>[number],
+): string {
+  const place = `столбец ${source}→${target} (посчитано ${written} из ${priceRows})`;
+  const [first] = how;
+  if (first === undefined) return place;
+  if (how.length === 1) return `${place}: ${first}`;
+  const more = how.length >= MAX_VARIANTS ? ' | …' : '';
+  return `${place}: по строкам по-разному: ${how.join(' | ')}${more}`;
+}
+
 function lineOf(call: RecapCall): string {
   if (call.error !== undefined) return `- ${call.tool}: ошибка ${call.error}`;
-  const { status, delivered, numbers, fills, steps, rows, choices } = call;
+  const { numbers, fills, moreFills, rows, choices, file } = call;
+  // Пока файл не ушёл, ни «sent», ни «delivered» не называются
+  const status = file === undefined ? call.status : undefined;
+  const delivered = file === undefined ? call.delivered : undefined;
   const head = [
+    ...(file === undefined ? [] : [FILE_STATES[file]]),
     ...(status === undefined ? [] : [`status=${status}`]),
     ...(delivered === undefined ? [] : [`delivered=${delivered}`]),
     ...Object.entries(numbers ?? {}).filter(([, value]) => value !== 0)
@@ -300,9 +408,8 @@ function lineOf(call: RecapCall): string {
   ].join(', ');
   const parts = [
     ...(head === '' ? [] : [head]),
-    ...(fills === undefined ? [] : [`столбцы ${fills.map(({ source, target, written, priceRows }) =>
-      `${source}→${target} (посчитано ${written} из ${priceRows})`).join(', ')}`]),
-    ...(steps === undefined ? [] : [`действия ${steps.join(', ')}`]),
+    ...(fills ?? []).map(fillPart),
+    ...(moreFills === undefined ? [] : [`ещё столбцов: ${moreFills}`]),
     ...(rows === undefined
       ? [] : [`удалено ${rows.removed}, добавлено ${rows.added}, осталось ${rows.left}`]),
     ...(choices === undefined ? [] : [`нужен выбор строк: ${choices
@@ -311,16 +418,28 @@ function lineOf(call: RecapCall): string {
   return `- ${call.tool}: ${parts.length === 0 ? 'выполнен' : parts.join('; ')}`;
 }
 
-/** Текст блока: при нехватке места отбрасываются самые ранние вызовы. */
-export function recapText(calls: readonly RecapCall[]): string {
+/** Обрезать строку по границе части, чтобы не разорвать число или действие. */
+function clip(line: string, max: number): string {
+  if (line.length <= max) return line;
+  const cut = line.slice(0, max);
+  const at = cut.lastIndexOf('; ');
+  return at > 0 ? cut.slice(0, at) : cut;
+}
+
+/**
+ * Текст блока: при нехватке места отбрасываются самые ранние вызовы. `hasLastFile` - есть ли ещё
+ * что отдать по path="last": без этого и при недошедшем файле подсказки нет.
+ */
+export function recapText(calls: readonly RecapCall[], hasLastFile: boolean): string {
   const lines: string[] = [];
-  const sent = calls.some(({ tool, delivered }) => tool === PRICE_SHEET_TOOL && delivered === true);
+  const sent = hasLastFile && calls.every(({ file }) => file === undefined) &&
+    calls.some(({ tool, delivered }) => tool === PRICE_SHEET_TOOL && delivered === true);
   const intro = sent ? [HEADER, LAST_FILE_NOTE] : [HEADER];
   let left = PRICE_RECAP_MAX_CHARS - intro.join('\n').length;
   for (const call of [...calls].reverse()) {
     const line = lineOf(call);
     // Последний вызов важнее всего: не помещается целиком - обрезается, а не пропадает
-    const fits = lines.length === 0 ? line.slice(0, left - 1) : line;
+    const fits = lines.length === 0 ? clip(line, left - 1) : line;
     if (fits.length + 1 > left) break;
     lines.unshift(fits);
     left -= fits.length + 1;
@@ -335,7 +454,8 @@ export async function priceRecapBlock(
   try {
     const shown = live((await load(state, threadId))?.shown, now);
     if (shown === undefined) return null;
-    return { id: PRICE_RECAP_BLOCK_ID, text: recapText(shown.calls) };
+    const text = recapText(shown.calls, lastTurnFileOf(threadId) !== undefined);
+    return { id: PRICE_RECAP_BLOCK_ID, text };
   } catch {
     return null;
   }

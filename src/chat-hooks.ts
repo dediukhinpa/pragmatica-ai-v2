@@ -68,7 +68,9 @@ import { SUPPLIER_HELP_TEXT } from './agents/suppliers/prompt';
 import { retiredPriceJumpButton } from './kit/app/chat-pump.owned';
 import { directiveOfRead, readIncoming } from './incoming-reading-flow';
 import { dropRowQuestion, noteRowReply } from './price-sheet-question';
-import { dropRecap, noteRecapReply, priceRecapBlock } from './price-turn-recap';
+import {
+  dropRecap, noteRecapReply, priceRecapBlock, recapSourceKey,
+} from './price-turn-recap';
 import { pragmatikaRuntime, type PragmatikaRuntime } from './runtime';
 import {
   DISCOVERY_FORCE_BLOCK_ID,
@@ -665,7 +667,7 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
   if (services.agentId === PRICES_AGENT_ID && event.userId !== '') {
     const now = pragmatikaRuntime()?.clock.now() ?? new Date();
     // Пакет 230: факты прошлого хода переходят в показ на этой реплике; сбоев не бросает.
-    await noteRecapReply(services.state, event.threadId, event.text, event.sourceKey, now);
+    await noteRecapReply(services.state, event.threadId, event.text, recapSourceKey(event), now);
     await noteRowReply(
       services.state, event.threadId, event.text, event.sourceKey, now,
     );
