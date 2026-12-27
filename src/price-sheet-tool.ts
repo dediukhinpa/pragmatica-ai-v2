@@ -142,7 +142,8 @@ const fillSchema = z.object({
     column: columnName.describe('Столбец, от значения которого зависит действие'),
     rules: z.array(z.object({
       equals: z.string().trim().min(1).max(MAX_NAME_CHARS).describe('Значение в этом столбце'),
-      steps: stepList.min(1).describe('Действия для таких строк, формы те же; оставить как есть - «*1»'),
+      steps: stepList.min(1)
+        .describe('Действия для таких строк, формы те же; оставить как есть - «*1»'),
     })).min(1).max(MAX_RULES),
   }).optional().describe('Только если для разных строк действия разные («если НДС такой - ...»)'),
   round: z.object({
