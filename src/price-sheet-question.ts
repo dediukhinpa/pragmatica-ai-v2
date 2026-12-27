@@ -102,21 +102,25 @@ const REMOVAL_VERB = new RegExp(
   'снес|снос|стер|сотр(?!удн)|вычерк)',
   'u',
 );
-/** Глаголы другой задачи; «поставщик», «проверка» и подобные существительные не подходят. */
-const TASK_VERB = new RegExp(
-  '^(?:добав(?!к)|постав(?![щк])|встав(?!к)|подним|подня|сниз|сниж|посчита|пересчита|' +
-  'рассчита|умнож|заполн|оформ(?!лени)|сдела|найд|найти|ищи|пришл|присла|отправ(?!к)|' +
-  'загруз(?!к)|провер(?!к)|измени|замени|переимен|перенес|сформир|составь|подготов|напиши|' +
-  'увелич|уменьш|покажи)',
+/**
+ * Слова задач, явно не связанных с отбором строк: добавить, посчитать цену, шапка, поиск. Общие
+ * «сделай», «покажи», «оформи» сюда не входят: ими и отвечают, и просят убрать строки.
+ */
+const TASK_WORD = new RegExp(
+  '^(?:добав(?!к)|постав(?![щк])|встав(?!к)|подним|подня|повыс|сниз|сниж|посчита|пересчита|' +
+  'рассчита|умнож|заполн|увелич|уменьш|найд|найти|ищи|загруз(?!к)|шапк)',
   'u',
+);
+/** С такими словами реплика может быть и об отборе строк: «добавь шапку, а зефир не нужен». */
+const DOUBT: ReadonlySet<string> = new Set(
+  ('не нет нету без кроме только из долой лишнее лишние ненужное ненужные оставь оставьте ' +
+  'оставить оставим').split(' '),
 );
 /** Слова между «не» и глаголом, не отменяющие отрицание. */
 const NEGATION_FILLERS: ReadonlySet<string> = new Set(
   'надо нужно стоит следует ничего их это пока'.split(' '),
 );
 const NEGATION_REACH = 3;
-/** «Сделай так», «сделай это» - согласие, а не другая задача. */
-const AGREEMENT: ReadonlySet<string> = new Set('так это все пожалуйста и как надо'.split(' '));
 /** Отрицается ли глагол на месте `at`: «не удаляй», «ничего не надо убирать», «убирать не надо». */
 function negated(words: readonly string[], at: number): boolean {
   for (let i = at - 1; i >= 0 && i >= at - NEGATION_REACH; i -= 1) {
@@ -131,12 +135,19 @@ function negated(words: readonly string[], at: number): boolean {
 const removalVerb = (words: readonly string[]): boolean =>
   words.some((word, at) => REMOVAL_VERB.test(word) && !negated(words, at));
 
-/** Есть ли глагол другой задачи. */
-const taskVerb = (words: readonly string[]): boolean => words.some((word, at) => {
-  if (!TASK_VERB.test(word) || negated(words, at)) return false;
-  const rest = words.slice(at + 1);
-  return !(word.startsWith('сдела') && rest.every((next) => AGREEMENT.has(next)));
-});
+/** Явная ли это другая задача: сомнительное слово допустимо, только если удаление отрицают. */
+const otherTask = (words: readonly string[]): boolean =>
+  words.some((word, at) => TASK_WORD.test(word) && !negated(words, at)) &&
+  (!words.some((word) => DOUBT.has(word)) ||
+    words.some((word, at) => REMOVAL_VERB.test(word) && negated(words, at)));
+
+/**
+ * «Ну всё», «всё, спасибо» - это и «хватит», и «все строки»; «оставь все» на вопрос «оставь
+ * только» значит обратное. Без числа такое решает модель.
+ */
+const isVagueAll = (text: string, words: readonly string[], keep: boolean): boolean =>
+  !/\d/u.test(text) && words.includes('все') &&
+  (keep || /всё/iu.test(text) || /^(?:ну |так )+все(?: |$)|^все спасибо$/u.test(words.join(' ')));
 
 const CANCEL = new RegExp(
   '^(?:(?:нет|не надо|не нужно|отмена|отмени|отменить|отбой|стоп|спасибо|' +
@@ -297,7 +308,8 @@ export function classifyReply(
   // Знак вопроса смотрится до нормализации: «все 13?» - не согласие, а «удали все?» решает модель
   if (text.includes('?')) return { kind: removing ? 'unclear' : 'wait' };
   if (CANCEL.test(said)) return { kind: 'cancel' };
-  if (question.prints.length === 1) {
+  if (question.prints.length === 1 &&
+    !(question.deleting && isVagueAll(text, words, question.keep))) {
     const index = question.deleting
       ? deleteAnswer(words, question.options, question.keep)
       : addAnswer(text, question.options);
@@ -305,8 +317,7 @@ export function classifyReply(
       return { kind: 'answer', index, count: question.options[index]?.count };
     }
   }
-  const other = taskVerb(words) && !removing && !words.includes('без') &&
-    !looksAnswered(words, question.options);
+  const other = otherTask(words) && !removing && !looksAnswered(words, question.options);
   return { kind: other ? 'other' : 'unclear' };
 }
 
