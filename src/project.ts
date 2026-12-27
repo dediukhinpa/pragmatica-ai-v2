@@ -11,6 +11,7 @@ import {
   PROJECT_GREETING_ACTIONS,
   projectOnIncoming,
   projectStateBlock,
+  rowQuestionFileHandler,
   supplierFileHandler,
 } from './chat-hooks';
 import { PRAGMATIKA_MODELS, PRAGMATIKA_PII_ALLOWED_WORDS, pragmatikaConfigSchema } from './config';
@@ -70,7 +71,8 @@ export const pragmatikaProject = defineProject({
     defaultAgentId: ORDER_CALC_AGENT_ID,
     fileOwner: FILE_OWNER_AGENT_ID,
     buttons: PROJECT_BUTTONS,
-    fileHandlers: [supplierFileHandler],
+    // Первый только снимает вопрос о строках прайса и файл не забирает.
+    fileHandlers: [rowQuestionFileHandler, supplierFileHandler],
     greetingActions: PROJECT_GREETING_ACTIONS,
     stateBlock: projectStateBlock,
     onIncoming: projectOnIncoming,

@@ -67,6 +67,7 @@ import { openMailProposalBlock } from './agents/suppliers/mail-proposal-store';
 import { SUPPLIER_HELP_TEXT } from './agents/suppliers/prompt';
 import { retiredPriceJumpButton } from './kit/app/chat-pump.owned';
 import { directiveOfRead, readIncoming } from './incoming-reading-flow';
+import { dropRowQuestion, noteRowReply } from './price-sheet-question';
 import { pragmatikaRuntime, type PragmatikaRuntime } from './runtime';
 import {
   DISCOVERY_FORCE_BLOCK_ID,
@@ -659,6 +660,13 @@ export const projectOnIncoming: ChatIncomingHook = async (event, services) => {
     // Слова реплик (хэши): атрибуты заявки принимаются только из них.
     await noteReplyWords(services.state, event.threadId, event.text, now);
   }
+  // .84i: агенту прайсов разбирается ответ на вопрос о строках; прочих агентов это не касается.
+  if (services.agentId === PRICES_AGENT_ID && event.userId !== '') {
+    const now = pragmatikaRuntime()?.clock.now() ?? new Date();
+    await noteRowReply(
+      services.state, event.threadId, event.text, event.sourceKey, now,
+    );
+  }
   if (wordsError !== undefined) throw wordsError;
 };
 
@@ -668,6 +676,18 @@ async function bytesOf(file: ChatFile, runtime: PragmatikaRuntime): Promise<Uint
   if (file.disk !== undefined && parser?.parseFile !== undefined) return file.content;
   return file.disk === undefined ? file.content : readFile(file.disk.path);
 }
+
+/**
+ * Присланный файл снимает вопрос о строках прежнего: хук входящих вложений не видит (подпись к
+ * файлу в него тоже не попадает). Файл идёт дальше обычным путём.
+ */
+export const rowQuestionFileHandler: ChatFileHandler = {
+  async handle(_file, context) {
+    if (context.agentId !== PRICES_AGENT_ID) return null;
+    await dropRowQuestion(pragmatikaRuntime()?.state, context.threadId).catch(() => undefined);
+    return null;
+  },
+};
 
 /**
  * Загрузка поставщиков файлом-шаблоном: отчёт по строкам и запрос подтверждения пачки строит

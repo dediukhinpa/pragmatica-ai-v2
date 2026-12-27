@@ -342,6 +342,8 @@ export const RELEVANCE_MEASURE_FILES: readonly string[] = [
   'src/assembly/price-file-copy.ts',
   'src/create-file-price-guard.ts',
   'src/price-sheet-tool.ts',
+  'src/price-sheet-question.ts',
+  'src/turn-file-buffer.ts',
   'src/price-sheet/fill.ts',
   'src/price-sheet/header.ts',
   'src/price-sheet/row-drawing.ts',

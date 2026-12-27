@@ -3,6 +3,7 @@ import { DomainError, SessionSummarizer, toRunSpec } from '@business-ai/core';
 import { isRepeatGuardQuestion } from './repeat-call-guard';
 import { forgetEmployeeText } from '../request-intake-grounding';
 import { pragmatikaRuntime } from '../runtime';
+import { dropRowQuestion } from '../price-sheet-question';
 import type {
   AgentDeclaration,
   AgentEvent,
@@ -299,6 +300,8 @@ function installNewDialog(): void {
     // R36: «Новый диалог» (ручная кнопка) стирает слова сотрудника этого треда вместе с перепиской.
     if (options?.rejectRunning === true) {
       await forgetEmployeeText(pragmatikaRuntime()?.state, threadId).catch(() => undefined);
+      // .84i: и вопрос о строках прайса: переписки с ним больше нет.
+      await dropRowQuestion(pragmatikaRuntime()?.state, threadId).catch(() => undefined);
     }
     // Только ручная кнопка (`rejectRunning`); автосессия приостановленный тред не трогает.
     if (result.status !== 'suspended' || options?.rejectRunning !== true) return result;

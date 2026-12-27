@@ -203,11 +203,13 @@ export interface TurnFileStore {
   pendingBytes: number;
   /** После flush ход закончен: новые файлы уходят сразу, а не теряются в пустом хранилище. */
   closed: boolean;
+  /** Что сделать по окончании хода, после отправки файлов. */
+  readonly afterClose: Array<() => void>;
 }
 
 /** Создать пустое хранилище хода. */
 export function createTurnFileStore(): TurnFileStore {
-  return { pending: new Map(), pendingBytes: 0, closed: false };
+  return { pending: new Map(), pendingBytes: 0, closed: false, afterClose: [] };
 }
 
 const turnContext = new AsyncLocalStorage<TurnFileStore>();
@@ -489,6 +491,8 @@ export async function flushTurnFiles(
     }
   } catch {
     // Конец хода не должен падать из-за отправки файла.
+  } finally {
+    for (const done of store.afterClose.splice(0)) done();
   }
 }
 

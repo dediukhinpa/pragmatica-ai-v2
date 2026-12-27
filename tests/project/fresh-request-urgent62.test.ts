@@ -56,6 +56,16 @@ describe('самостоятельный поиск - новая заявка', 
     });
   }
 
+  test('.84i: живой вопрос о строках прайса в том же треде новой заявке не мешает', async () => {
+    const deps = await buildOrderDeps({ request: null });
+    const question = { turn: 1, file: 'прайс', note: 'чужая запись' };
+    await deps.state.put('prices:row-question', 'bot/u62', question);
+    const old = await saveIntakeRequest.execute(intakeOf('вазы'), deps, ctx(1));
+    const fresh = await saveIntakeRequest.execute(intakeOf('стаканы'), deps, ctx(2));
+    expect(fresh.requestId).not.toBe(old.requestId);
+    expect(await deps.state.get('prices:row-question', 'bot/u62')).toEqual(question);
+  });
+
   test('«1 и 2 не подходят, найди ещё»: чужих отказов новая заявка не наследует', async () => {
     const deps = await buildOrderDeps({ request: null });
     const old = await saveIntakeRequest.execute(intakeOf('вазы'), deps, ctx(1));
