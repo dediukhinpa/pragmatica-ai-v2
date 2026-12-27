@@ -395,7 +395,8 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
   const { grid } = located;
   const outcome: FillOutcome = {
     sheet, status: 'no_column', source: '', target: '', targetIsNew: false,
-    byLetter: located.byLetter, priceRows: 0, written: 0, noRuleRows: [], noRuleCount: 0, textPriceRows: [], textPriceCount: 0,
+    byLetter: located.byLetter, priceRows: 0, written: 0,
+    noRuleRows: [], noRuleCount: 0, textPriceRows: [], textPriceCount: 0,
     totalRows: [], replaced: 0,
     replacedFormulas: 0, samples: [], problem: '',
     columns: columnsOf(grid),
@@ -464,6 +465,7 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
 
   const writes: CellWrite[] = [];
   const noRule: number[] = [];
+  let belowZero = 0;
   const textRows: number[] = [];
   const totals: number[] = [];
   for (const row of grid.rows) {
@@ -487,6 +489,7 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
     const result = steps === null ? 0 : roundTo(applySteps(price, steps), spec.round);
     // Цена не бывает нулевой и отрицательной: «-500 руб» от 300 не пишется, строка названа
     if (steps === null || result <= 0 || isCovered(grid.merged, row, target)) {
+      if (steps !== null && result <= 0) belowZero += 1;
       noRule.push(row);
       continue;
     }
@@ -518,7 +521,9 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
       problem:
         outcome.priceRows === 0
           ? `в столбце ${outcome.source} нет цен`
-          : 'ни одна строка не подошла под правила',
+          : belowZero === outcome.priceRows
+            ? 'после расчёта цена не больше нуля: проверь действие у сотрудника'
+            : 'ни одна строка не подошла под правила',
     };
   }
   if (outcome.targetIsNew) {

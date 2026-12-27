@@ -190,9 +190,13 @@ describe('updatePriceSheet: расчёт столбца', () => {
 
   test('голое число и прежние поля: отказ называет нужную форму, файл не уходит', async () => {
     const own = { source: 'H', target: 'H' };
-    for (const fill of [{ ...own, steps: ['10'] }, { ...own, steps: [1.1] },
-      { ...own, vatTo: 10 }, { ...own, factors: [1.1] }]) {
+    for (const fill of [{ ...own, steps: ['10'] }, { ...own, steps: [1.1] }, own]) {
       await expect(update({ fills: [fill] })).rejects.toThrow('«+N%»');
+    }
+    // Прежние поля не отбрасываются молча даже рядом с верными
+    for (const fill of [{ ...own, vatTo: 10 }, { ...own, factors: [1.1], round: { to: 1 } },
+      { ...own, steps: ['+10%'], decimals: 0 }]) {
+      expect(() => input({ path: 'x', fills: [fill] })).toThrow('«+N%»');
     }
     expect(() => input({ path: 'x', fills: [{ ...own, vat: { to: 10 } }] })).toThrow();
     expect(sent).toHaveLength(0);
@@ -653,6 +657,22 @@ describe('ревью 1: два вызова в одном ходе и листы
       { path, fills: [{ ...own, steps: ['*3'] }] }, { path, fills: [{ ...own, steps: ['*2'] }] },
     ]);
     expect(column(PRICE).get(FIRST_ROW)).toBe(roundPrice(priceAt(FIRST_ROW) * 2));
+  });
+
+  test('второй вызов только с округлением дополняет расчёт, а не стирает наценку', async () => {
+    const own = { source: 'H', target: 'H' };
+    const round = { to: 10, mode: 'up' } as const;
+    await turn((path) => [
+      { path, fills: [{ ...own, steps: ['+10%'] }] }, { path, fills: [{ ...own, round }] },
+    ]);
+    expect(column(PRICE).get(FIRST_ROW))
+      .toBe(roundTo(priceAt(FIRST_ROW) * 1.1, { step: 10, mode: 'up' }));
+  });
+
+  test('цена после расчёта не больше нуля у всех: причина названа, файл не уходит', async () => {
+    const out = await update({ fills: [{ source: 'H', target: 'H', steps: ['-1000000 руб'] }] });
+    expect(out).toMatchObject({ delivered: false });
+    expect(out.message).toContain('не больше нуля');
   });
 
   test('лист без нужного столбца назван в ответе', async () => {

@@ -154,7 +154,8 @@ const fillSchema = z.object({
     mode: z.enum(['up', 'down', 'nearest']).default('nearest')
       .describe('up - в большую сторону, down - в меньшую'),
   }).optional().describe('Только если сотрудник просит округлить; иначе код считает до копейки'),
-});
+  // Лишнее поле не отбрасывается молча: файл ушёл бы без части просьбы
+}).strict(`Лишнее поле в fills. Действия над ценой передавай в steps: ${STEP_FORMS}.`);
 
 const deleteSchema = z.object({
   sheet: z.string().min(1).optional(),
@@ -338,14 +339,21 @@ function mergeEdits(before: SheetEdits | undefined, next: SheetEdits): SheetEdit
   if (before === undefined) return next;
   const place = ({ sheet, target }: SheetInput['fills'][number]): string =>
     `${sheet ?? ''}!${target.toLowerCase()}`;
-  const replaced = new Set(next.fills.map(place));
+  // Вызов с одним округлением дополняет расчёт этого столбца, а не заменяет: наценка терялась бы
+  const fills = next.fills.map((fill) => {
+    const known = before.fills.find((item) => place(item) === place(fill));
+    const onlyRound = fill.steps.length === 0 && fill.byColumn === undefined &&
+      fill.vat === undefined;
+    return onlyRound && known !== undefined ? { ...known, round: fill.round } : fill;
+  });
+  const replaced = new Set(fills.map(place));
   // Одинаковое удаление или добавление того же хода считается одним: повтор не удваивает
   const unique = <T>(items: readonly T[]): T[] =>
     [...new Map(items.map((item) => [stableHash(item), item])).values()];
   return {
     deleteRows: unique([...before.deleteRows, ...next.deleteRows]),
     addRows: unique([...before.addRows, ...next.addRows]),
-    fills: [...before.fills.filter((fill) => !replaced.has(place(fill))), ...next.fills],
+    fills: [...before.fills.filter((fill) => !replaced.has(place(fill))), ...fills],
     header: next.header ?? before.header,
     headerSheet: next.headerSheet ?? before.headerSheet,
   };
