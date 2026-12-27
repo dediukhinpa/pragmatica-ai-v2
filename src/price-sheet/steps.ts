@@ -32,8 +32,11 @@ const REMOVE = `(?:без|убер\\p{L}*|убрать|исключ\\p{L}*|${DOW
 const TIMES = '(?:\\*|×|x|х|умнож\\p{L}*)';
 const DIVIDE = '(?:/|:|÷|раздел\\p{L}*|подел\\p{L}*)';
 
-/** «за штуку» после рублей и «к цене», «от каждой цены» в конце: действия не меняют. */
-const UNIT_TAIL = / за (?:шт\p{L}*|ед\p{L}*|кг)$/u;
+/**
+ * «за штуку» после рублей и «к цене», «от каждой цены» в конце действия не меняют. «За кг» не
+ * отбрасывается: цена в столбце может быть за штуку.
+ */
+const UNIT_TAIL = / за (?:шт\p{L}*|ед\p{L}*)$/u;
 const PRICE_TAIL = /(?: (?:к|от|с|из))?(?: (?:кажд|вс)\p{L}*)? цен\p{L}*$/u;
 
 const whole = (source: string): RegExp => new RegExp(`^${source}$`, 'u');
@@ -41,16 +44,15 @@ const whole = (source: string): RegExp => new RegExp(`^${source}$`, 'u');
 /** Число из записи к действию; null - записи с таким числом не бывает. */
 type Make = (value: number, shown: string) => PriceStep | null;
 
-/** «×1» ничего не меняет: файл ушёл бы «посчитанным» с прежними ценами. */
 const multiply = (factor: number, label: string): PriceStep | null =>
-  factor > 0 && factor <= MAX_FACTOR && factor !== 1 ? { factor, add: 0, label } : null;
+  factor > 0 && factor <= MAX_FACTOR ? { factor, add: 0, label } : null;
 
 /**
  * Рубли: ровно три цифры после точки или запятой - это тысячи («1.000 руб», «1,500 руб»), доли
  * копейки сотрудник не пишет. У множителя три знака - дробь: «умножь на 2,074».
  */
 const rubles = (sign: 1 | -1): Make => (value, shown) => {
-  const amount = /^\d{1,3},\d{3}$/u.test(shown) ? Number(shown.replace(',', '')) : value;
+  const amount = /^[1-9]\d{0,2},\d{3}$/u.test(shown) ? Number(shown.replace(',', '')) : value;
   const text = amount === value ? shown : String(amount);
   return amount > 0 ? { factor: 1, add: sign * amount, label: `${sign > 0 ? '+' : '-'}${text} руб` }
     : null;
@@ -100,6 +102,26 @@ export function parseStep(text: string): PriceStep | null {
     return value > 0 ? make(value, digits.replace('.', ',')) : null;
   }
   return null;
+}
+
+/** «к НДС N% по столбцу X»: у строк разные ставки, цены приводятся к одной. */
+export interface VatTarget {
+  to: number;
+  column: string;
+}
+
+const RATE = '(\\d+(?:[.,]\\d+)?) ?%';
+const VAT_TARGET = new RegExp(
+  `^(?:привести |приведи )?к (?:ндс ${RATE}|${RATE} ?ндс) по столбцу (.+)$`, 'iu',
+);
+
+/** Приведение к одной ставке; null - это обычное действие. */
+export function parseVatTarget(text: string): VatTarget | null {
+  const [, after, before, column] = VAT_TARGET.exec(text.trim().replace(/\s+/gu, ' ')) ?? [];
+  const rate = after ?? before;
+  if (rate === undefined || column === undefined) return null;
+  const to = Number(rate.replace(',', '.'));
+  return to < PERCENT ? { to, column: column.replace(/^[«"]|[»"]$/gu, '').trim() } : null;
 }
 
 /** Применить действия по порядку. */
