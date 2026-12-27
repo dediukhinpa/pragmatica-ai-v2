@@ -256,6 +256,7 @@ describe('настоящие ответы updatePriceSheet', () => {
       expect(`${saved}${text?.split('\n').slice(1).join('\n')}`).not.toContain(secret);
     }
     expect(text?.split('\n').slice(1)).toEqual([
+      expect.stringContaining('path="last"'),
       '- updatePriceSheet: status=need_choice, delivered=false; нужен выбор строк: ' +
         'по названию - 12, по столбцу - 1, все - 13',
       '- updatePriceSheet: status=sent, delivered=true, headerRows=4; ' +

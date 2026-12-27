@@ -3707,7 +3707,7 @@ MOUNTS=(
   -v "$SRC/src/assembly/price-copy-tools.ts:/app/project/src/assembly/price-copy-tools.ts:ro"
   -v "$SRC/src/assembly/price-file-copy.ts:/app/project/src/assembly/price-file-copy.ts:ro"
   -v "$SRC/src/price-sheet-tool.ts:/app/project/src/price-sheet-tool.ts:ro"
-  -v "$SRC/src/price-turn-recap.ts:/app/project/src/price-turn-recap.ts:ro" \
+  -v "$SRC/src/price-turn-recap.ts:/app/project/src/price-turn-recap.ts:ro"
   -v "$SRC/src/employee-reason.ts:/app/project/src/employee-reason.ts:ro"
   -v "$SRC/src/price-sheet-question.ts:/app/project/src/price-sheet-question.ts:ro"
   -v "$SRC/src/turn-file-buffer.ts:/app/project/src/turn-file-buffer.ts:ro"
