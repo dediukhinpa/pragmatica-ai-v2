@@ -126,6 +126,7 @@ const STEP_FORMS =
   '«+N%», «-N%», «*N», «/N», «+N руб», «-N руб», «+N% НДС», «без НДС N%»';
 /** Отдельного поля у ставки нет: числовое поле модель заполняла на «подними на N%» (27.12). */
 const VAT_FORM = '«к НДС N% по столбцу ИМЯ»';
+const RATES = `разные ставки НДС в столбце к одной - ${VAT_FORM}`;
 const columnName = z.string().trim().min(1).max(MAX_NAME_CHARS);
 // Число вместо строки тоже доходит до разбора: он отвечает, какой формы ждёт
 const stepList = z.array(z.coerce.string().max(MAX_NAME_CHARS)).max(MAX_STEPS);
@@ -152,7 +153,7 @@ const fillSchema = z.object({
       .describe('up - в большую сторону, down - в меньшую'),
   }).optional().describe('Только если сотрудник просит округлить; иначе код считает до копейки'),
   // Лишнее поле не отбрасывается молча: файл ушёл бы без части просьбы
-}).strict(`Лишнее поле в fills. Действия над ценой передавай в steps: ${STEP_FORMS}.`);
+}).strict(`Лишнее поле в fills. Действия над ценой передавай в steps: ${STEP_FORMS}; ${RATES}.`);
 
 const deleteSchema = z.object({
   sheet: z.string().min(1).optional(),
@@ -471,7 +472,8 @@ function stepsFrom(texts: readonly string[]): PriceStep[] {
     const step = parseStep(text);
     if (step !== null) return step;
     throw invalidArgs(
-      `Действие «${text}» в steps непонятно. Формы: ${STEP_FORMS}, где N - число из просьбы. ` +
+      `Действие «${text}» в steps непонятно. Формы: ${STEP_FORMS}, где N - число из просьбы; ` +
+        `${RATES}. ` +
         'Одно действие - один элемент; знак и единица (% или руб) обязательны. Если из просьбы ' +
         'они не ясны, спроси сотрудника.',
       HOW_TO_COUNT,
@@ -514,8 +516,8 @@ function checkFills(input: SheetInput): void {
     const { steps, rules, vatTo } = specOf(fill);
     if (steps.length + rules.length === 0 && vatTo === undefined && fill.round === undefined) {
       throw invalidArgs(
-        `Не передано, что сделать с ценой: steps пуст. Формы: ${STEP_FORMS}, где N - число из ` +
-          'просьбы. «Подними на N%» - это steps ["+N%"].',
+        `Не передано, что сделать с ценой: steps пуст. Формы: ${STEP_FORMS}; ${RATES}; N - число ` +
+          'из просьбы. «Подними на N%» - это steps ["+N%"].',
         HOW_TO_COUNT,
       );
     }
