@@ -18,11 +18,13 @@ import {
   fillSheet, priceColumnLetters, type FillOutcome, type FillSpec,
 } from './price-sheet/fill';
 import { headerLines, insertHeader, type PriceHeader } from './price-sheet/header';
-import { MAX_NAMES, planRows, type RowPlan } from './price-sheet/select-rows';
+import {
+  MAX_NAMES, planRows, type AddRequest, type DeleteRequest, type RowPlan,
+} from './price-sheet/select-rows';
 import { PriceWorkbook } from './price-sheet/workbook';
 import {
-  applyReply, closeQuestion, dropRowQuestion, needsHint, openQuestion, reopenQuestion,
-  saveQuestion, type OpenQuestion,
+  applyReply, closeQuestion, dropRowQuestion, needsHint, openQuestion, saveQuestion,
+  type OpenQuestion,
 } from './price-sheet-question';
 import { currentTurnFiles, lastTurnFileOf, type TurnFileStore } from './turn-file-buffer';
 import type { XlsConverter } from './xls-convert-client';
@@ -545,8 +547,12 @@ function rowsRefusal(plan: Exclude<RowPlan, { status: 'ok' }>): SheetOutput {
 }
 
 const UNASKED_REMOVAL =
-  'Файл не отправлен, строки не менялись: сотрудник об удалении не просил, прежний вопрос снят. ' +
-  'Остальное этой просьбы (addRows, fills, header) повтори вызовом без deleteRows.';
+  'Файл не отправлен, строки не менялись: сотрудник отказался от удаления или просит другое, ' +
+  'прежний вопрос снят. Остальное этой просьбы (addRows, fills, header) повтори вызовом без ' +
+  'deleteRows.';
+const NOT_ANSWERED =
+  'Файл не отправлен, строки не менялись: сотрудник ещё не ответил на вопрос: ответь ему и ' +
+  'повтори вопрос.';
 const ANSWERED_HINT =
   'Файл не отправлен, строки не менялись: сотрудник уже ответил на этот вопрос. Передай match ' +
   '(для добавления - section) по его последней реплике; если по ней выбрать нельзя, задай ' +
@@ -565,7 +571,7 @@ async function questionFor(
   if (open.record.file !== fileKey(name)) {
     // Запрет после отказа остаётся: иначе вызов по другому файлу открыл бы старое удаление
     const kind = open.record.reply?.kind;
-    if (kind === 'answer' || kind === 'unclear') {
+    if (kind !== undefined && kind !== 'cancel' && kind !== 'other') {
       await dropRowQuestion(open.state, open.thread).catch(() => undefined);
     }
     return null;
@@ -772,17 +778,11 @@ async function updateSheet(
   const pending = stillAsking(input, source.name);
   if (pending !== undefined) return pending;
   const open = await questionFor(deps, context, source.name);
-  const gate = open === null
-    ? { deleteRows: input.deleteRows, addRows: input.addRows, blocked: false }
-    : applyReply(open.record, input.deleteRows, input.addRows, context.turnNumber);
-  if (gate.blocked) return { ...EMPTY, status: 'refused', message: UNASKED_REMOVAL };
-  const edits = mergeEdits(
-    earlier?.edits, { ...input, deleteRows: gate.deleteRows, addRows: gate.addRows });
-  const header: PriceHeader | undefined = edits.header;
-  const withHeader = header !== undefined && headerLines(header).length > 0;
+  let edits = mergeEdits(earlier?.edits, input);
   const old = extensionOf(source.name) === XLS_EXTENSION;
   const withRows = edits.deleteRows.length > 0 || edits.addRows.length > 0;
-  if (!withRows && edits.fills.length === 0 && !withHeader && !old) {
+  const hasHeader = edits.header !== undefined && headerLines(edits.header).length > 0;
+  if (!withRows && edits.fills.length === 0 && !hasHeader && !old) {
     return {
       ...EMPTY, status: 'nothing_to_do', message: 'Не передано ни строк, ни расчёта, ни шапки.',
     };
@@ -790,26 +790,49 @@ async function updateSheet(
   const opened = await openBook(source, converter, context.signal);
   if ('refusal' in opened) return { ...EMPTY, ...opened.refusal };
   const { book } = opened;
+  // Номера по «последнему» файлу могли уже указывать на другие строки. Условия, уже
+  // выполненные прошлыми вызовами этого хода, повторно не проверяются
+  const known = key === LAST_FILE
+    ? new Set(removedNumbers.get(chainKey(await chatOf(deps, context), source.name)))
+    : new Set<number>();
+  for (const row of earlier?.edits.deleteRows.flatMap((item) => item.rows ?? []) ?? []) {
+    known.delete(row);
+  }
+  if (open !== null) {
+    const choicesOf = (plan: RowPlan): SheetOutput['choices'] =>
+      (plan.status === 'need_choice' ? plan.choices : []);
+    const fresh = {
+      // Невозможное expected заставляет отбор отдать все варианты условия
+      remove: (request: DeleteRequest) =>
+        choicesOf(planRows(book, [{ ...request, expected: -1 }], [], known)),
+      add: (request: AddRequest) => choicesOf(planRows(
+        book, [], [{ ...request, section: undefined, after: undefined, before: undefined }],
+        known)),
+    };
+    const gate = applyReply(
+      open.record, input.deleteRows, input.addRows, context.turnNumber, fresh);
+    if (gate.blocked) return { ...EMPTY, status: 'refused', message: UNASKED_REMOVAL };
+    if (gate.waiting !== undefined) {
+      return {
+        ...EMPTY, status: 'need_choice', choices: fresh.remove(gate.waiting) as
+          SheetOutput['choices'], message: NOT_ANSWERED,
+      };
+    }
+    edits = mergeEdits(
+      earlier?.edits, { ...input, deleteRows: gate.deleteRows, addRows: gate.addRows });
+  }
+  const header: PriceHeader | undefined = edits.header;
+  const withHeader = header !== undefined && headerLines(header).length > 0;
   // Порядок правок: строки, затем расчёт (новые строки тоже считаются), затем шапка
   let rows: SheetOutput['rows'];
   let emptied: Extract<RowPlan, { status: 'ok' }>['emptyColumns'] = [];
   if (withRows) {
-    // Номера по «последнему» файлу могли уже указывать на другие строки. Условия, уже
-    // выполненные прошлыми вызовами этого хода, повторно не проверяются
-    const known = key === LAST_FILE
-      ? new Set(removedNumbers.get(chainKey(await chatOf(deps, context), source.name)))
-      : new Set<number>();
-    for (const row of earlier?.edits.deleteRows.flatMap((item) => item.rows ?? []) ?? []) {
-      known.delete(row);
-    }
     const plan = planRows(book, edits.deleteRows, edits.addRows, known);
     if (plan.status === 'need_choice') {
       const turn = sheetsOfTurn();
       if (open !== null && turn !== undefined && turn.hinted !== true &&
         needsHint(open.record, edits.deleteRows, edits.addRows)) {
         turn.hinted = true;
-        delete turn.answered;
-        await reopenQuestion(open, context.turnNumber, deps.clock.now());
         return { ...rowsRefusal(plan), message: ANSWERED_HINT };
       }
       await rememberQuestion(

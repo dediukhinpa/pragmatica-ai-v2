@@ -6,13 +6,15 @@ import { normalize } from './price-sheet/fill';
 import {
   weightsOf, type AddRequest, type DeleteRequest, type RowChoice,
 } from './price-sheet/select-rows';
+import { currentTurnFiles } from './turn-file-buffer';
 
 /**
  * Вопрос о строках прайса между репликами (прогон 27.12): в истории следующего хода нет вызовов
  * инструментов, и на ответ «все 13 позиций» модель повторяла вызов без match - вопрос уходил
- * второй раз. Здесь лежит, что спросили, а ответ сотрудника разбирает код. Названия позиций и
- * тексты реплик не хранятся. Всё неразобранное - `unclear` или `other`: лишний вопрос дешевле
- * лишнего удаления.
+ * второй раз. Здесь лежит, что спросили, а ответ сотрудника разбирает код. Названий позиций и
+ * разделов и текстов реплик запись не хранит: варианты - вид, число и отпечаток, match берётся
+ * из свежего плана. Удаление запрещается только при явном отказе или явной другой задаче; всё
+ * сомнительное - `unclear`, тогда match передаёт модель.
  */
 
 /** Пространство состояния; ключ записи - тред чата сотрудника. */
@@ -22,24 +24,36 @@ const MS_PER_HOUR = 3_600_000;
 /** Срок жизни вопроса, часов: позже файл и ответ уже не связаны. */
 export const PRICE_ROW_QUESTION_TTL_HOURS = 12;
 const PRICE_ROW_QUESTION_TTL_MS = PRICE_ROW_QUESTION_TTL_HOURS * MS_PER_HOUR;
-/** Ответ применяется в ходе, следующем за вопросом, не позже (страховка от ходов без хука). */
+/** Сколько ходов после хода реплики ответ ещё применяется (страховка от ходов без хука). */
 const ANSWER_TURN_LAG = 1;
-/** Реплика длиннее стольких слов не считается коротким ответом на вопрос. */
-const SHORT_REPLY_WORDS = 8;
+/** Реплика, разобранная раньше этого срока после конца хода вопроса, написана до вопроса. */
+export const QUESTION_DELIVERY_MS = 1500;
+/** Тредов, для которых помним конец хода с вопросом. */
+const MAX_REMEMBERED_THREADS = 500;
 const PRINT_CHARS = 16;
 
+/** Конец хода, в котором задан вопрос, по треду. После перезапуска сведений нет. */
+const askedTurnEnds = new Map<string, number>();
+
 const optionSchema = z.object({
-  sheet: z.string(), label: z.string(), match: z.string(), count: z.number().int(),
+  kind: z.enum(['name', 'column', 'section', 'all', 'other']),
+  count: z.number().int(),
+  /** Заголовок столбца: по нему узнаётся «по столбцу Вес». */
+  title: z.string().optional(),
+  /** Отпечаток названия раздела для вопроса о месте новой позиции. */
+  print: z.string().optional(),
 });
 
 const replySchema = z.object({
-  kind: z.enum(['answer', 'cancel', 'unclear', 'other']),
-  /** Для `answer`: значение match и число строк выбранного варианта. */
-  match: z.string().optional(),
+  /** `wait` - сотрудник переспросил или писал до вопроса: ответа ещё нет. */
+  kind: z.enum(['answer', 'cancel', 'unclear', 'other', 'wait']),
+  /** Для `answer`: номер выбранного варианта и число его строк. */
+  index: z.number().int().optional(),
   count: z.number().int().optional(),
-  /** Есть ли в реплике просьба об удалении. */
-  removal: z.boolean(),
-  /** Ключ события реплики: повтор того же хода её не сбрасывает. */
+  /** Номер хода реплики (по счёту реплик после вопроса). */
+  turn: z.number().int(),
+  /** Отпечаток текста и ключ события: повтор хода даёт тот же результат. */
+  said: z.string(),
   sourceKey: z.string().optional(),
 });
 export type RowReply = z.infer<typeof replySchema>;
@@ -49,8 +63,8 @@ const questionSchema = z.object({
   expiresAt: z.string(),
   turn: z.number().int(),
   file: z.string(),
-  /** Отпечаток спросившего условия; null - спрашивали сразу несколько условий. */
-  condition: z.string().nullable(),
+  /** Отпечатки спросивших условий; ответ подставляется, только когда оно одно. */
+  prints: z.array(z.string()),
   /** Среди спросивших есть удаление. */
   deleting: z.boolean(),
   /** «Оставь только». */
@@ -83,19 +97,26 @@ export function addPrint({ values }: AddRequest): string {
   ))).slice(0, PRINT_CHARS);
 }
 
-const REMOVAL_WORD = new RegExp(
-  '^(?:удали(?:те|ть)?|удаляй(?:те)?|удалять|удалим|удаляем|убери(?:те)?|убрать|уберем|' +
-  'убирай(?:те)?|убираем|убирать|исключи(?:те|ть)?|исключай(?:те)?|выкинь(?:те)?|выкинуть|' +
-  'выброси(?:те|ть)?|выбрось(?:те)?|вычеркни(?:те)?|вычеркнуть|сотри(?:те)?|стереть)$',
+const REMOVAL_VERB = new RegExp(
+  '^(?:удал|убер|убир|убра|исключ|выкин|выкид|выбр[оа]с|вычист|вычищ|почист|очист|очищ|' +
+  'снес|снос|стер|сотр(?!удн)|вычерк)',
   'u',
 );
-const KEEP_WORD = /^(?:остав(?:ь|ьте|ить|ляй|ляйте|ляем|им))$/u;
+/** Глаголы другой задачи; «поставщик», «проверка» и подобные существительные не подходят. */
+const TASK_VERB = new RegExp(
+  '^(?:добав(?!к)|постав(?![щк])|встав(?!к)|подним|подня|сниз|сниж|посчита|пересчита|' +
+  'рассчита|умнож|заполн|оформ(?!лени)|сдела|найд|найти|ищи|пришл|присла|отправ(?!к)|' +
+  'загруз(?!к)|провер(?!к)|измени|замени|переимен|перенес|сформир|составь|подготов|напиши|' +
+  'увелич|уменьш|покажи)',
+  'u',
+);
 /** Слова между «не» и глаголом, не отменяющие отрицание. */
 const NEGATION_FILLERS: ReadonlySet<string> = new Set(
   'надо нужно стоит следует ничего их это пока'.split(' '),
 );
 const NEGATION_REACH = 3;
-
+/** «Сделай так», «сделай это» - согласие, а не другая задача. */
+const AGREEMENT: ReadonlySet<string> = new Set('так это все пожалуйста и как надо'.split(' '));
 /** Отрицается ли глагол на месте `at`: «не удаляй», «ничего не надо убирать», «убирать не надо». */
 function negated(words: readonly string[], at: number): boolean {
   for (let i = at - 1; i >= 0 && i >= at - NEGATION_REACH; i -= 1) {
@@ -106,15 +127,16 @@ function negated(words: readonly string[], at: number): boolean {
   return words[at + 1] === 'не' && ['надо', 'нужно', 'стоит'].includes(words[at + 2] ?? '');
 }
 
-/** Просит ли реплика удалить строки: глагол удаления или «оставь только», без отрицания. */
-export function asksRemoval(text: string): boolean {
-  const words = normalize(text).split(' ');
-  return words.some((word, at) => {
-    if (negated(words, at)) return false;
-    if (REMOVAL_WORD.test(word)) return true;
-    return KEEP_WORD.test(word) && words.includes('только');
-  });
-}
+/** Есть ли в словах глагол удаления без отрицания. */
+const removalVerb = (words: readonly string[]): boolean =>
+  words.some((word, at) => REMOVAL_VERB.test(word) && !negated(words, at));
+
+/** Есть ли глагол другой задачи. */
+const taskVerb = (words: readonly string[]): boolean => words.some((word, at) => {
+  if (!TASK_VERB.test(word) || negated(words, at)) return false;
+  const rest = words.slice(at + 1);
+  return !(word.startsWith('сдела') && rest.every((next) => AGREEMENT.has(next)));
+});
 
 const CANCEL = new RegExp(
   '^(?:(?:нет|не надо|не нужно|отмена|отмени|отменить|отбой|стоп|спасибо|' +
@@ -125,26 +147,28 @@ const CANCEL = new RegExp(
 );
 
 const LEADING: ReadonlySet<string> = new Set(
-  'да ну ок окей хорошо давай давайте тогда можно пожалуйста'.split(' '),
+  ('да ну ок окей хорошо давай давайте тогда можно так ага верно конечно точно ' +
+  'пожалуйста спасибо плиз').split(' '),
 );
+/** Вежливые хвосты ответа. */
+const POLITE: ReadonlySet<string> = new Set('пожалуйста спасибо плиз'.split(' '));
 const DELETE_VERBS: ReadonlySet<string> = new Set(
-  'удали удалите удалить удаляй убери уберите убрать убирай'.split(' '),
+  ('удали удалите удалить удаляй удаляйте удаляем убери уберите убрать убирай убирайте ' +
+  'убираем').split(' '),
 );
 /** Для «оставь только» глагол удаления меняет смысл ответа на обратный и не отбрасывается. */
 const KEEP_VERBS: ReadonlySet<string> = new Set('оставь оставьте оставить'.split(' '));
 const UNITS: ReadonlySet<string> = new Set(
   'позиции позиций позицию строки строк строку штуки штук шт'.split(' '),
 );
-/** Слова короткого ответа, который код не разобрал. Отрицаний здесь нет намеренно. */
-const SHORT_VOCABULARY: ReadonlySet<string> = new Set((
-  'да ну ок окей хорошо давай давайте тогда можно пожалуйста все всех первый первая первое ' +
-  'первые первых второй вторая второе вторые третий третья третье последний последняя ' +
-  'вариант варианты номер пункт этот эти это то те тот оба обе вместе и только по названию ' +
-  'наименованию весу столбцу колонке разделу в названии столбце позиции позиций позицию ' +
-  'позиция строки строк строку строка штуки штук шт удали удаляй удалите удалить убери ' +
-  'убирай уберите убрать подходящие которые что где именно так верно конечно угу ага ' +
-  'точно точные со словом производными производные раздел excel эксель номерам списку единицы'
-).split(' '));
+/** «Повтори», «где файл»: невыполненный ответ остаётся в силе. */
+const RETRY = new RegExp(
+  '^(?:(?:ну(?: что(?: там)?)?|что там|повтори(?:те)?|(?:давай )?еще раз|где(?: же)? файл|' +
+  'файл где|жду(?: файл)?|(?:пришли|отправь|скинь)(?: уже)?(?: мне)? файл|пожалуйста)' +
+  '(?: |$))+$',
+  'u',
+);
+const BY_WHAT = /(?:^| )(?:по|в) (?:названи|наименовани|столбц|колонк|графе|весу|раздел)/u;
 
 const ALL = /^все(?: подходящие)?$/u;
 const BY_NAME = new RegExp(
@@ -163,21 +187,48 @@ const BY_SECTION = /^(?:все )?(?:только )?(?:по разделу|в р�
 type Options = RowQuestion['options'];
 type Option = Options[number];
 
-/** Вариант, выбранный однозначно: непустой match, строки есть, число не противоречит. */
-function chosen(found: readonly Option[], count: number | undefined): Option | undefined {
+/** Название раздела в ответе и в варианте: без «да», «добавь», «в раздел». */
+const bareSection = (value: string): string =>
+  normalize(value).replace(/^(?:(?:да|давай|тогда) )*(?:добавь )?(?:в раздел |в )?/u, '');
+
+const printOf = (value: string): string => stableHash(value).slice(0, PRINT_CHARS);
+
+/** Вид варианта по подписи отбора строк. */
+export function kindOf({ label, match }: Pick<RowChoice, 'label' | 'match'>): Option['kind'] {
+  if (label === 'по названию') return 'name';
+  if (label.startsWith('по столбцу')) return 'column';
+  if (label === 'по разделу') return 'section';
+  return match === 'all' ? 'all' : 'other';
+}
+
+/** Вариант для записи: без подписи и названий, в них названия позиций и разделов. */
+function storedOption(choice: RowChoice, deleting: boolean): Option {
+  const kind = kindOf(choice);
+  return {
+    kind,
+    count: choice.count,
+    ...(kind === 'column' ? { title: normalize(choice.match) } : {}),
+    ...(deleting || choice.match === '' ? {} : { print: printOf(bareSection(choice.match)) }),
+  };
+}
+
+/** Вариант, выбранный однозначно: один, строки есть, число не противоречит. */
+function chosen(
+  options: Options, fits: (item: Option) => boolean, count: number | undefined,
+): number | undefined {
+  const found = options.flatMap((item, index) => (fits(item) ? [index] : []));
   const [only] = found;
-  if (only === undefined || found.length > 1 || only.match === '' || only.count === 0) {
-    return undefined;
-  }
-  return count === undefined || only.count === count ? only : undefined;
+  if (only === undefined || found.length > 1) return undefined;
+  const size = options[only]?.count ?? 0;
+  return size > 0 && (count === undefined || size === count) ? only : undefined;
 }
 
 /** Какой вариант назван в ответе о строках для удаления. */
 function deleteAnswer(words: readonly string[], options: Options, keep: boolean):
-  Option | undefined {
+  number | undefined {
   const verbs = keep ? KEEP_VERBS : DELETE_VERBS;
   const droppable = (word: string | undefined): boolean =>
-    word !== undefined && (verbs.has(word) || word === 'пожалуйста');
+    word !== undefined && (verbs.has(word) || POLITE.has(word));
   let from = 0;
   let to = words.length;
   while (from < to && (LEADING.has(words[from] ?? '') || droppable(words[from]))) from += 1;
@@ -187,65 +238,76 @@ function deleteAnswer(words: readonly string[], options: Options, keep: boolean)
   if (numbers.length > 1) return undefined;
   const [count] = numbers;
   const phrase = core.filter((word) => !/^\d+$/u.test(word) && !UNITS.has(word)).join(' ');
+  const all = options.filter((item) => item.kind === 'all' && item.count > 0);
   if (phrase === '') {
     // Голое число не больше числа вариантов - это может быть порядковый номер
     const ordinal = !core.some((word) => UNITS.has(word)) && (count ?? 0) <= options.length;
     if (count === undefined || ordinal) return undefined;
-    const only = chosen(options.filter((item) => item.count === count), count);
-    return options.filter((item) => item.match === only?.match).length === 1 ? only : undefined;
+    const only = chosen(options, (item) => item.count === count, count);
+    return options[only ?? -1]?.kind === 'all' && all.length > 1 ? undefined : only;
   }
   if (ALL.test(phrase)) {
-    const all = options.filter((item) => item.match === 'all' && item.count > 0);
-    // Несколько названий в одном вопросе делят match «all»: «все» берёт их все, число - нет
-    return count === undefined && all.length > 1 ? all[0] : chosen(all, count);
+    // Несколько названий в одном вопросе: «все» берёт их все, число - нет
+    if (count === undefined && all.length > 1) {
+      return options.findIndex((item) => item.kind === 'all' && item.count > 0);
+    }
+    return chosen(options, (item) => item.kind === 'all', count);
   }
-  if (BY_NAME.test(phrase)) {
-    return chosen(options.filter((item) => item.label === 'по названию'), count);
-  }
+  if (BY_NAME.test(phrase)) return chosen(options, (item) => item.kind === 'name', count);
   const column = BY_COLUMN.exec(phrase);
   if (column !== null) {
     const title = (column.groups?.['title'] ?? '').trim();
-    return chosen(options.filter((item) => item.label.startsWith('по столбцу') &&
-      (title === '' || `${normalize(item.match)} `.startsWith(`${title} `))), count);
+    return chosen(options, (item) => item.kind === 'column' &&
+      (title === '' || `${item.title ?? ''} `.startsWith(`${title} `)), count);
   }
-  if (BY_SECTION.test(phrase)) {
-    return chosen(options.filter((item) => item.label === 'по разделу'), count);
-  }
-  return undefined;
+  return BY_SECTION.test(phrase)
+    ? chosen(options, (item) => item.kind === 'section', count) : undefined;
 }
 
 /** Ответ на вопрос о месте новой позиции: название раздела или «в конец таблицы» дословно. */
-function addAnswer(text: string, options: Options): Option | undefined {
-  const bare = (value: string): string => value
-    .replace(/^(?:(?:да|давай|тогда) )*(?:добавь )?(?:в раздел |в )?/u, '');
-  const said = bare(normalize(text));
-  const found = options.filter((item) => item.match !== '' && bare(normalize(item.match)) === said);
-  const [only] = found;
-  return found.length === 1 ? only : undefined;
+function addAnswer(text: string, options: Options): number | undefined {
+  const said = printOf(bareSection(text));
+  const found = options.flatMap((item, index) => (item.print === said ? [index] : []));
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/** Похожа ли реплика на ответ о строках: тогда это не «другая задача». */
+function looksAnswered(words: readonly string[], options: Options): boolean {
+  const all = words.some((word, at) => {
+    if (word !== 'все') return false;
+    const next = words[at + 1];
+    return words.slice(0, at).every((before) => LEADING.has(before)) || next === undefined ||
+      /^\d+$/u.test(next) || UNITS.has(next) || next === 'и' || next === 'кроме';
+  });
+  const counted = words.some((word, at) =>
+    UNITS.has(words[at + 1] ?? '') && options.some((item) => String(item.count) === word));
+  const named = words.some((word) => ['кроме', 'только', 'оба', 'обе'].includes(word));
+  const both = words.includes('те') && words.includes('другие');
+  return all || counted || named || both || BY_WHAT.test(words.join(' '));
 }
 
 /** Что ответил сотрудник на вопрос. */
 export function classifyReply(
   text: string,
-  question: Pick<RowQuestion, 'options' | 'deleting' | 'keep' | 'condition'>,
-): Omit<RowReply, 'sourceKey'> {
+  question: Pick<RowQuestion, 'options' | 'deleting' | 'keep' | 'prints'>,
+): Pick<RowReply, 'kind' | 'index' | 'count'> {
   const said = normalize(text);
-  const removal = asksRemoval(text);
-  if (CANCEL.test(said)) return { kind: 'cancel', removal };
   const words = said.split(' ');
-  if (question.condition !== null) {
-    const option = question.deleting
+  const removing = removalVerb(words);
+  // Знак вопроса смотрится до нормализации: «все 13?» - не согласие
+  if (text.includes('?') && !removing) return { kind: 'wait' };
+  if (CANCEL.test(said)) return { kind: 'cancel' };
+  if (question.prints.length === 1) {
+    const index = question.deleting
       ? deleteAnswer(words, question.options, question.keep)
       : addAnswer(text, question.options);
-    if (option !== undefined) {
-      return { kind: 'answer', match: option.match, count: option.count, removal };
+    if (index !== undefined) {
+      return { kind: 'answer', index, count: question.options[index]?.count };
     }
   }
-  // На «оставь только» глагол удаления значит обратное: спросить заново, а не угадывать
-  const reversed = question.keep && words.some((word) => DELETE_VERBS.has(word));
-  const short = !reversed && said !== '' && words.length <= SHORT_REPLY_WORDS &&
-    words.every((word) => SHORT_VOCABULARY.has(word) || /^\d+$/u.test(word));
-  return { kind: short ? 'unclear' : 'other', removal };
+  const other = taskVerb(words) && !removing && !words.includes('без') &&
+    !looksAnswered(words, question.options);
+  return { kind: other ? 'other' : 'unclear' };
 }
 
 async function load(
@@ -272,11 +334,18 @@ export async function dropRowQuestion(
   await state?.delete(PRICE_ROW_QUESTION_NAMESPACE, threadId);
 }
 
+/** Написана ли реплика до того, как вопрос дошёл до сотрудника. */
+function beforeDelivery(threadId: string, now: Date): boolean {
+  const end = askedTurnEnds.get(threadId);
+  if (end === undefined) return false;
+  const since = now.getTime() - end;
+  return since >= 0 && since < QUESTION_DELIVERY_MS;
+}
+
 /**
- * Реплика сотрудника агенту прайсов. Первая после вопроса - ответ на него. Следующая вопрос
- * снимает; если удаление по ответу так и не прошло и новой просьбы об удалении нет, ещё один
- * ход остаётся только запрет: в прогоне модель выполняла старое удаление вместе с новой
- * просьбой «добавь позицию».
+ * Реплика сотрудника агенту прайсов при открытом вопросе. Пока удаление не прошло, каждая новая
+ * реплика разбирается заново; отказ и другая задача запрещают удаление на один ход, следующая
+ * реплика снимает вопрос.
  */
 export async function noteRowReply(
   state: WorkflowStateStore,
@@ -287,23 +356,25 @@ export async function noteRowReply(
 ): Promise<void> {
   const question = await load(state, threadId, now);
   if (question === null) return;
-  const source = sourceKey === undefined ? {} : { sourceKey };
   const { reply } = question;
-  if (reply === undefined) {
-    await save(state, threadId, {
-      ...question, reply: { ...classifyReply(text, question), ...source },
-    });
-    return;
+  const said = printOf(text.trim().toLowerCase());
+  const mark = { said, ...(sourceKey === undefined ? {} : { sourceKey }) };
+  if (reply !== undefined) {
+    const keyed = sourceKey !== undefined && reply.sourceKey !== undefined;
+    const repeated = keyed ? reply.sourceKey === sourceKey : reply.said === said;
+    if (repeated && (keyed || reply.kind !== 'wait')) return;
+    if (reply.kind === 'cancel' || reply.kind === 'other') {
+      await dropRowQuestion(state, threadId);
+      return;
+    }
   }
-  if (sourceKey !== undefined && reply.sourceKey === sourceKey) return;
-  const pending = reply.kind === 'answer' || reply.kind === 'unclear';
-  if (pending && question.deleting && !asksRemoval(text)) {
-    await save(state, threadId, {
-      ...question, reply: { kind: 'other', removal: false, ...source },
-    });
-    return;
-  }
-  await dropRowQuestion(state, threadId);
+  const turn = (reply?.turn ?? question.turn) + 1;
+  const next = beforeDelivery(threadId, now)
+    ? { kind: 'wait' as const }
+    : reply?.kind === 'answer' && RETRY.test(normalize(text))
+      ? { kind: reply.kind, index: reply.index, count: reply.count }
+      : classifyReply(text, question);
+  await save(state, threadId, { ...question, reply: { ...next, turn, ...mark } });
 }
 
 /** Вопрос треда чата этого вызова; сбой хранилища - как будто вопроса нет. */
@@ -331,13 +402,21 @@ export async function openQuestion(
 export interface Gate<D extends DeleteRequest, A extends AddRequest> {
   deleteRows: D[];
   addRows: A[];
-  /** Удаление в этом ходе не выполняется: сотрудник о нём не просил. */
+  /** Удаление в этом ходе не выполняется: сотрудник отказался или просит другое. */
   blocked: boolean;
+  /** Спрошенное условие, ответа на которое ещё нет. */
+  waiting?: D | undefined;
 }
 
-/** Сотрудник ответил или отказался, а удалить модель просит без его просьбы. */
+/** Варианты свежего плана для условия вопроса. */
+export interface FreshChoices {
+  remove(request: DeleteRequest): readonly RowChoice[];
+  add(request: AddRequest): readonly RowChoice[];
+}
+
+/** Сотрудник отказался или просит другое. */
 const forbids = ({ reply, deleting }: RowQuestion): boolean => deleting &&
-  reply !== undefined && (reply.kind === 'cancel' || reply.kind === 'other') && !reply.removal;
+  (reply?.kind === 'cancel' || reply?.kind === 'other');
 
 /** Подставить ответ сотрудника в вызов того же файла и того же условия. */
 export function applyReply<D extends DeleteRequest, A extends AddRequest>(
@@ -345,42 +424,48 @@ export function applyReply<D extends DeleteRequest, A extends AddRequest>(
   deleteRows: D[],
   addRows: A[],
   turn: number,
+  fresh: FreshChoices,
 ): Gate<D, A> {
   const plain: Gate<D, A> = { deleteRows, addRows, blocked: false };
   const { reply } = record;
   if (reply === undefined) return plain;
   if (forbids(record)) return { ...plain, blocked: deleteRows.length > 0 };
-  const same = (request: DeleteRequest): boolean => deletePrint(request) === record.condition;
-  if (reply.kind === 'answer') {
-    const lag = turn - record.turn;
-    const { match } = reply;
-    if (match === undefined || lag < 0 || lag > ANSWER_TURN_LAG) return plain;
-    if (!record.deleting) {
-      return {
-        ...plain,
-        addRows: addRows.map((add) => (addPrint(add) === record.condition
-          ? { ...add, after: undefined, before: undefined, section: match } : add)),
-      };
-    }
+  const asked = (request: DeleteRequest): boolean =>
+    record.prints.includes(deletePrint(request));
+  if (reply.kind === 'wait') return { ...plain, waiting: deleteRows.find(asked) };
+  const option = record.options[reply.index ?? -1];
+  if (reply.kind !== 'answer' || record.prints.length !== 1 || option === undefined ||
+    turn - reply.turn > ANSWER_TURN_LAG) {
+    return plain;
+  }
+  const picked = (choices: readonly RowChoice[]): RowChoice | undefined => {
+    const choice = choices[reply.index ?? -1];
+    return choice !== undefined && kindOf(choice) === option.kind &&
+      choice.count === option.count ? choice : undefined;
+  };
+  if (!record.deleting) {
     return {
       ...plain,
-      // Лист и число - те, что были в вопросе: изменившийся файл даст новый вопрос
-      deleteRows: deleteRows.map((request) => (same(request)
-        ? {
-            ...request,
-            match,
-            sheet: record.sheet,
-            expected: request.items === undefined ? reply.count : undefined,
-          }
-        : request)),
+      addRows: addRows.map((add) => {
+        if (!record.prints.includes(addPrint(add))) return add;
+        const match = picked(fresh.add(add))?.match;
+        return match === undefined || printOf(bareSection(match)) !== option.print
+          ? add : { ...add, after: undefined, before: undefined, section: match };
+      }),
     };
   }
-  // Новая просьба об удалении: прежний match к тому же условию не принимается
-  if (reply.kind === 'unclear') return plain;
   return {
     ...plain,
-    deleteRows: deleteRows.map((request) =>
-      (same(request) ? { ...request, match: undefined } : request)),
+    deleteRows: deleteRows.map((request) => {
+      if (!asked(request)) return request;
+      // Лист и число - те, что были в вопросе: изменившийся файл даст новый вопрос
+      const base = { ...request, match: undefined, expected: undefined, sheet: record.sheet };
+      return {
+        ...base,
+        match: picked(fresh.remove(base))?.match,
+        expected: request.items === undefined ? reply.count : undefined,
+      };
+    }),
   };
 }
 
@@ -389,34 +474,13 @@ export function needsHint(
   record: RowQuestion, deleteRows: readonly DeleteRequest[], addRows: readonly AddRequest[],
 ): boolean {
   const kind = record.reply?.kind;
-  if (record.condition === null || kind === undefined) return false;
+  if (record.prints.length !== 1 || kind === undefined) return false;
   if (record.deleting) {
     return kind === 'unclear' && deleteRows.some(
-      (request) => request.match === undefined && deletePrint(request) === record.condition);
+      (request) => request.match === undefined && record.prints.includes(deletePrint(request)));
   }
   return (kind === 'unclear' || kind === 'other') && addRows.some(
-    (add) => add.section === undefined && addPrint(add) === record.condition);
-}
-
-/** Задать вопрос заново: после подсказки модель может переспросить текстом. */
-export async function reopenQuestion(open: OpenQuestion, turn: number, now: Date): Promise<void> {
-  const { reply: _used, ...question } = open.record;
-  await keepSafely(open.state, open.thread, {
-    ...question,
-    turn,
-    createdAt: now.toISOString(),
-    expiresAt: new Date(now.getTime() + PRICE_ROW_QUESTION_TTL_MS).toISOString(),
-  });
-}
-
-async function keepSafely(
-  state: WorkflowStateStore, thread: string, record: RowQuestion,
-): Promise<void> {
-  try {
-    await save(state, thread, record);
-  } catch {
-    // Без записи поведение прежнее: ответ передаст модель
-  }
+    (add) => add.section === undefined && record.prints.includes(addPrint(add)));
 }
 
 /** Что спросило планирование строк. */
@@ -429,6 +493,19 @@ export interface AskedRows {
   addRows: readonly AddRequest[];
 }
 
+/** Запомнить конец хода с вопросом: по нему узнаётся реплика из очереди. */
+function rememberTurnEnd(deps: PricesDeps, thread: string): void {
+  askedTurnEnds.delete(thread);
+  currentTurnFiles()?.afterClose.push(() => {
+    askedTurnEnds.delete(thread);
+    askedTurnEnds.set(thread, deps.clock.now().getTime());
+    const [oldest] = askedTurnEnds.keys();
+    if (askedTurnEnds.size > MAX_REMEMBERED_THREADS && oldest !== undefined) {
+      askedTurnEnds.delete(oldest);
+    }
+  });
+}
+
 /** Записать вопрос о строках в тред чата; без состояния или треда ничего не делает. */
 export async function saveQuestion(
   deps: PricesDeps, context: ToolContext, asked: AskedRows,
@@ -438,8 +515,7 @@ export async function saveQuestion(
     const thread = await chatThreadOf(deps.state, context);
     if (thread === null) return;
     const [remove] = asked.deleteRows;
-    const [add] = asked.addRows;
-    const single = asked.deleteRows.length + asked.addRows.length === 1;
+    const deleting = remove !== undefined;
     const now = deps.clock.now();
     const sheet = remove?.sheet;
     await save(deps.state, thread, {
@@ -447,15 +523,13 @@ export async function saveQuestion(
       expiresAt: new Date(now.getTime() + PRICE_ROW_QUESTION_TTL_MS).toISOString(),
       turn: asked.turn,
       file: asked.file,
-      condition: !single ? null
-        : remove !== undefined ? deletePrint(remove)
-        : add !== undefined ? addPrint(add) : null,
-      deleting: remove !== undefined,
+      prints: [...asked.deleteRows.map(deletePrint), ...asked.addRows.map(addPrint)],
+      deleting,
       keep: remove?.keep === true,
       ...(sheet === undefined ? {} : { sheet }),
-      options: asked.choices.map(({ sheet: place, label, match, count }) =>
-        ({ sheet: place, label, match, count })),
+      options: asked.choices.map((choice) => storedOption(choice, deleting)),
     });
+    rememberTurnEnd(deps, thread);
   } catch {
     // Сбой хранилища ход не ломает
   }

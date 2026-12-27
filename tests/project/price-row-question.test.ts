@@ -7,6 +7,7 @@ import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
 import { ORDER_CALC_AGENT_ID } from '../../src/agents/order-calc';
 import { configureSuspendedRelease } from '../../src/assembly/suspended-thread-release';
 import { projectOnIncoming } from '../../src/chat-hooks';
+import { classifyReply } from '../../src/price-sheet-question';
 import { pragmatikaProject } from '../../src/project';
 import { PriceWorkbook } from '../../src/price-sheet/workbook';
 import { updatePriceSheet } from '../../src/price-sheet-tool';
@@ -24,7 +25,7 @@ import {
 import {
   EMPLOYEE_THREAD, buildFullPricesDeps, type FullPricesDeps,
 } from '../agents/prices-support';
-import { messageEvent } from './chat-support';
+import { buildPump, messageEvent, recordingRuntime, RecordingChannel } from './chat-support';
 import { book, type Value } from './price-rows-fixture';
 
 afterAll(removeTempDirs);
@@ -34,6 +35,8 @@ afterAll(removeTempDirs);
 const NAMESPACE = 'prices:row-question';
 const NAMED = 12;
 const HOUR_MS = 3_600_000;
+/** Сотрудник отвечает не мгновенно: реплика раньше 1,5 с считается написанной до вопроса. */
+const HUMAN_MS = 2000;
 
 /** 12 позиций с «1 кг» в названии, одна - только в столбце веса, три посторонние. */
 function catalogue(): Uint8Array<ArrayBuffer> {
@@ -92,6 +95,7 @@ async function hear(text: string, agentId: string = PRICES_AGENT_ID, extra: obje
 /** Один ход агента: реплика сотрудника, затем вызовы инструмента. */
 async function turn<T>(text: string, work: () => Promise<T>): Promise<T> {
   turnNumber += 1;
+  deps.clock.advance(HUMAN_MS);
   await hear(text);
   const store = createTurnFileStore();
   const out = await runInTurnFileStore(store, work);
@@ -210,7 +214,7 @@ describe('Q3: ответ сотрудника выполняется кодом'
         for (const condition of [{ match: 'all' }, {}]) {
           const out = await remove(file, condition);
           expect(out).toMatchObject({ status: 'refused', delivered: false });
-          expect(out.message).toContain('не просил');
+          expect(out.message).toContain('отказался от удаления или просит другое');
           expect(out.message).toContain('без deleteRows');
         }
         const listed = await run({ path: file, deleteRows: [{ items: ['Набор большой'] }] });
@@ -222,18 +226,6 @@ describe('Q3: ответ сотрудника выполняется кодом'
       expect(sent).toHaveLength(1);
     });
 
-  test('слово об удалении - новая просьба: прежний match не берётся', async () => {
-    const file = await asked();
-    const out = await turn('удали лучше зефир', async () => {
-      const old = await remove(file, { match: 'all' });
-      expect(old.status).toBe('need_choice');
-      return run({ path: file, deleteRows: [{ text: 'зефир' }] });
-    });
-    // После вопроса в этом же ходе строки не меняются
-    expect(out.status).toBe('need_choice');
-    expect(sent).toHaveLength(0);
-  });
-
   test('после отказа вызов по другому файлу запрет не снимает', async () => {
     const file = await asked();
     const bytes = new PriceWorkbook(catalogue());
@@ -243,21 +235,6 @@ describe('Q3: ответ сотрудника выполняется кодом'
       await run({ path: other, header: { title: 'ПРАЙС' } });
       expect((await remove(file, { match: 'all' })).status).toBe('refused');
     });
-  });
-
-  test('«оставь только по названию» на вопрос об удалении: не ответ, спросить заново', async () => {
-    const file = await asked();
-    const out = await turn('оставь только по названию', () => remove(file, { match: 'название' }));
-    expect(out.status).toBe('need_choice');
-    expect(sent).toHaveLength(0);
-  });
-
-  test('«убери все» на вопрос «оставь только»: match модели не принимается', async () => {
-    const file = await put();
-    await turn('оставь только 1 кг', () => remove(file, { keep: true }));
-    const out = await turn('убери все', () => remove(file, { keep: true, match: 'all' }));
-    expect(out.status).toBe('need_choice');
-    expect(sent).toHaveLength(0);
   });
 
   test.each(['только точные', 'только строку', 'по номерам excel'])(
@@ -294,19 +271,21 @@ describe('Q4: одна следующая реплика и никакого у�
     expect(sent).toHaveLength(0);
   });
 
-  test('реплика до вопроса ответом не считается; вторая реплика вопрос снимает', async () => {
-    await hear('все 13');
-    const file = await asked();
-    expect(await record()).not.toMatchObject({ reply: expect.anything() });
-    await turn('добавь шапку', async () => undefined);
-    await turn('что там по поставщикам', async () => undefined);
-    expect(await record()).toBeNull();
-    expect((await turn('все 13', () => remove(file))).status).toBe('need_choice');
-  });
+  test('реплика до вопроса ответом не считается; после отказа следующая вопрос снимает',
+    async () => {
+      await hear('все 13');
+      const file = await asked();
+      expect(await record()).not.toMatchObject({ reply: expect.anything() });
+      await turn('отмена', async () => undefined);
+      await turn('что там по поставщикам', async () => undefined);
+      expect(await record()).toBeNull();
+      expect((await turn('все 13', () => remove(file))).status).toBe('need_choice');
+    });
 
   test('повтор той же реплики (сбой хода) ответ не теряет', async () => {
     const file = await asked();
     turnNumber += 1;
+    deps.clock.advance(HUMAN_MS);
     await hear('все 13', PRICES_AGENT_ID, { sourceKey: 'same' });
     await hear('все 13', PRICES_AGENT_ID, { sourceKey: 'same' });
     const store = createTurnFileStore();
@@ -317,11 +296,184 @@ describe('Q4: одна следующая реплика и никакого у�
   test('ответ не переживает ход без реплики сотрудника', async () => {
     const file = await asked();
     await turn('все 13', async () => undefined);
-    turnNumber += 1;
+    turnNumber += 2;
     const store = createTurnFileStore();
     const out = await runInTurnFileStore(store, () => remove(file));
     expect(out.status).toBe('need_choice');
   });
+});
+
+/** Ход без sourceKey (восстановление после перезапуска, «Повторить», голосовое). */
+async function replayed<T>(text: string, work: () => Promise<T>): Promise<T> {
+  turnNumber += 1;
+  deps.clock.advance(HUMAN_MS);
+  await hear(text, PRICES_AGENT_ID, { sourceKey: undefined });
+  await hear(text, PRICES_AGENT_ID, { sourceKey: undefined });
+  const store = createTurnFileStore();
+  const out = await runInTurnFileStore(store, work);
+  await flushTurnFiles(store, 'ok');
+  return out;
+}
+
+describe('ревью 1, п. 4: повтор хода без sourceKey', () => {
+  test('answer остаётся ответом', async () => {
+    const file = await asked();
+    expect(removed(await replayed('все 13', () => remove(file)))).toBe(13);
+  });
+
+  test.each(['нет', 'добавь позицию Нуга'])('«%s»: запрет остаётся', async (text) => {
+    const file = await asked();
+    const out = await replayed(text, () => remove(file, { match: 'all' }));
+    expect(out.status).toBe('refused');
+  });
+});
+
+describe('ревью 1, пп. 2 и 3: вопрос сотрудника и повторный ответ', () => {
+  test.each(['все 13?', 'все?', 'по названию?', '12?', 'какие именно?'])(
+    '«%s»: удаления нет, вопрос открыт, следующий ответ выполняется', async (text) => {
+      const file = await asked();
+      await turn(text, async () => {
+        for (const condition of [{}, { match: 'all' }]) {
+          const out = await remove(file, condition);
+          expect(out).toMatchObject({ status: 'need_choice', delivered: false });
+          expect(out.message).toContain('ещё не ответил');
+          expect(out.choices).toHaveLength(3);
+        }
+      });
+      expect(sent).toHaveLength(0);
+      expect(removed(await turn('все 13', () => remove(file)))).toBe(13);
+    });
+
+  test('при wait новое условие удаления идёт по обычным правилам', async () => {
+    const file = await asked();
+    const out = await turn('а зефир?', () => run({ path: file, deleteRows: [{ text: 'зефир' }] }));
+    expect(removed(out)).toBe(3);
+  });
+
+  test.each([
+    ['все 13', 'все 13'], ['да', 'все 13'], ['все 13', 'повтори'], ['все 13', 'ну что'],
+    ['все 13', 'ещё раз'], ['все 13', 'где файл'], ['по названию', 'отправь файл'],
+  ])('«%s», вызова нет, затем «%s»: удаление выполняется', async (first, second) => {
+    const file = await asked();
+    await turn(first, async () => undefined);
+    const out = await turn(second, () => remove(file));
+    expect(removed(out)).toBe(first === 'по названию' ? NAMED : 13);
+  });
+});
+
+describe('ревью 1, пп. 5-7: ни отказа, ни потерянной просьбы', () => {
+  test.each([
+    'все 13 и добавь шапку', 'все 13, и шапку добавь', 'нет, только по названию',
+    'не по названию, а все', 'нет, все', 'все тринадцать', 'все 13 позицй', 'и те и другие',
+    'оба варианта', 'все, кроме Изделия 5', 'вычисти из прайса весь зефир', 'зефир снеси',
+    'без зефира, пожалуйста', 'нужно удаление зефира', 'выкини зефир',
+    'почисти прайс от зефира',
+  ])('«%s»: match модели выполняется', async (text) => {
+    const file = await asked();
+    const out = await turn(text, () => remove(file, { match: 'all' }));
+    expect(out.status).toBe('sent');
+  });
+
+  test.each(['все 13, спасибо', 'все, спасибо', 'удаляйте все', 'убирайте все',
+    'да, все 13 позиций удаляйте', 'ага, все', 'верно, все', 'конечно все', 'точно, все'])(
+    '«%s»: ответ выполняет код', async (text) => {
+      const file = await asked();
+      expect(removed(await turn(text, () => remove(file)))).toBe(13);
+    });
+});
+
+describe('ревью 1, п. 1: реплика из очереди, настоящий насос чата', () => {
+  async function pumped() {
+    const file = await put();
+    const statuses: string[] = [];
+    const counts: number[] = [];
+    const { runtime } = recordingRuntime(async () => {
+      turnNumber += 1;
+      const store = createTurnFileStore();
+      const out = await runInTurnFileStore(store, () => remove(file));
+      await flushTurnFiles(store, 'ok');
+      statuses.push(out.status);
+      counts.push(out.rows?.removedCount ?? 0);
+    });
+    const channel = new RecordingChannel();
+    const pump = buildPump({
+      channel, runtime, state: deps.state, agent: PRICES_AGENT_ID, onIncoming: projectOnIncoming,
+    });
+    const say = (text: string) => channel.emit({
+      ...messageEvent(text, { threadId: EMPLOYEE_THREAD }), sourceKey: `p${(messages += 1)}`,
+    });
+    return { pump, say, statuses, counts };
+  }
+
+  test.each(['все', 'пожалуйста побыстрее'])(
+    '«%s» из очереди не ответ, настоящий ответ через 2 с выполняется', async (queued) => {
+      const { pump, say, statuses, counts } = await pumped();
+      await say('удали позиции 1 кг');
+      await say(queued);
+      await pump.whenIdle();
+      expect(statuses).toEqual(['need_choice', 'need_choice']);
+      expect(sent).toHaveLength(0);
+      deps.clock.advance(HUMAN_MS);
+      await say('все 13');
+      await pump.whenIdle();
+      expect(counts.at(-1)).toBe(13);
+    });
+});
+
+describe('названия в записи не хранятся', () => {
+  test('вопрос по списку названий', async () => {
+    const file = await put();
+    await turn('удали мармелад и зефир', () =>
+      run({ path: file, deleteRows: [{ items: ['Мармелад', 'Зефир'] }] }));
+    const saved = JSON.stringify(await record());
+    expect(saved).not.toMatch(/мармелад|зефир/iu);
+  });
+});
+
+/** Варианты вопроса прогона 27.12. */
+const PAID = {
+  prints: ['x'], deleting: true, keep: false,
+  options: [
+    { kind: 'name' as const, count: 12 },
+    { kind: 'column' as const, count: 1, title: 'вес кг' },
+    { kind: 'all' as const, count: 13 },
+  ],
+};
+
+describe('разбор реплик', () => {
+  test.each(([
+    ['все', 'answer', 2], ['всё', 'answer', 2], ['все 13', 'answer', 2],
+    ['все 13 позиций', 'answer', 2], ['да, все', 'answer', 2], ['все подходящие', 'answer', 2],
+    ['все, спасибо', 'answer', 2], ['все 13, спасибо', 'answer', 2],
+    ['пожалуйста, все', 'answer', 2], ['ага, все', 'answer', 2], ['верно, все', 'answer', 2],
+    ['конечно все', 'answer', 2], ['точно, все', 'answer', 2], ['удаляйте все', 'answer', 2],
+    ['убирайте все', 'answer', 2], ['да, все 13 позиций удаляйте', 'answer', 2],
+    ['только по названию', 'answer', 0], ['по названию', 'answer', 0],
+    ['которые в названии', 'answer', 0], ['по столбцу', 'answer', 1], ['по весу', 'answer', 1],
+    ['по столбцу Вес', 'answer', 1], ['12', 'answer', 0], ['удали 12 позиций', 'answer', 0],
+    ['нет', 'cancel'], ['не надо', 'cancel'], ['отмена', 'cancel'],
+    ['ничего не удаляй', 'cancel'], ['оставь как есть', 'cancel'], ['нет, не надо', 'cancel'],
+    ['добавь позицию Нуга за 5', 'other'], ['посчитай цену на 10% больше', 'other'],
+    ['подними все цены на 5%', 'other'], ['оформи прайс с шапкой', 'other'],
+    ['не надо удалять, добавь шапку', 'other'],
+    ['все 13?', 'wait'], ['все?', 'wait'], ['по названию?', 'wait'], ['12?', 'wait'],
+    ['какие именно?', 'wait'],
+    ['первый', 'unclear'], ['1', 'unclear'], ['вариант 3', 'unclear'], ['да', 'unclear'],
+    ['все 12', 'unclear'], ['все тринадцать', 'unclear'], ['все 13 позицй', 'unclear'],
+    ['все 13 и добавь шапку', 'unclear'], ['все 13, и шапку добавь', 'unclear'],
+    ['нет, только по названию', 'unclear'], ['не по названию, а все', 'unclear'],
+    ['нет, все', 'unclear'], ['и те и другие', 'unclear'], ['оба варианта', 'unclear'],
+    ['все, кроме Изделия 5', 'unclear'], ['вычисти из прайса весь зефир', 'unclear'],
+    ['зефир снеси', 'unclear'], ['без зефира, пожалуйста', 'unclear'],
+    ['нужно удаление зефира', 'unclear'], ['выкини зефир', 'unclear'],
+    ['почисти прайс от зефира', 'unclear'], ['удали все?', 'answer', 2],
+    ['сделай так', 'unclear'], ['что там по поставщикам', 'unclear'],
+    ['оставь только по названию', 'unclear'], ['пожалуйста побыстрее', 'unclear'],
+  ] as Array<[string, string, number?]>).map(([text, kind, index]) => [text, kind, index ?? -1]))(
+    '«%s» - %s', (text, kind, index) => {
+      const out = classifyReply(String(text), PAID);
+      expect(`${out.kind} ${out.index ?? -1}`).toBe(`${kind} ${index}`);
+    });
 });
 
 describe('Q5, Q6: другой файл и «Новый диалог» снимают вопрос', () => {
