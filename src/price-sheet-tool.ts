@@ -17,6 +17,7 @@ import { XLSX_MIME } from './adapters/xlsx-core';
 import {
   fillSheet, priceColumnLetters, type FillOutcome, type FillSpec,
 } from './price-sheet/fill';
+import { parseStep, parseVatTarget, type PriceStep } from './price-sheet/steps';
 import { headerLines, insertHeader, type PriceHeader } from './price-sheet/header';
 import {
   MAX_NAMES, planRows, type AddRequest, type DeleteRequest, type RowPlan,
@@ -26,6 +27,7 @@ import {
   applyReply, closeQuestion, dropRowQuestion, needsHint, openQuestion, saveQuestion,
   type OpenQuestion,
 } from './price-sheet-question';
+import { withEmployeeReason } from './employee-reason';
 import { currentTurnFiles, lastTurnFileOf, type TurnFileStore } from './turn-file-buffer';
 import type { XlsConverter } from './xls-convert-client';
 
@@ -47,8 +49,10 @@ const ALL_PRICES = '*';
 
 const XLSX_EXTENSION = '.xlsx';
 const XLS_EXTENSION = '.xls';
-const MAX_FACTOR = 100;
-const MAX_FACTORS = 10;
+const MAX_STEPS = 10;
+const MAX_ROUND_STEP = 100_000;
+/** Без просьбы об округлении - до копейки. */
+const KOPECK = 0.01;
 const MAX_RULES = 20;
 const MAX_NAME_CHARS = 200;
 const MAX_LINE_CHARS = 2000;
@@ -56,8 +60,6 @@ const MAX_HEADER_LINES = 60;
 const MAX_FILLS = 5;
 const MAX_COLUMNS = 30;
 const MAX_ROWS = 300;
-const MAX_VAT = 99;
-const MAX_DECIMALS = 2;
 const KEY_HASH_CHARS = 16;
 const MAX_ROW_EDITS = 10;
 const MAX_ITEMS = 100;
@@ -87,7 +89,10 @@ ${PRICE_SHEET_TOOL}, а не editPricesInSourceFile (он для прайса, �
   сам не высчитывай: в прочитанном тексте файла пустые столбцы пропущены, и счёт сбивается.
 - Все расчёты и шапку одной просьбы передай ОДНИМ вызовом. Правка только что отправленного файла
   («добавь в него шапку») - path="${LAST_FILE}".
-- Одна цена при разных ставках НДС («приведи к НДС 22%») - vatTo. Без просьбы не приводи.
+- Действия над ценой передавай в steps словами сотрудника и по порядку: процент процентом, рубли
+  рублями. Множитель из процента сам не считай: это делает код.
+- Просят привести к одной ставке цены с РАЗНЫМ НДС, записанным в столбце файла, - действие
+  «к НДС N% по столбцу ИМЯ». Без просьбы не приводи.
 - Строки: «удали/убери позиции», «оставь только», «добавь строку/позицию» по xlsx или xls - это
   ${PRICE_SHEET_TOOL}, а не createFile, runDataScript или совет удалить вручную: фото и оформление
   остаются. Условие передавай словами сотрудника (deleteRows: items, text, weight или rows;
@@ -116,22 +121,39 @@ const headerSchema = z.object({
   terms: z.array(z.string().max(MAX_LINE_CHARS)).max(MAX_HEADER_LINES).default([]),
 });
 
+/** Формы записи действия: одни и те же в схеме, отказе и разборе (`price-sheet/steps.ts`). */
+const STEP_FORMS =
+  '«+N%», «-N%», «*N», «/N», «+N руб», «-N руб», «+N% НДС», «без НДС N%»';
+/** Отдельного поля у ставки нет: числовое поле модель заполняла на «подними на N%» (27.12). */
+const VAT_FORM = '«к НДС N% по столбцу ИМЯ»';
+const RATES = `разные ставки НДС в столбце к одной - ${VAT_FORM}`;
+const columnName = z.string().trim().min(1).max(MAX_NAME_CHARS);
+// Число вместо строки тоже доходит до разбора: он отвечает, какой формы ждёт
+const stepList = z.array(z.coerce.string().max(MAX_NAME_CHARS)).max(MAX_STEPS);
+
 const fillSchema = z.object({
   sheet: z.string().min(1).optional(),
-  source: z.string().trim().min(1).max(MAX_NAME_CHARS),
-  target: z.string().trim().min(1).max(MAX_NAME_CHARS),
-  factors: z.array(z.number().positive().max(MAX_FACTOR)).max(MAX_FACTORS).default([]),
-  conditionColumn: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
-  rules: z
-    .array(z.object({
-      equals: z.string().trim().min(1).max(MAX_NAME_CHARS),
-      factor: z.number().positive().max(MAX_FACTOR),
-    }))
-    .max(MAX_RULES)
-    .default([]),
-  vatTo: z.number().min(0).max(MAX_VAT).optional(),
-  decimals: z.number().int().min(0).max(MAX_DECIMALS).default(MAX_DECIMALS),
-});
+  source: columnName.describe('Столбец исходной цены: заголовок или буква, как сказал сотрудник'),
+  target: columnName.describe('Куда писать: тот же столбец, другой имеющийся или название нового'),
+  steps: stepList.default([]).describe(
+    `Что сделать с ценой, по порядку. Формы: ${STEP_FORMS}. N - число из просьбы сотрудника. ` +
+      `Если у строк файла разные ставки НДС и просят одну: ${VAT_FORM}`,
+  ),
+  byColumn: z.object({
+    column: columnName.describe('Столбец, от значения которого зависит действие'),
+    rules: z.array(z.object({
+      equals: z.string().trim().min(1).max(MAX_NAME_CHARS).describe('Значение в этом столбце'),
+      steps: stepList.min(1)
+        .describe('Действия для таких строк, формы те же; оставить как есть - «*1»'),
+    })).min(1).max(MAX_RULES),
+  }).optional().describe('Только если для разных строк действия разные («если НДС такой - ...»)'),
+  round: z.object({
+    to: z.number().min(KOPECK).max(MAX_ROUND_STEP).describe('Кратно чему: до целых - 1'),
+    mode: z.enum(['up', 'down', 'nearest']).default('nearest')
+      .describe('up - в большую сторону, down - в меньшую'),
+  }).optional().describe('Только если сотрудник просит округлить; иначе код считает до копейки'),
+  // Лишнее поле не отбрасывается молча: файл ушёл бы без части просьбы
+}).strict(`Лишнее поле в fills. Действия над ценой передавай в steps: ${STEP_FORMS}; ${RATES}.`);
 
 const deleteSchema = z.object({
   sheet: z.string().min(1).optional(),
@@ -139,9 +161,11 @@ const deleteSchema = z.object({
   text: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
   weight: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
   rows: z.array(z.number().int().positive()).min(1).max(MAX_ROW_NUMBERS).optional(),
-  match: z.string().trim().max(MAX_NAME_CHARS).optional(),
-  expected: z.number().int().positive().optional(),
-  keep: z.boolean().optional(),
+  match: z.string().trim().max(MAX_NAME_CHARS).optional()
+    .describe('Ответ сотрудника на need_choice: match выбранного варианта из choices'),
+  expected: z.number().int().positive().optional()
+    .describe('Число строк, если его назвал сотрудник'),
+  keep: z.boolean().optional().describe('true - «оставь только эти»'),
 });
 
 const place = z.union([z.string().trim().min(1).max(MAX_LINE_CHARS), z.number().int().positive()]);
@@ -190,7 +214,7 @@ const sheetOutput = z.object({
     replaced: z.number().int(),
     replacedFormulas: z.number().int(),
     samples: z.array(z.object({
-      row: z.number().int(), price: z.number(), factor: z.number(), result: z.number(),
+      row: z.number().int(), price: z.number(), how: z.string(), result: z.number(),
     })),
     problem: z.string(),
   })),
@@ -313,14 +337,22 @@ function mergeEdits(before: SheetEdits | undefined, next: SheetEdits): SheetEdit
   if (before === undefined) return next;
   const place = ({ sheet, target }: SheetInput['fills'][number]): string =>
     `${sheet ?? ''}!${target.toLowerCase()}`;
-  const replaced = new Set(next.fills.map(place));
+  // Расчёт и округление того же столбца, переданные порознь, складываются: иначе часть терялась бы
+  const fills = next.fills.map((fill) => {
+    const known = before.fills.find((item) => place(item) === place(fill));
+    const onlyRound = fill.steps.length === 0 && fill.byColumn === undefined;
+    if (known === undefined) return fill;
+    return onlyRound
+      ? { ...known, round: fill.round } : { ...fill, round: fill.round ?? known.round };
+  });
+  const replaced = new Set(fills.map(place));
   // Одинаковое удаление или добавление того же хода считается одним: повтор не удваивает
   const unique = <T>(items: readonly T[]): T[] =>
     [...new Map(items.map((item) => [stableHash(item), item])).values()];
   return {
     deleteRows: unique([...before.deleteRows, ...next.deleteRows]),
     addRows: unique([...before.addRows, ...next.addRows]),
-    fills: [...before.fills.filter((fill) => !replaced.has(place(fill))), ...next.fills],
+    fills: [...before.fills.filter((fill) => !replaced.has(place(fill))), ...fills],
     header: next.header ?? before.header,
     headerSheet: next.headerSheet ?? before.headerSheet,
   };
@@ -378,7 +410,7 @@ function runFill(
   book: PriceWorkbook,
   fill: SheetInput['fills'][number],
 ): { done: FillOutcome[]; skipped: string[] } {
-  const spec: FillSpec = fill;
+  const spec = specOf(fill);
   if (fill.sheet !== undefined) {
     return { done: [fillSheet(book, fill.sheet, spec)], skipped: [] };
   }
@@ -422,23 +454,72 @@ function expandAll(book: PriceWorkbook, fills: SheetInput['fills']): SheetInput[
   });
 }
 
+/** Отказ по полям вызова: модели - что передать, сотруднику (если модель застряла) - вопрос. */
+const invalidArgs = (message: string, reason: string): DomainError =>
+  withEmployeeReason(new DomainError('invalid_input', message), reason);
+
+const HOW_TO_COUNT =
+  'не получилось разобрать, что сделать с ценой. Напишите столбец и действие, например: ' +
+  '«столбец Цена, поднять на 10%, потом умножить на 1,22»';
+const WHICH_ROWS =
+  'не получилось разобрать, какие строки удалить. Назовите позиции, вес или слово из названия';
+const WHERE_TO_ADD =
+  'не получилось разобрать, куда поставить новую строку. Назовите раздел или соседнюю позицию';
+
+/** Действия из слов сотрудника; непонятная запись - отказ с перечнем форм, а не догадка. */
+function stepsFrom(texts: readonly string[]): PriceStep[] {
+  return texts.map((text) => {
+    const step = parseStep(text);
+    if (step !== null) return step;
+    throw invalidArgs(
+      `Действие «${text}» в steps непонятно. Формы: ${STEP_FORMS}, где N - число из просьбы; ` +
+        `${RATES}. ` +
+        'Одно действие - один элемент; знак и единица (% или руб) обязательны. Если из просьбы ' +
+        'они не ясны, спроси сотрудника.',
+      HOW_TO_COUNT,
+    );
+  });
+}
+
+/** Просьба модели как задание расчёту: оба вида условия сводятся к одному столбцу. */
+function specOf({ byColumn, round, ...fill }: SheetInput['fills'][number]): FillSpec {
+  const targets = fill.steps.map(parseVatTarget);
+  const at = targets.findIndex((item) => item !== null);
+  const vat = targets[at];
+  const steps = stepsFrom(fill.steps.filter((_, index) => index !== at));
+  // Ставка применяется первой: рубли, прибавленные до неё, дали бы другую цену
+  if (vat && (byColumn !== undefined || steps.slice(0, at).some(({ add }) => add !== 0))) {
+    throw invalidArgs(
+      `Действие ${VAT_FORM} передавай первым в steps и без byColumn.`, HOW_TO_COUNT,
+    );
+  }
+  return {
+    source: fill.source,
+    target: fill.target,
+    steps,
+    conditionColumn: vat?.column ?? byColumn?.column,
+    rules: (byColumn?.rules ?? []).map(({ equals, steps }) => ({
+      equals, steps: stepsFrom(steps),
+    })),
+    vatTo: vat?.to,
+    round: { step: round?.to ?? KOPECK, mode: round?.mode ?? 'nearest' },
+  };
+}
+
 function checkFills(input: SheetInput): void {
-  for (const { conditionColumn, rules, vatTo, factors, source, target } of input.fills) {
-    if ((source === ALL_PRICES) !== (target === ALL_PRICES)) {
-      throw new DomainError(
-        'invalid_input', `Все столбцы цен: и source, и target должны быть "${ALL_PRICES}".`,
+  for (const fill of input.fills) {
+    if ((fill.source === ALL_PRICES) !== (fill.target === ALL_PRICES)) {
+      throw invalidArgs(
+        `Все столбцы цен: и source, и target должны быть "${ALL_PRICES}".`, HOW_TO_COUNT,
       );
     }
-    const conditional = rules.length > 0 || vatTo !== undefined;
-    if (conditional !== (conditionColumn !== undefined)) {
-      throw new DomainError(
-        'invalid_input',
-        'conditionColumn передаётся вместе с rules или vatTo: это столбец, от которого зависит ' +
-          'множитель (например «НДС»).',
+    const { steps, rules, vatTo } = specOf(fill);
+    if (steps.length + rules.length === 0 && vatTo === undefined && fill.round === undefined) {
+      throw invalidArgs(
+        `Не передано, что сделать с ценой: steps пуст. Формы: ${STEP_FORMS}; ${RATES}; N - число ` +
+          'из просьбы. «Подними на N%» - это steps ["+N%"].',
+        HOW_TO_COUNT,
       );
-    }
-    if (!conditional && factors.length === 0) {
-      throw new DomainError('invalid_input', 'Нужен множитель: factors, rules или vatTo.');
     }
   }
 }
@@ -452,13 +533,15 @@ function checkRows({ deleteRows, addRows }: SheetInput): void {
     const given = [item.items, item.text, item.weight, item.rows]
       .filter((value) => value !== undefined);
     if (given.length !== 1) {
-      throw new DomainError(
-        'invalid_input', 'В каждом элементе deleteRows ровно одно из: items, text, weight, rows.',
+      throw invalidArgs(
+        'В каждом элементе deleteRows ровно одно из: items, text, weight, rows. Возьми то, что ' +
+          'назвал сотрудник, остальное убери.',
+        WHICH_ROWS,
       );
     }
   }
   if (addRows.some(({ after, before }) => after !== undefined && before !== undefined)) {
-    throw new DomainError('invalid_input', 'В addRows передаётся after или before, не оба.');
+    throw invalidArgs('В addRows передаётся after или before, не оба.', WHERE_TO_ADD);
   }
 }
 
@@ -736,11 +819,10 @@ export const createUpdatePriceSheet = (
     'value}] и место after/before (название или номер строки) либо section. fills: ' +
     'source - столбец цены, target - куда писать (имеющийся столбец, тот же самый или название ' +
     'нового; "*" в source и target - все столбцы цен), оба заголовком или буквой Excel, как ' +
-    'сказал сотрудник; factors - множители подряд ' +
-    '(«вычти 10%, добавь 22%, умножь на 1,7» = [0.9, 1.22, 1.7]); conditionColumn и rules - ' +
-    'множитель по значению другого столбца («если НДС 10% - 1,92, если 22% - 1,71» = ' +
-    'conditionColumn "НДС", rules [{equals:"10%",factor:1.92},{equals:"22%",factor:1.71}]); ' +
-    'conditionColumn и vatTo - привести цены с разным НДС к одной ставке (22). header: title, ' +
+    'сказал сотрудник; steps - действия над ценой по порядку словами сотрудника ' +
+    `(${STEP_FORMS}); byColumn - разные действия для разных строк по значению столбца («если ` +
+    'НДС такой - умножь на это, если другой - на то»); round - округление, если ' +
+    'просят. header: title, ' +
     'description, terms - строки над таблицей. Считает код, сам числа не считай. Просьбу ' +
     'передавай одним вызовом: второй по тому же path в этом ходе дополняет первый, а расчёт ' +
     'того же столбца заменяет. status=need_column - файл НЕ отправлен, столбцы ' +

@@ -352,8 +352,9 @@ export const createPriceFileCopy = defineTool<CopyInput, CopyOutput, PricesDeps>
     if (input.withoutPictures !== true && inPlace(extensionOf(source.name), requested)) {
       return emptyOutput(
         'Файл не отправлен: копия потеряла бы фото и оформление. Сам файл (xlsx и xls) правит ' +
-          'updatePriceSheet: source и target - столбец цены ("*" - все столбцы цен), factors - ' +
-          'множитель; xls без расчёта он просто переведёт в xlsx. Вызови его.',
+          'updatePriceSheet: source и target - столбец цены ("*" - все столбцы цен), ' +
+          'steps - действие словами сотрудника («+N%», «*N»); xls без расчёта он просто ' +
+          'переведёт в xlsx. Вызови его.',
         'use_price_sheet',
       );
     }

@@ -144,7 +144,7 @@ describe('createFile у агента цен', () => {
   test('повтор последнего отправленного файла', async () => {
     const { path } = await putPrice();
     const input = updatePriceSheet.inputSchema.parse({
-      path, fills: [{ source: 'Цена за кг', target: 'Цена за кг', factors: [2] }],
+      path, fills: [{ source: 'Цена за кг', target: 'Цена за кг', steps: ['*2'] }],
     });
     // Кэш последнего файла заполняет отправка через буфер хода
     configureTurnFileBuffer({ enabled: false });

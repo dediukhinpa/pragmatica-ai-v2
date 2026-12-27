@@ -7,6 +7,7 @@ import {
   type AgentDeclaration,
   type AnyToolDefinition,
 } from '@business-ai/core';
+import { employeeReasonOf } from '../employee-reason';
 
 /**
  * Защита от петли одинаковых вызовов инструмента (patch-152), для всех агентов проекта.
@@ -64,6 +65,8 @@ interface FailureRecord {
   signature: string;
   /** Текст доменной ошибки (для вопроса сотруднику); у чужой ошибки пусто. */
   message: string;
+  /** Причина словами для сотрудника, если её приложил инструмент: идёт в вопрос вместо текста. */
+  reason?: string | undefined;
   count: number;
 }
 
@@ -213,7 +216,7 @@ export class RepeatCallGuard {
     const question =
       record.signature === DONE_SIGNATURE
         ? DONE_QUESTION_TEXT
-        : repeatQuestionText(toolName, record.message);
+        : repeatQuestionText(toolName, record.reason ?? record.message);
     throw new ToolSuspension(question);
   }
 
@@ -255,7 +258,7 @@ export class RepeatCallGuard {
     const records = this.recordsOf(where, true);
     const previous = records?.get(key);
     const count = previous?.signature === seen.signature ? previous.count + 1 : 1;
-    records?.set(key, { ...seen, count });
+    records?.set(key, { ...seen, reason: employeeReasonOf(error), count });
     if (count !== REPEAT_STOP_AT) return error;
     this.log?.(REPEAT_STOPPED_EVENT, { agent: where.agentId, tool: toolName, count });
     return new DomainError('invalid_input', repeatStopText(toolName, seen.message));

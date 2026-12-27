@@ -1,4 +1,5 @@
 import { parsePriceCell } from '../agents/prices/table-rows';
+import { applySteps, roundTo, type PriceRound, type PriceStep } from './steps';
 import {
   columnLetters,
   columnNumber,
@@ -14,21 +15,21 @@ import {
  * переключает: из-за такого переключения сотрудник получил 23 верные строки из 401.
  */
 
-/** Правило: у строк с таким значением в столбце условия цена умножается на `factor`. */
+/** Правило: у строк с таким значением в столбце условия к цене применяются `steps`. */
 export interface FillRule {
   equals: string;
-  factor: number;
+  steps: readonly PriceStep[];
 }
 
-/** Что посчитать: цена из `source` × множители -> `target`. */
+/** Что посчитать: цена из `source`, ставка НДС или правило строки, затем `steps` -> `target`. */
 export interface FillSpec {
   source: string;
   target: string;
-  factors: readonly number[];
+  steps: readonly PriceStep[];
   conditionColumn?: string | undefined;
   rules: readonly FillRule[];
   vatTo?: number | undefined;
-  decimals: number;
+  round: PriceRound;
 }
 
 /** Столбец листа для ответа модели: настоящая буква Excel и подпись. */
@@ -50,7 +51,7 @@ export interface FillOutcome {
   /** Строк с ценой и сколько из них посчитано. */
   priceRows: number;
   written: number;
-  /** Строки с ценой, которым не подошло ни одно правило или ставка не прочитана. */
+  /** Строки с ценой, которые не посчитаны: нет правила или ставки, результат не больше нуля. */
   noRuleRows: number[];
   noRuleCount: number;
   /** Строки позиций без числовой цены: «договорная», «от 100», ноль, пусто. */
@@ -62,7 +63,7 @@ export interface FillOutcome {
   replaced: number;
   /** Из них формул: вместо формулы записано число. */
   replacedFormulas: number;
-  samples: Array<{ row: number; price: number; factor: number; result: number }>;
+  samples: Array<{ row: number; price: number; how: string; result: number }>;
   problem: string;
   columns: ColumnInfo[];
 }
@@ -91,8 +92,6 @@ const NO_PRICE_TEXT = /догов|запрос|звон|уточн|налич|(?
 const MAX_ROWS_LISTED = 30;
 const MAX_SAMPLES = 4;
 const MAX_TITLE_CHARS = 80;
-/** Точность, до которой гасится хвост двоичной дроби перед округлением. */
-const FLOAT_DIGITS = 12;
 /** Ставки и коэффициенты сравниваются с этим допуском. */
 const TOLERANCE = 1e-9;
 const PRICE_TITLE =
@@ -349,26 +348,19 @@ function findSource(
   return { cols, byLetter: false, grid: { ...grid, headerEnd } };
 }
 
-/** Результат до копейки (или целых) без хвоста двоичной дроби; половина - вверх. */
-export function roundPrice(value: number, decimals: number): number {
-  const scale = 10 ** decimals;
-  return Math.round(Number((value * scale).toPrecision(FLOAT_DIGITS))) / scale;
-}
-
-/** Множитель строки; null - правило не подошло. */
-function factorOf(spec: FillSpec, condition: string | number | null | undefined): number | null {
-  let factor = spec.factors.reduce((product, item) => product * item, 1);
-  if (spec.rules.length > 0) {
-    const rule = spec.rules.find(({ equals }) => sameValue(condition, equals));
-    if (rule === undefined) return null;
-    factor *= rule.factor;
-  }
+/** Действия строки; null - правило не подошло или ставка не прочитана. */
+function stepsOf(
+  spec: FillSpec, condition: string | number | null | undefined,
+): readonly PriceStep[] | null {
   if (spec.vatTo !== undefined) {
     const rate = rateOf(condition);
     if (rate === null || rate < 0 || rate >= PERCENT) return null;
-    factor *= (PERCENT + spec.vatTo) / (PERCENT + rate);
+    const factor = (PERCENT + spec.vatTo) / (PERCENT + rate);
+    return [{ factor, add: 0, label: `НДС ${rate}% -> ${spec.vatTo}%` }, ...spec.steps];
   }
-  return factor;
+  if (spec.rules.length === 0) return spec.steps;
+  const rule = spec.rules.find(({ equals }) => sameValue(condition, equals));
+  return rule === undefined ? null : [...rule.steps, ...spec.steps];
 }
 
 const isCovered = (merged: readonly MergedRange[], row: number, col: number): boolean =>
@@ -403,7 +395,8 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
   const { grid } = located;
   const outcome: FillOutcome = {
     sheet, status: 'no_column', source: '', target: '', targetIsNew: false,
-    byLetter: located.byLetter, priceRows: 0, written: 0, noRuleRows: [], noRuleCount: 0, textPriceRows: [], textPriceCount: 0,
+    byLetter: located.byLetter, priceRows: 0, written: 0,
+    noRuleRows: [], noRuleCount: 0, textPriceRows: [], textPriceCount: 0,
     totalRows: [], replaced: 0,
     replacedFormulas: 0, samples: [], problem: '',
     columns: columnsOf(grid),
@@ -472,6 +465,7 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
 
   const writes: CellWrite[] = [];
   const noRule: number[] = [];
+  let belowZero = 0;
   const textRows: number[] = [];
   const totals: number[] = [];
   for (const row of grid.rows) {
@@ -491,12 +485,14 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
     }
     outcome.priceRows += 1;
     const deciding = condition === undefined ? undefined : cells.get(condition)?.value;
-    const factor = factorOf(spec, deciding);
-    if (factor === null || isCovered(grid.merged, row, target)) {
+    const steps = stepsOf(spec, deciding);
+    const result = steps === null ? 0 : roundTo(applySteps(price, steps), spec.round);
+    // Цена не бывает нулевой и отрицательной: «-500 руб» от 300 не пишется, строка названа
+    if (steps === null || result <= 0 || isCovered(grid.merged, row, target)) {
+      if (steps !== null && result <= 0) belowZero += 1;
       noRule.push(row);
       continue;
     }
-    const result = roundPrice(price * factor, spec.decimals);
     const old = cells.get(target);
     if (old !== undefined && old.value !== null) outcome.replaced += 1;
     if (old?.formula === true) outcome.replacedFormulas += 1;
@@ -506,9 +502,10 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
       value: result,
       style: outcome.targetIsNew ? priceCell?.style : (old?.style ?? priceCell?.style),
     });
+    const how = steps.map(({ label }) => label).join(', ');
     if (outcome.samples.length < MAX_SAMPLES &&
-      !outcome.samples.some((item) => Math.abs(item.factor - factor) < TOLERANCE)) {
-      outcome.samples.push({ row, price, factor, result });
+      !outcome.samples.some((item) => item.how === how)) {
+      outcome.samples.push({ row, price, how, result });
     }
   }
   outcome.noRuleRows = noRule.slice(0, MAX_ROWS_LISTED);
@@ -524,7 +521,9 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
       problem:
         outcome.priceRows === 0
           ? `в столбце ${outcome.source} нет цен`
-          : 'ни одна строка не подошла под правила',
+          : belowZero === outcome.priceRows
+            ? 'после расчёта цена не больше нуля: проверь действие у сотрудника'
+            : 'ни одна строка не подошла под правила',
     };
   }
   if (outcome.targetIsNew) {

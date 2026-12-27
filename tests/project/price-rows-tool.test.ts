@@ -251,7 +251,7 @@ describe('порядок правок и повторы', () => {
   test('столбец, посчитанный тем же вызовом, пустым в новой строке не называется', async () => {
     const out = await update({
       addRows: [{ section: 'ДЖЕМЫ', values: NEW_ROW }],
-      fills: [{ source: 'Цена за кг', target: 'F', factors: [2] }],
+      fills: [{ source: 'Цена за кг', target: 'F', steps: ['*2'] }],
     });
     expect(out.rows?.emptyColumns).toEqual([]);
     expect(out.message).not.toContain('пустые столбцы');
@@ -261,7 +261,7 @@ describe('порядок правок и повторы', () => {
     const out = await update({
       deleteRows: [{ text: 'сироп' }],
       addRows: [{ section: 'ДЖЕМЫ', values: NEW_ROW }],
-      fills: [{ source: 'Цена за кг', target: 'Новая цена', factors: [2] }],
+      fills: [{ source: 'Цена за кг', target: 'Новая цена', steps: ['*2'] }],
       header: { title: 'ПРАЙС' },
     });
     expect(out.status).toBe('sent');
@@ -1149,7 +1149,7 @@ describe('вопрос задаётся сотруднику, а не модел
       }
       expect(sent).toHaveLength(0);
       const filled = await run({
-        path, fills: [{ source: 'Цена за кг', target: 'Новая', factors: [2] }],
+        path, fills: [{ source: 'Цена за кг', target: 'Новая', steps: ['*2'] }],
       });
       expect(filled.status).toBe('sent');
     });

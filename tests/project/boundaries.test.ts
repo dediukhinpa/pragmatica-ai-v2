@@ -91,6 +91,7 @@ const OWNED_ROOT_FILES = [
   'price-edit-db-write.ts',
   'price-edit-direct.ts',
   'employee-file-edits.ts',
+  'employee-reason.ts',
   'turn-captions.ts',
   'price-edit-followup.ts',
   'price-edit-prompt.ts',

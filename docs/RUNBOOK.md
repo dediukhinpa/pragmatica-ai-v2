@@ -2522,10 +2522,12 @@ measure() {
     -v "$SRC/src/assembly/price-copy-tools.ts:/app/project/src/assembly/price-copy-tools.ts:ro" \
     -v "$SRC/src/assembly/price-file-copy.ts:/app/project/src/assembly/price-file-copy.ts:ro" \
     -v "$SRC/src/price-sheet-tool.ts:/app/project/src/price-sheet-tool.ts:ro" \
+    -v "$SRC/src/employee-reason.ts:/app/project/src/employee-reason.ts:ro" \
     -v "$SRC/src/price-sheet-question.ts:/app/project/src/price-sheet-question.ts:ro" \
     -v "$SRC/src/turn-file-buffer.ts:/app/project/src/turn-file-buffer.ts:ro" \
     -v "$SRC/src/create-file-price-guard.ts:/app/project/src/create-file-price-guard.ts:ro" \
     -v "$SRC/src/price-sheet/fill.ts:/app/project/src/price-sheet/fill.ts:ro" \
+    -v "$SRC/src/price-sheet/steps.ts:/app/project/src/price-sheet/steps.ts:ro" \
     -v "$SRC/src/price-sheet/header.ts:/app/project/src/price-sheet/header.ts:ro" \
     -v "$SRC/src/price-sheet/row-drawing.ts:/app/project/src/price-sheet/row-drawing.ts:ro" \
     -v "$SRC/src/price-sheet/row-edit.ts:/app/project/src/price-sheet/row-edit.ts:ro" \
@@ -3155,10 +3157,12 @@ measure() {
     -v "$SRC/src/assembly/price-copy-tools.ts:/app/project/src/assembly/price-copy-tools.ts:ro" \
     -v "$SRC/src/assembly/price-file-copy.ts:/app/project/src/assembly/price-file-copy.ts:ro" \
     -v "$SRC/src/price-sheet-tool.ts:/app/project/src/price-sheet-tool.ts:ro" \
+    -v "$SRC/src/employee-reason.ts:/app/project/src/employee-reason.ts:ro" \
     -v "$SRC/src/price-sheet-question.ts:/app/project/src/price-sheet-question.ts:ro" \
     -v "$SRC/src/turn-file-buffer.ts:/app/project/src/turn-file-buffer.ts:ro" \
     -v "$SRC/src/create-file-price-guard.ts:/app/project/src/create-file-price-guard.ts:ro" \
     -v "$SRC/src/price-sheet/fill.ts:/app/project/src/price-sheet/fill.ts:ro" \
+    -v "$SRC/src/price-sheet/steps.ts:/app/project/src/price-sheet/steps.ts:ro" \
     -v "$SRC/src/price-sheet/header.ts:/app/project/src/price-sheet/header.ts:ro" \
     -v "$SRC/src/price-sheet/row-drawing.ts:/app/project/src/price-sheet/row-drawing.ts:ro" \
     -v "$SRC/src/price-sheet/row-edit.ts:/app/project/src/price-sheet/row-edit.ts:ro" \
@@ -3701,9 +3705,11 @@ MOUNTS=(
   -v "$SRC/src/assembly/price-copy-tools.ts:/app/project/src/assembly/price-copy-tools.ts:ro"
   -v "$SRC/src/assembly/price-file-copy.ts:/app/project/src/assembly/price-file-copy.ts:ro"
   -v "$SRC/src/price-sheet-tool.ts:/app/project/src/price-sheet-tool.ts:ro"
+  -v "$SRC/src/employee-reason.ts:/app/project/src/employee-reason.ts:ro"
   -v "$SRC/src/price-sheet-question.ts:/app/project/src/price-sheet-question.ts:ro"
   -v "$SRC/src/turn-file-buffer.ts:/app/project/src/turn-file-buffer.ts:ro"
   -v "$SRC/src/price-sheet/fill.ts:/app/project/src/price-sheet/fill.ts:ro"
+  -v "$SRC/src/price-sheet/steps.ts:/app/project/src/price-sheet/steps.ts:ro"
   -v "$SRC/src/price-sheet/header.ts:/app/project/src/price-sheet/header.ts:ro"
   -v "$SRC/src/price-sheet/workbook.ts:/app/project/src/price-sheet/workbook.ts:ro"
   -v "$SRC/src/create-file-price-guard.ts:/app/project/src/create-file-price-guard.ts:ro"
