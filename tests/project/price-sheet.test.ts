@@ -117,7 +117,7 @@ describe('updatePriceSheet: расчёт столбца', () => {
 
   test('приведение к одной ставке: 10% -> 22%, строки с 22% не меняются', async () => {
     await update({
-      fills: [{ source: 'H', target: 'Цена с НДС 22%', vat: { column: 'НДС', to: 22 } }],
+      fills: [{ source: 'H', target: 'Цена с НДС 22%', steps: ['к НДС 22% по столбцу НДС'] }],
     });
     const added = 16;
     expect(column(added).get(FIRST_ROW)).toBe(roundPrice((priceAt(FIRST_ROW) * 122) / 110));
@@ -158,9 +158,12 @@ describe('updatePriceSheet: расчёт столбца', () => {
   });
 
   test('условие без столбца и пустой расчёт отклоняются', async () => {
-    await expect(update({ fills: [
-      { source: 'H', target: 'J', byColumn: { column: 'I', rules: RULES },
-      vat: { column: 'I', to: 22 } }] })).rejects.toThrow('vat и byColumn');
+    const own = { source: 'H', target: 'J' };
+    const vat = 'к НДС 22% по столбцу I';
+    for (const fill of [{ ...own, steps: [vat], byColumn: { column: 'I', rules: RULES } },
+      { ...own, steps: ['+50 руб', vat] }]) {
+      await expect(update({ fills: [fill] })).rejects.toThrow('первым в steps');
+    }
     await expect(update({ fills: [{ source: 'H', target: 'J' }] })).rejects.toThrow('steps');
     expect(await update({})).toMatchObject({ status: 'nothing_to_do' });
   });
@@ -190,11 +193,15 @@ describe('updatePriceSheet: расчёт столбца', () => {
 
   test('голое число и прежние поля: отказ называет нужную форму, файл не уходит', async () => {
     const own = { source: 'H', target: 'H' };
-    for (const fill of [{ ...own, steps: ['10'] }, { ...own, steps: [1.1] },
-      { ...own, vatTo: 10 }, { ...own, factors: [1.1] }]) {
+    for (const fill of [{ ...own, steps: ['10'] }, { ...own, steps: [1.1] }, own]) {
       await expect(update({ fills: [fill] })).rejects.toThrow('«+N%»');
     }
-    expect(() => input({ path: 'x', fills: [{ ...own, vat: { to: 10 } }] })).toThrow();
+    // Прежние поля не отбрасываются молча даже рядом с верными
+    for (const fill of [{ ...own, vat: { column: 'НДС', to: 20 } },
+      { ...own, factors: [1.1], round: { to: 1 } },
+      { ...own, steps: ['+10%'], decimals: 0 }]) {
+      expect(() => input({ path: 'x', fills: [fill] })).toThrow('«+N%»');
+    }
     expect(sent).toHaveLength(0);
   });
 
@@ -653,6 +660,26 @@ describe('ревью 1: два вызова в одном ходе и листы
       { path, fills: [{ ...own, steps: ['*3'] }] }, { path, fills: [{ ...own, steps: ['*2'] }] },
     ]);
     expect(column(PRICE).get(FIRST_ROW)).toBe(roundPrice(priceAt(FIRST_ROW) * 2));
+  });
+
+  test('второй вызов только с округлением дополняет расчёт, а не стирает наценку', async () => {
+    const own = { source: 'H', target: 'H' };
+    const round = { to: 10, mode: 'up' } as const;
+    const steps = ['+10%'];
+    for (const [first, second] of [[{ steps }, { round }], [{ round }, { steps }]]) {
+      sent = [];
+      await turn((path) => [
+        { path, fills: [{ ...own, ...first }] }, { path, fills: [{ ...own, ...second }] },
+      ]);
+      expect(column(PRICE).get(FIRST_ROW))
+        .toBe(roundTo(priceAt(FIRST_ROW) * 1.1, { step: 10, mode: 'up' }));
+    }
+  });
+
+  test('цена после расчёта не больше нуля у всех: причина названа, файл не уходит', async () => {
+    const out = await update({ fills: [{ source: 'H', target: 'H', steps: ['-1000000 руб'] }] });
+    expect(out).toMatchObject({ delivered: false });
+    expect(out.message).toContain('не больше нуля');
   });
 
   test('лист без нужного столбца назван в ответе', async () => {

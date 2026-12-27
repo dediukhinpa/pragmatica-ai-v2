@@ -25,12 +25,19 @@ const FLOAT_DIGITS = 12;
 
 const NUMBER = '(?<n>\\d{1,3}(?: \\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)';
 const UP = '(?:\\+|плюс|добав\\p{L}*|прибав\\p{L}*|подним\\p{L}*|подня\\p{L}*|повыс\\p{L}*|' +
-  'увелич\\p{L}*|нацен\\p{L}*)';
+  'увелич\\p{L}*|нацен\\p{L}*|накрут\\p{L}*|накин\\p{L}*|начисл\\p{L}*)';
 const DOWN = '(?:-|минус|выч\\p{L}*|сниз\\p{L}*|сниж\\p{L}*|уменьш\\p{L}*|убав\\p{L}*|' +
   'отним\\p{L}*|скидк\\p{L}*)';
 const REMOVE = `(?:без|убер\\p{L}*|убрать|исключ\\p{L}*|${DOWN})`;
 const TIMES = '(?:\\*|×|x|х|умнож\\p{L}*)';
 const DIVIDE = '(?:/|:|÷|раздел\\p{L}*|подел\\p{L}*)';
+
+/**
+ * «за штуку» после рублей и «к цене», «от каждой цены» в конце действия не меняют. «За кг» не
+ * отбрасывается: цена в столбце может быть за штуку.
+ */
+const UNIT_TAIL = / за (?:шт\p{L}*|ед\p{L}*)$/u;
+const PRICE_TAIL = /(?: (?:к|от|с|из))?(?: (?:кажд|вс)\p{L}*)? цен\p{L}*$/u;
 
 const whole = (source: string): RegExp => new RegExp(`^${source}$`, 'u');
 
@@ -39,6 +46,17 @@ type Make = (value: number, shown: string) => PriceStep | null;
 
 const multiply = (factor: number, label: string): PriceStep | null =>
   factor > 0 && factor <= MAX_FACTOR ? { factor, add: 0, label } : null;
+
+/**
+ * Рубли: ровно три цифры после точки или запятой - это тысячи («1.000 руб», «1,500 руб»), доли
+ * копейки сотрудник не пишет. У множителя три знака - дробь: «умножь на 2,074».
+ */
+const rubles = (sign: 1 | -1): Make => (value, shown) => {
+  const amount = /^[1-9]\d{0,2},\d{3}$/u.test(shown) ? Number(shown.replace(',', '')) : value;
+  const text = amount === value ? shown : String(amount);
+  return amount > 0 ? { factor: 1, add: sign * amount, label: `${sign > 0 ? '+' : '-'}${text} руб` }
+    : null;
+};
 
 const FORMS: ReadonlyArray<readonly [RegExp, Make]> = [
   // Раньше простого процента: «вычти НДС 22%» - это деление на 1,22, а не минус 22%
@@ -51,9 +69,9 @@ const FORMS: ReadonlyArray<readonly [RegExp, Make]> = [
   [whole(`${DOWN} ?(?:на )?${NUMBER} ?%`),
     (n, shown) => multiply((PERCENT - n) / PERCENT, `-${shown}%`)],
   [whole(`${UP} ?(?:на )?${NUMBER} ?(?:руб\\p{L}*|р|₽)`),
-    (n, shown) => ({ factor: 1, add: n, label: `+${shown} руб` })],
+    rubles(1)],
   [whole(`${DOWN} ?(?:на )?${NUMBER} ?(?:руб\\p{L}*|р|₽)`),
-    (n, shown) => ({ factor: 1, add: -n, label: `-${shown} руб` })],
+    rubles(-1)],
   [whole(`(?:${TIMES} ?(?:на )?${NUMBER}|${UP} ?в ${NUMBER.replace('<n>', '<m>')} ?раза?)`),
     (n, shown) => multiply(n, `×${shown}`)],
   [whole(`(?:${DIVIDE} ?(?:на )?${NUMBER}|${DOWN} ?в ${NUMBER.replace('<n>', '<m>')} ?раза?)`),
@@ -67,11 +85,15 @@ export function parseStep(text: string): PriceStep | null {
     .replaceAll('ё', 'е')
     .replace(/[−–—]/gu, '-')
     .replace(/(\d),(\d)/gu, '$1.$2')
-    .replace(/процент\p{L}*/gu, '%')
+    .replace(/проц(?:ент\p{L}*)?(?!\p{L})\.?/gu, '%')
     .replace(/\s+/gu, ' ')
     .trim()
     .replace(/[.;,]+$/u, '')
-    .replace(/ (?:к|от|с|из) цен\p{L}*$/u, '');
+    // «подними цену на 10%», «+10% к каждой цене», «+50 руб за штуку»: слова без числа и знака
+    .replace(/^(?:сделай\p{L}* |со )/u, '')
+    .replace(UNIT_TAIL, '')
+    .replace(PRICE_TAIL, '')
+    .replace(/(?<= )(?:вс\p{L}* )?цен\p{L}* /u, '');
   for (const [form, make] of FORMS) {
     const found = form.exec(said)?.groups;
     const digits = found?.['n'] ?? found?.['m'];
@@ -80,6 +102,26 @@ export function parseStep(text: string): PriceStep | null {
     return value > 0 ? make(value, digits.replace('.', ',')) : null;
   }
   return null;
+}
+
+/** «к НДС N% по столбцу X»: у строк разные ставки, цены приводятся к одной. */
+export interface VatTarget {
+  to: number;
+  column: string;
+}
+
+const RATE = '(\\d+(?:[.,]\\d+)?) ?%';
+const VAT_TARGET = new RegExp(
+  `^(?:привести |приведи )?к (?:ндс ${RATE}|${RATE} ?ндс) по столбцу (.+)$`, 'iu',
+);
+
+/** Приведение к одной ставке; null - это обычное действие. */
+export function parseVatTarget(text: string): VatTarget | null {
+  const [, after, before, column] = VAT_TARGET.exec(text.trim().replace(/\s+/gu, ' ')) ?? [];
+  const rate = after ?? before;
+  if (rate === undefined || column === undefined) return null;
+  const to = Number(rate.replace(',', '.'));
+  return to < PERCENT ? { to, column: column.replace(/^[«"]|[»"]$/gu, '').trim() } : null;
 }
 
 /** Применить действия по порядку. */
