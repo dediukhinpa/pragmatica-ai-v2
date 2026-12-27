@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { PRICES_AGENT_ID } from './agents/prices/deps';
 import { DISK_SYNC_THREAD_PREFIX } from './agents/prices/price-disk-sync';
 import { kindOf } from './price-sheet-question';
-import { PRICE_SHEET_TOOL } from './price-sheet-tool';
+import { LAST_FILE, PRICE_SHEET_TOOL } from './price-sheet-tool';
 
 /**
  * Справка боту прайсов о прошлом ходе (пакет 230). Между репликами модель видит только тексты и
@@ -41,10 +41,18 @@ const HEADER =
   'прислал новый файл, прошлую задачу не продолжай. Ответ на твой вопрос выполни без ' +
   'повторного вопроса.';
 
+/**
+ * К какому файлу относится следующая просьба: на прогоне 27.12 модель взяла исходный файл вместо
+ * отправленного, и правки двух прошлых ходов в новый файл не попали.
+ */
+const LAST_FILE_NOTE =
+  `Файл отправлен: просьба без нового вложения - о нём (path="${LAST_FILE}"). Исходный бери, ` +
+  'только если сотрудник сам просит вернуться к нему.';
+
 const STATUS = /^[a-z_]+$/u;
 const FIELD_NAME = /^[A-Za-z]{1,30}$/u;
 const COLUMN_LETTERS = /^[A-Z]{1,3}$/u;
-const NUMBER = '\\d+(?:[.,]\\d+)?';
+const NUMBER = '\\d+(?: \\d{3})*(?:[.,]\\d+)?';
 /** Записи действий, которые составляет сам код (`price-sheet/steps.ts`, `fill.ts`). */
 const STEP = new RegExp(
   `^(?:[+-]${NUMBER}(?:%(?: НДС)?| руб)|[×÷]${NUMBER}|без НДС ${NUMBER}%|` +
@@ -306,7 +314,9 @@ function lineOf(call: RecapCall): string {
 /** Текст блока: при нехватке места отбрасываются самые ранние вызовы. */
 export function recapText(calls: readonly RecapCall[]): string {
   const lines: string[] = [];
-  let left = PRICE_RECAP_MAX_CHARS - HEADER.length;
+  const sent = calls.some(({ tool, delivered }) => tool === PRICE_SHEET_TOOL && delivered === true);
+  const intro = sent ? [HEADER, LAST_FILE_NOTE] : [HEADER];
+  let left = PRICE_RECAP_MAX_CHARS - intro.join('\n').length;
   for (const call of [...calls].reverse()) {
     const line = lineOf(call);
     // Последний вызов важнее всего: не помещается целиком - обрезается, а не пропадает
@@ -315,7 +325,7 @@ export function recapText(calls: readonly RecapCall[]): string {
     lines.unshift(fits);
     left -= fits.length + 1;
   }
-  return [HEADER, ...lines].join('\n');
+  return [...intro, ...lines].join('\n');
 }
 
 /** Блок состояния этой реплики; чтение ничего не меняет, поэтому повтор хода даёт то же. */

@@ -334,6 +334,16 @@ describe('что записывается', () => {
       .toEqual(['tool2', 'tool3', 'tool4', 'tool5', 'tool6', 'tool7']);
   });
 
+  test('после отправленного файла названо, к какому файлу просьба; без файла - нет', () => {
+    const sent = { tool: 'updatePriceSheet', status: 'sent', delivered: true,
+      steps: ['+10%', '+1 500 руб'] };
+    expect(recapText([sent])).toContain('path="last"');
+    expect(recapText([sent])).toContain('+1 500 руб');
+    const asked = { tool: 'updatePriceSheet', status: 'need_choice', delivered: false };
+    expect(recapText([asked])).not.toContain('last');
+    expect(recapText([sent, asked]).length).toBeLessThanOrEqual(PRICE_RECAP_MAX_CHARS);
+  });
+
   test('суммы скана не пишутся, длинный текст не длиннее предела', async () => {
     await call('createScanPriceCopy', { status: 'sent', oldTotal: 1000, newTotal: 1100 });
     expect(await calls()).toEqual([{ tool: 'createScanPriceCopy', status: 'sent' }]);
