@@ -294,8 +294,8 @@ export function classifyReply(
   const said = normalize(text);
   const words = said.split(' ');
   const removing = removalVerb(words);
-  // Знак вопроса смотрится до нормализации: «все 13?» - не согласие
-  if (text.includes('?') && !removing) return { kind: 'wait' };
+  // Знак вопроса смотрится до нормализации: «все 13?» - не согласие, а «удали все?» решает модель
+  if (text.includes('?')) return { kind: removing ? 'unclear' : 'wait' };
   if (CANCEL.test(said)) return { kind: 'cancel' };
   if (question.prints.length === 1) {
     const index = question.deleting
