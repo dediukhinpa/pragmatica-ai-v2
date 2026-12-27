@@ -195,6 +195,7 @@ describe('updatePriceSheet: расчёт столбца', () => {
     const own = { source: 'H', target: 'H' };
     for (const fill of [{ ...own, steps: ['10'] }, { ...own, steps: [1.1] }, own]) {
       await expect(update({ fills: [fill] })).rejects.toThrow('«+N%»');
+      await expect(update({ fills: [fill] })).rejects.toThrow('по столбцу ИМЯ');
     }
     // Прежние поля не отбрасываются молча даже рядом с верными
     for (const fill of [{ ...own, vat: { column: 'НДС', to: 20 } },
