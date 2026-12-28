@@ -11,10 +11,13 @@ import { currentTurnFiles } from './turn-file-buffer';
 /**
  * Вопрос о строках прайса между репликами (прогон 27.12): в истории следующего хода нет вызовов
  * инструментов, и на ответ «все 13 позиций» модель повторяла вызов без match - вопрос уходил
- * второй раз. Здесь лежит, что спросили, а ответ сотрудника разбирает код. Названий позиций и
- * разделов и текстов реплик запись не хранит: варианты - вид, число и отпечаток, match берётся
- * из свежего плана. Удаление запрещается только при явном отказе или явной другой задаче; всё
- * сомнительное - `unclear`, тогда match передаёт модель.
+ * второй раз. Здесь лежит, что спросили, а ответ сотрудника разбирает код.
+ *
+ * Бой 28.12: ответ был разобран, но применялся, только если модель повторяла то же условие; она
+ * прислала выдуманные названия, и ответ пропал. Поэтому запись хранит само спросившее условие
+ * (`asks`), и однозначный ответ выполняется по нему. Текстов реплик и названий разделов в записи
+ * нет: варианты - вид и число, match берётся из свежего плана. Удаление запрещается только при
+ * явном отказе или явной другой задаче; всё сомнительное - `unclear`, тогда match передаёт модель.
  */
 
 /** Пространство состояния; ключ записи - тред чата сотрудника. */
@@ -42,6 +45,23 @@ const optionSchema = z.object({
   title: z.string().optional(),
   /** Отпечаток названия раздела для вопроса о месте новой позиции. */
   print: z.string().optional(),
+  /** Служебное слово варианта удаления для справки следующей реплики. */
+  match: z.string().optional(),
+});
+
+/** Условие удаления без match и expected: их даёт ответ сотрудника. */
+const deleteAskSchema = z.object({
+  sheet: z.string().optional(),
+  items: z.array(z.string()).optional(),
+  text: z.string().optional(),
+  weight: z.string().optional(),
+  rows: z.array(z.number().int()).optional(),
+  keep: z.boolean().optional(),
+});
+/** Новая позиция без места: его даёт ответ сотрудника. */
+const addAskSchema = z.object({
+  sheet: z.string().optional(),
+  values: z.array(z.object({ column: z.string(), value: z.union([z.string(), z.number()]) })),
 });
 
 const replySchema = z.object({
@@ -72,6 +92,8 @@ const questionSchema = z.object({
   /** Лист условия, каким его спрашивали. */
   sheet: z.string().optional(),
   options: z.array(optionSchema),
+  /** Спросившее условие, когда оно было в вызове одно; в старой записи поля нет. */
+  asks: z.array(z.union([addAskSchema, deleteAskSchema])).optional(),
   reply: replySchema.optional(),
 });
 export type RowQuestion = z.infer<typeof questionSchema>;
@@ -219,6 +241,7 @@ function storedOption(choice: RowChoice, deleting: boolean): Option {
     kind,
     count: choice.count,
     ...(kind === 'column' ? { title: normalize(choice.match) } : {}),
+    ...(deleting && choice.match !== '' ? { match: normalize(choice.match) } : {}),
     ...(deleting || choice.match === '' ? {} : { print: printOf(bareSection(choice.match)) }),
   };
 }
@@ -321,7 +344,7 @@ export function classifyReply(
   return { kind: other ? 'other' : 'unclear' };
 }
 
-async function load(
+export async function loadQuestion(
   state: WorkflowStateStore, threadId: string, now: Date,
 ): Promise<RowQuestion | null> {
   const value = await readState(state, PRICE_ROW_QUESTION_NAMESPACE, threadId, questionSchema);
@@ -365,7 +388,7 @@ export async function noteRowReply(
   sourceKey: string | undefined,
   now: Date,
 ): Promise<void> {
-  const question = await load(state, threadId, now);
+  const question = await loadQuestion(state, threadId, now);
   if (question === null) return;
   const { reply } = question;
   const said = printOf(text.trim().toLowerCase());
@@ -402,7 +425,7 @@ export async function openQuestion(
   try {
     const thread = await chatThreadOf(deps.state, context);
     if (thread === null) return null;
-    const record = await load(deps.state, thread, deps.clock.now());
+    const record = await loadQuestion(deps.state, thread, deps.clock.now());
     return record === null ? null : { state: deps.state, thread, record };
   } catch {
     return null;
@@ -417,6 +440,10 @@ export interface Gate<D extends DeleteRequest, A extends AddRequest> {
   blocked: boolean;
   /** Спрошенное условие, ответа на которое ещё нет. */
   waiting?: D | undefined;
+  /** Все элементы этого списка взяты из вопроса, а не из вызова модели. */
+  own?: 'delete' | 'add' | undefined;
+  /** Файл изменился: по этому условию нужен новый вопрос, а не удаление. */
+  stale?: D | undefined;
 }
 
 /** Варианты свежего плана для условия вопроса. */
@@ -429,7 +456,16 @@ export interface FreshChoices {
 const forbids = ({ reply, deleting }: RowQuestion): boolean => deleting &&
   (reply?.kind === 'cancel' || reply?.kind === 'other');
 
-/** Подставить ответ сотрудника в вызов того же файла и того же условия. */
+/** Элемент из одного match: условия в нём нет. */
+const bareMatch = ({ match, items, text, weight, rows }: DeleteRequest): boolean =>
+  match !== undefined && [items, text, weight, rows].every((value) => value === undefined);
+
+/** Те же виды и числа вариантов, что видел сотрудник: иначе файл изменился. */
+const sameChoices = (choices: readonly RowChoice[], options: Options): boolean =>
+  choices.length === options.length && choices.every((choice, at) =>
+    kindOf(choice) === options[at]?.kind && choice.count === options[at]?.count);
+
+/** Выполнить ответ сотрудника: по условию из вопроса, в старой записи - по повтору модели. */
 export function applyReply<D extends DeleteRequest, A extends AddRequest>(
   record: RowQuestion,
   deleteRows: D[],
@@ -444,40 +480,81 @@ export function applyReply<D extends DeleteRequest, A extends AddRequest>(
   const asked = (request: DeleteRequest): boolean =>
     record.prints.includes(deletePrint(request));
   if (reply.kind === 'wait') return { ...plain, waiting: deleteRows.find(asked) };
-  const option = record.options[reply.index ?? -1];
-  if (reply.kind !== 'answer' || record.prints.length !== 1 || option === undefined ||
-    turn - reply.turn > ANSWER_TURN_LAG) {
-    return plain;
-  }
-  const picked = (choices: readonly RowChoice[]): RowChoice | undefined => {
-    const choice = choices[reply.index ?? -1];
-    return choice !== undefined && kindOf(choice) === option.kind &&
-      choice.count === option.count ? choice : undefined;
-  };
-  if (!record.deleting) {
+  if (turn - reply.turn > ANSWER_TURN_LAG) return plain;
+  const [ask] = record.asks ?? [];
+  const savedDelete = ask === undefined || 'values' in ask ? undefined : ask as D;
+  const savedAdd = ask !== undefined && 'values' in ask ? ask as A : undefined;
+  if (reply.kind === 'unclear') {
+    if (savedDelete === undefined || !deleteRows.some(bareMatch)) return plain;
     return {
       ...plain,
-      addRows: addRows.map((add) => {
-        if (!record.prints.includes(addPrint(add))) return add;
-        const match = picked(fresh.add(add))?.match;
-        return match === undefined || printOf(bareSection(match)) !== option.print
-          ? add : { ...add, after: undefined, before: undefined, section: match };
-      }),
+      deleteRows: deleteRows.map((request) => (bareMatch(request)
+        ? { ...savedDelete, match: request.match, expected: request.expected } : request)),
+      own: deleteRows.every(bareMatch) ? 'delete' : undefined,
     };
   }
-  return {
-    ...plain,
-    deleteRows: deleteRows.map((request) => {
-      if (!asked(request)) return request;
-      // Лист и число - те, что были в вопросе: изменившийся файл даст новый вопрос
-      const base = { ...request, match: undefined, expected: undefined, sheet: record.sheet };
-      return {
-        ...base,
-        match: picked(fresh.remove(base))?.match,
-        expected: request.items === undefined ? reply.count : undefined,
-      };
-    }),
+  const at = reply.index ?? -1;
+  const option = record.options[at];
+  if (reply.kind !== 'answer' || record.prints.length !== 1 || option === undefined) return plain;
+  const picked = (choices: readonly RowChoice[]): RowChoice | undefined => {
+    const choice = choices[at];
+    const same = ask === undefined
+      ? choice !== undefined && kindOf(choice) === option.kind && choice.count === option.count
+      : sameChoices(choices, record.options);
+    return same ? choice : undefined;
   };
+  if (!record.deleting) {
+    const placed = (add: A): A => {
+      const match = picked(fresh.add(add))?.match;
+      return match === undefined || printOf(bareSection(match)) !== option.print
+        ? add : { ...add, after: undefined, before: undefined, section: match };
+    };
+    if (savedAdd !== undefined) return { ...plain, addRows: [placed(savedAdd)], own: 'add' };
+    return {
+      ...plain,
+      addRows: addRows.map((add) => (record.prints.includes(addPrint(add)) ? placed(add) : add)),
+    };
+  }
+  // Лист и число - те, что были в вопросе: изменившийся файл даст новый вопрос
+  const resolve = (request: D): { base: D; done: D; found: boolean } => {
+    const base = { ...request, match: undefined, expected: undefined, sheet: record.sheet };
+    const match = picked(fresh.remove(base))?.match;
+    const expected = request.items === undefined ? reply.count : undefined;
+    return { base, done: { ...base, match, expected }, found: match !== undefined };
+  };
+  if (savedDelete === undefined) {
+    return {
+      ...plain,
+      deleteRows: deleteRows.map(
+        (request) => (asked(request) ? resolve(request).done : request)),
+    };
+  }
+  const { base, done, found } = resolve(savedDelete);
+  return found ? { ...plain, deleteRows: [done], own: 'delete' } : { ...plain, stale: base };
+}
+
+/** Есть ли вопрос с ответом, по которому вызов без условия ещё можно выполнить. */
+export const carriesCondition = (open: OpenQuestion | null): boolean =>
+  open?.record.asks !== undefined && open.record.reply !== undefined;
+
+/** Названий-примеров на вариант в вопросе сотруднику. */
+const MAX_EXAMPLES = 3;
+
+/**
+ * Готовый вопрос сотруднику: составляет код, чтобы служебные слова (match, choices) не попадали в
+ * чат. `adds` - спрашивается место новой позиции.
+ */
+export function questionOf(
+  choices: readonly RowChoice[], asks: { adds: boolean; keep: boolean },
+): string {
+  const what = asks.adds
+    ? 'куда добавить позицию' : `какие строки ${asks.keep ? 'оставить' : 'удалить'}`;
+  const lines = choices.map(({ label, count, names }) => {
+    const examples = names.slice(0, MAX_EXAMPLES).join('; ');
+    return `- ${label}${count > 0 ? ` - строк: ${count}` : ''}` +
+      `${examples === '' ? '' : `, например: ${examples}`}`;
+  });
+  return [`Уточните, пожалуйста, ${what}:`, ...lines].join('\n');
 }
 
 /** Можно ли подсказать «ответ уже есть»: ответ не разобран, а модель его не передала. */
@@ -502,7 +579,19 @@ export interface AskedRows {
   /** Спросившие условия. */
   deleteRows: readonly DeleteRequest[];
   addRows: readonly AddRequest[];
+  /** Спросившее условие было в вызове единственным своего вида. */
+  sole: boolean;
 }
+
+/** Условие для записи: только то, что задаёт строки. */
+const deleteAsk = ({ sheet, items, text, weight, rows, keep }: DeleteRequest) => ({
+  sheet,
+  items: items === undefined ? undefined : [...items],
+  text,
+  weight,
+  rows: rows === undefined ? undefined : [...rows],
+  keep,
+});
 
 /** Запомнить конец хода с вопросом: по нему узнаётся реплика из очереди. */
 function rememberTurnEnd(deps: PricesDeps, thread: string): void {
@@ -529,12 +618,18 @@ export async function saveQuestion(
     const deleting = remove !== undefined;
     const now = deps.clock.now();
     const sheet = remove?.sheet;
+    const prints = [...asked.deleteRows.map(deletePrint), ...asked.addRows.map(addPrint)];
+    const asks = deleting
+      ? asked.deleteRows.map(deleteAsk)
+      : asked.addRows.map(({ sheet: on, values }) => ({ sheet: on, values: [...values] }));
     await save(deps.state, thread, {
       createdAt: now.toISOString(),
       expiresAt: new Date(now.getTime() + PRICE_ROW_QUESTION_TTL_MS).toISOString(),
       turn: asked.turn,
       file: asked.file,
-      prints: [...asked.deleteRows.map(deletePrint), ...asked.addRows.map(addPrint)],
+      prints,
+      // Два условия разом кодом не выполняются: второе потерялось бы
+      ...(asked.sole && prints.length === 1 ? { asks } : {}),
       deleting,
       keep: remove?.keep === true,
       ...(sheet === undefined ? {} : { sheet }),
@@ -548,11 +643,14 @@ export async function saveQuestion(
 
 /** Вопрос отработан: файл ушёл. Запрет на удаление остаётся до следующей реплики. */
 export async function closeQuestion(
-  open: OpenQuestion, deletes: number, adds: number,
+  open: OpenQuestion, deletes: number, adds: number, now: Date,
 ): Promise<void> {
   if (forbids(open.record)) return;
   if ((open.record.deleting ? deletes : adds) === 0) return;
   try {
+    // Вопрос, заданный уже в этом ходе (например о месте добавления), остаётся
+    const stored = await loadQuestion(open.state, open.thread, now);
+    if (open.record.reply !== undefined && stored !== null && stored.reply === undefined) return;
     await dropRowQuestion(open.state, open.thread);
   } catch {
     // Запись уберёт следующая реплика или срок

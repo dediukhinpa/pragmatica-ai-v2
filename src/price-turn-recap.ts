@@ -10,7 +10,7 @@ import type {
 import { z } from 'zod';
 import { PRICES_AGENT_ID } from './agents/prices/deps';
 import { DISK_SYNC_THREAD_PREFIX } from './agents/prices/price-disk-sync';
-import { kindOf } from './price-sheet-question';
+import { kindOf, loadQuestion, type RowQuestion } from './price-sheet-question';
 import { LAST_FILE, PRICE_SHEET_TOOL } from './price-sheet-tool';
 import {
   currentTurnFiles, isTurnFileBufferEnabled, lastTurnFileOf, type TurnFileStore,
@@ -28,7 +28,9 @@ export const PRICE_RECAP_NAMESPACE = 'prices:turn-recap';
 /** Идентификатор блока хода. */
 export const PRICE_RECAP_BLOCK_ID = 'prices_turn_recap';
 /** Предел текста блока, знаков. */
-export const PRICE_RECAP_MAX_CHARS = 700;
+export const PRICE_RECAP_MAX_CHARS = 1000;
+/** Предел вступления и вызовов: остальное - под строку об открытом вопросе. */
+const RECAP_CALLS_CHARS = 700;
 /** Сколько последних вызовов хода помним. */
 export const PRICE_RECAP_MAX_CALLS = 6;
 
@@ -427,15 +429,46 @@ function clip(line: string, max: number): string {
 }
 
 /**
+ * Что делать с ответом на открытый вопрос о строках. Названий, цен и имён файлов здесь нет: без
+ * этой строки модель повторяла названия по памяти и выдумывала их (бой 28.12).
+ */
+export function questionNote(record: RowQuestion): string | undefined {
+  const kind = record.reply?.kind;
+  if (kind !== 'answer' && kind !== 'unclear') return undefined;
+  if (!record.deleting) return 'Вопрос о месте новой позиции: передай section по ответу.';
+  if (record.asks === undefined) return undefined;
+  const call = (match: string): string =>
+    `Сделай один вызов ${PRICE_SHEET_TOOL} с path того же файла и deleteRows:` +
+    `[{"match":${JSON.stringify(match)}}]. Условие код возьмёт сам, названия не перечисляй.`;
+  const matchOf = (option: RowQuestion['options'][number]): string =>
+    option.match ?? option.title ?? 'all';
+  if (kind === 'answer') {
+    const option = record.options[record.reply?.index ?? -1];
+    return option === undefined ? undefined
+      : `Сотрудник ответил на вопрос о строках: выбран вариант «${KINDS[option.kind]}» ` +
+        `(строк: ${option.count}). ${call(matchOf(option))}`;
+  }
+  const options = record.options.slice(0, MAX_CHOICES).map((option) =>
+    `${KINDS[option.kind]} - ${option.count} (match "${matchOf(option)}")`);
+  return `Вопрос о строках ещё открыт, варианты: ${options.join(', ')}. ` +
+    `Если по реплике выбран вариант: ${call('...')}`;
+}
+
+/**
  * Текст блока: при нехватке места отбрасываются самые ранние вызовы. `hasLastFile` - есть ли ещё
  * что отдать по path="last": без этого и при недошедшем файле подсказки нет.
  */
-export function recapText(calls: readonly RecapCall[], hasLastFile: boolean): string {
+export function recapText(
+  calls: readonly RecapCall[], hasLastFile: boolean, note?: string,
+): string {
   const lines: string[] = [];
+  const tail = note === undefined ? [] : [note];
   const sent = hasLastFile && calls.every(({ file }) => file === undefined) &&
     calls.some(({ tool, delivered }) => tool === PRICE_SHEET_TOOL && delivered === true);
   const intro = sent ? [HEADER, LAST_FILE_NOTE] : [HEADER];
-  let left = PRICE_RECAP_MAX_CHARS - intro.join('\n').length;
+  const reserved = tail.join('\n').length;
+  let left = Math.min(RECAP_CALLS_CHARS, PRICE_RECAP_MAX_CHARS - reserved) -
+    intro.join('\n').length;
   for (const call of [...calls].reverse()) {
     const line = lineOf(call);
     // Последний вызов важнее всего: не помещается целиком - обрезается, а не пропадает
@@ -444,7 +477,7 @@ export function recapText(calls: readonly RecapCall[], hasLastFile: boolean): st
     lines.unshift(fits);
     left -= fits.length + 1;
   }
-  return [...intro, ...lines].join('\n');
+  return [...intro, ...lines, ...tail].join('\n');
 }
 
 /** Блок состояния этой реплики; чтение ничего не меняет, поэтому повтор хода даёт то же. */
@@ -453,8 +486,10 @@ export async function priceRecapBlock(
 ): Promise<SystemContextBlock | null> {
   try {
     const shown = live((await load(state, threadId))?.shown, now);
-    if (shown === undefined) return null;
-    const text = recapText(shown.calls, lastTurnFileOf(threadId) !== undefined);
+    const question = await loadQuestion(state, threadId, now);
+    const note = question === null ? undefined : questionNote(question);
+    if (shown === undefined && note === undefined) return null;
+    const text = recapText(shown?.calls ?? [], lastTurnFileOf(threadId) !== undefined, note);
     return { id: PRICE_RECAP_BLOCK_ID, text };
   } catch {
     return null;
