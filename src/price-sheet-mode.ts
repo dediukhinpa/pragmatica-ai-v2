@@ -1,8 +1,8 @@
 import { readState, stableHash, writeState } from '@business-ai/core';
 import type { AgentRunSpec, Clock, WorkflowStateStore } from '@business-ai/core';
 import { z } from 'zod';
+import { PRICE_EDIT_DIRECT_TOOL } from './price-edit-direct';
 import { loadQuestion } from './price-sheet-question';
-import { namedItems } from './price-sheet-guards';
 import { normalize } from './price-sheet/fill';
 import { REPLY_LANGUAGE_PROMPT_RULE } from './reply-language';
 import { turnAttachments } from './turn-captions';
@@ -24,6 +24,7 @@ export const PRICE_SHEET_MODE_EVENT = 'price_sheet_mode';
 export const SHEET_MODE_TOOLS: readonly string[] = [
   'updatePriceSheet', 'readPriceFile', 'listIntakeFiles', 'resendLastPriceFile',
   'createPriceTable', 'searchConversationHistory', 'recordFeedback', 'createPriceFileCopy',
+  PRICE_EDIT_DIRECT_TOOL,
 ];
 /** Нужен только для старого формата: без него отказ по xls был бы тупиком. */
 const XLS_TOOL = 'createPriceFileCopy';
@@ -70,6 +71,13 @@ export const SHEET_MODE_PROMPT = `Ты - агент «Актуализация �
 ${REPLY_LANGUAGE_PROMPT_RULE}
 `;
 
+/** Добавляется к промпту, только когда точечная правка есть в spec агента. */
+const POINT_PRICE_RULE = `
+Цена одной или нескольких названных позиций («на зефир плюс», «у нуги поставь») - не fills, а
+editPriceInFile: path последнего отправленного файла (или вложения), старую цену прочитай в нём
+readPriceFile, в rowText - название позиции. Весь столбец - updatePriceSheet с fills.
+`;
+
 const MS_PER_HOUR = 3_600_000;
 /** Срок признака «прошлый ход был узким», часов. */
 export const SHEET_MODE_TTL_HOURS = 6;
@@ -107,18 +115,9 @@ const SHEET_WORD = new RegExp(
   'рассчит)',
   'iu',
 );
-/** Кому-то одному: такую цену меняет только прежний инструмент точечной правки. */
-const ONE_ITEM = '(?:у|для) (?!все|вс[яюе]|кажд)\\p{L}{3,}';
-const POINT_PRICE: readonly RegExp[] = [
-  /(?<!\p{L})(?:замен|поменя|измени|исправ)\p{L}*[^.]*\d/iu,
-  /(?<!\p{L})(?:поставь|установи|впиши|пропиши|сделай)\p{L}* (?:цену )?\d+(?![\d ]*%)/iu,
-  /\d\s*(?:руб\p{L}*|₽)?\s+на\s+\d/iu,
-  new RegExp(`(?<!\\p{L})цен\\p{L}* (?:на|${ONE_ITEM})(?<!на) `, 'iu'),
-  new RegExp(`(?<!\\p{L})цен\\p{L}* ${ONE_ITEM}`, 'iu'),
-  new RegExp(`(?<!\\p{L})(?:подним|подня|повыс|сниз|сниж|увелич|уменьш)\\p{L}*.* ${ONE_ITEM}`,
-    'iu'),
-  new RegExp('(?<!\\p{L})цен\\p{L}* на (?!все|вс[яюе]|кажд)\\p{L}{3,}', 'iu'),
-];
+/** Явная замена «N на M»: цену одной позиции меняет прежний режим. */
+const POINT_PRICE =
+  /\d\s*(?:руб\p{L}*|₽)?\s+(?:(?:замен|поменя|измени|исправ)\p{L}*\s+)?на\s+\d/iu;
 
 export interface PriorTurn {
   /** Прошлый ход был узким и за ним можно идти дальше. */
@@ -153,9 +152,7 @@ export function routeOf({ input, question, prior, lastFile }: RouteFacts): Route
   if (files.length > 1 || (only !== undefined && !SHEET_FILE.test(only))) return wide('files');
   const said = text.replaceAll('ё', 'е').replace(KEEP_LOOK, ' ');
   if (WIDE_WORD.test(said) || LOAD_FILE.test(said)) return wide('other_task');
-  if (POINT_PRICE.some((form) => form.test(said)) || namedItems(said).length > 0) {
-    return wide('point_price');
-  }
+  if (POINT_PRICE.test(said)) return wide('point_price');
   // Одно «добавь» без того, что добавить, - не просьба о листе
   const sheet = SHEET_WORD.test(said) &&
     (ADDED_THING.test(said) || SHEET_WORD.test(said.replace(ADD_WORD, ' ')));
@@ -204,11 +201,13 @@ export interface SheetModeDeps {
 /** spec узкого хода: id и модель прежние. */
 function narrowSpec(spec: AgentRunSpec, input: string): AgentRunSpec {
   const xls = turnAttachments(input).files.some((name) => /\.xls$/iu.test(name));
+  const tools = spec.tools.filter(
+    ({ name }) => SHEET_MODE_TOOLS.includes(name) && (xls || name !== XLS_TOOL));
+  const point = tools.some(({ name }) => name === PRICE_EDIT_DIRECT_TOOL);
   return {
     ...spec,
-    prompt: SHEET_MODE_PROMPT,
-    tools: spec.tools.filter(
-      ({ name }) => SHEET_MODE_TOOLS.includes(name) && (xls || name !== XLS_TOOL)),
+    prompt: point ? `${SHEET_MODE_PROMPT}${POINT_PRICE_RULE}` : SHEET_MODE_PROMPT,
+    tools,
   };
 }
 

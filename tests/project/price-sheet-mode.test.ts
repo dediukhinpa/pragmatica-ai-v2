@@ -64,6 +64,12 @@ const NARROW: Array<[string, Route]> = [
     .map((text): [string, Route] => [`после узкого: ${text}`, { text, prior: true, last: true }]),
 ];
 
+// SPEC-231e п. 3: editPriceInFile есть и в узком наборе
+NARROW.push(
+  ['цена позиции', { text: sheetTurn('подними цену у Нуги на 5 рублей') }],
+  ['после узкого: точечная цена', { text: 'поставь 150 у Нуги', prior: true, last: true }],
+);
+
 const WIDE: Array<[string, Route]> = [
   ...[
     'загрузи прайс в базу', 'удали старые позиции из базы', 'сохрани на диск с шапкой',
@@ -71,7 +77,7 @@ const WIDE: Array<[string, Route]> = [
     'отправь поставщику письмо и убери зефир', 'добавь на почту', 'проверь по реестру минпромторга',
     'найди в интернете цены и подними на 5%', 'удали зефир и обнови базу',
     'убери устаревшие прайсы', 'добавь в файл изменений', '680 замени на 700',
-    'поставь 150 у позиции Нуга', 'подними цену у Нуги на 5 рублей', 'поменяй цену Нуги на 90',
+    'поставь 150 у позиции Нуга', 'поменяй цену Нуги на 90',
     'посмотри, что тут', 'привет',
   ].map((text): [string, Route] => [text, { text: sheetTurn(text) }]),
   ['скан pdf', { text: sheetTurn('убери зефир', 'Прайс.pdf') }],
@@ -89,7 +95,6 @@ const WIDE: Array<[string, Route]> = [
     text: 'а напомни пожалуйста какие у нас условия работы с новыми клиентами', prior: true,
     last: true,
   }],
-  ['после узкого: точечная цена', { text: 'поставь 150 у Нуги', prior: true, last: true }],
   ['вопрос открыт: поставщик', { text: 'что там по поставщикам', open: true }],
 ];
 
@@ -141,7 +146,7 @@ describe('M1, M3, M4: замена spec и память хода', () => {
     const original = spec();
     const { spec: narrow } = await choose(original, THREAD, sheetTurn('убери зефир'));
     expect(narrow).toMatchObject({ id: PRICES_AGENT_ID, model: 'prices-model' });
-    expect(narrow.prompt).toBe(SHEET_MODE_PROMPT);
+    expect(narrow.prompt).toContain(SHEET_MODE_PROMPT);
     expect(narrow.tools).toEqual(original.tools.filter(({ name }) => narrowTools.includes(name)));
     const xls = await choose(spec(), THREAD, sheetTurn('убери зефир', 'Старый.xls'));
     expect(xls.spec.tools.map(({ name }) => name)).toContain('createPriceFileCopy');
@@ -166,8 +171,8 @@ describe('M1, M3, M4: замена spec и память хода', () => {
     const first = await choose(spec(), THREAD, sheetTurn('убери зефир'));
     await first.done('Сколько строк убрать?');
     const next = async (text: string) => (await choose(spec(), THREAD, text)).spec.prompt;
-    expect(await next('да')).toBe(SHEET_MODE_PROMPT);
-    expect(await next('да')).toBe(SHEET_MODE_PROMPT);
+    expect(await next('да')).toContain(SHEET_MODE_PROMPT);
+    expect(await next('да')).toContain(SHEET_MODE_PROMPT);
     await choose(spec(), THREAD, 'что у нас по поставщикам');
     expect(await next('да')).toBe(WIDE_PROMPT);
     await (await choose(spec(), THREAD, sheetTurn('убери сиропы'))).done('Что именно?');
@@ -190,7 +195,8 @@ describe('M1, M3, M4: замена spec и память хода', () => {
       expiresAt: new Date(clock.now().getTime() + 3_600_000).toISOString(),
       turn: 1, file: 'прайс', prints: ['x'], deleting: true, keep: false, options: [],
     });
-    expect((await choose(spec(), THREAD, 'все 13 позиций')).spec.prompt).toBe(SHEET_MODE_PROMPT);
+    expect((await choose(spec(), THREAD, 'все 13 позиций')).spec.prompt)
+      .toContain(SHEET_MODE_PROMPT);
   });
 
   test('сбой хранилища - прежний режим', async () => {

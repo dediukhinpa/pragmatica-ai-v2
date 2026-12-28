@@ -58,7 +58,7 @@ const BEFORE_WORD = new RegExp(
 );
 /** После числа стоит мера или количество: это не номер строки. */
 const MEASURED =
-  /^(?:[.,]\d|\s*(?:кило|грамм|литр|короб|штук|кг|гр?(?!\p{L})|л(?!\p{L})|мл|шт|%|руб|₽))/u;
+  /^(?:[.,]\d|\s*(?:кило|грамм|литр|короб|штук|кг|мл|шт|%|руб|₽|(?:гр?|л|р)(?!\p{L})))/u;
 const ROW_PART = /(\d+)(?:\s*(?:-|–|—|по\s)\s*(\d+))?/gu;
 
 /** Номера строк, названные именно как номера строк. */
@@ -95,31 +95,107 @@ const HARMLESS = new RegExp(
   'остальн\\p{L}* (?:не (?:трога|меня|измен)\\p{L}*|оставь\\p{L}* как есть))',
   'gu',
 );
-/** Исключение или отрицание: такую фразу код не разбирает, а спрашивает. */
-const COMPLEX = new RegExp(
-  '(?<!\\p{L})(?:кроме|помимо|исключая|исключени\\p{L}*|не|ни|без|но|а|пусть|только|' +
-  'остав\\p{L}*|сохран\\p{L}*|нужн\\p{L}*)(?!\\p{L})',
-  'u',
-);
-const VARIANT_ONLY = /(?<!\p{L})только (?=(?:по|в) (?:названи|наименовани|вес|столбц|колонк))/gu;
-const KEEP_ASKED = /(?<!\p{L})остав(?:ь|ьте|ить)(?!\p{L})/u;
-const KEEP_WORDS = /(?<!\p{L})(?:остав(?:ь|ьте|ить)|только)(?!\p{L})/gu;
-const REMOVE_VERB = /(?<!\p{L})(?:удал|убер|убир|убра|выкин|вычерк)/u;
 
-/** Простая ли реплика: «убери X» или чистое «оставь только X». */
-function plainReply(said: string, keep: boolean): boolean {
-  // «Только по названию» - выбор варианта, а не оговорка
-  const text = said.replace(HARMLESS, ' ').replace(VARIANT_ONLY, ' ');
-  if (!keep) return !COMPLEX.test(text);
-  return KEEP_ASKED.test(text) && !REMOVE_VERB.test(text) &&
-    !COMPLEX.test(text.replace(KEEP_WORDS, ' '));
+/**
+ * Без вопроса выполняется только реплика, все слова которой названы здесь или взяты из самого
+ * вызова. Любое незнакомое слово может отменять просьбу («зефир пригодится»), поэтому это вопрос.
+ */
+const whole = (forms: string): RegExp => new RegExp(`^(?:${forms})$`, 'u');
+/** Слова-обёртка любой просьбы о строках. */
+const WRAPPER = whole(
+  'позици\\p{L}{1,3}|строк\\p{L}{0,3}|товар\\p{L}{0,3}|все|с|со|по|из|в|и|вес|веса|весом|' +
+  'названием|названии|раздел\\p{L}{0,2}|прайс\\p{L}{0,3}|файл\\p{L}{0,3}|таблиц\\p{L}{0,2}|' +
+  'лист\\p{L}{0,2}|пожалуйста|плиз|спасибо|здравствуйте|добрый|день|мне|нам|ну|так|давай|' +
+  'давайте|хорошо|ладно|теперь|еще|тоже|этот|этом|этого|нашего|нашем|' +
+  // Какой файл брать - выбор источника, а не оговорка
+  'исходн\\p{L}{1,3}|первоначальн\\p{L}{1,3}|оригинал\\p{L}{0,2}|заново|сначала',
+);
+const REMOVE_WORD = whole(
+  'удали|удалить|удалите|удаляй|удаляйте|удаляем|убери|уберите|убрать|убирай|убирайте|' +
+  'убираем|исключи|исключите|исключить|выкинь|выкиньте|вычеркни|вычеркните',
+);
+const KEEP_WORD = whole('остав(?:ь|ьте|ить)|только');
+/** Выбор варианта из вопроса: «все подходящие», «только по названию». */
+const VARIANT_WORD = whole(
+  'только|подходящ\\p{L}{2}|точно|названи\\p{L}|наименовани\\p{L}|столбц\\p{L}|колонк\\p{L}|весу',
+);
+/** Слова расчёта: их выполняет сам вызов с fills. */
+const PRICE_WORD = whole(
+  '(?:подним|подня|повыс|сниз|сниж|увелич|уменьш|накин|прибав|наценк|скидк|сделай|пересчита|' +
+  'посчита|рассчита|считай|умнож|раздели|подели|округл|заполни|цен|стоимост|столб|колонк|' +
+  'процент|руб|копе|десят|сот|цел|тысяч)\\p{L}*|на|до|вверх|вниз|кратно|ндс|ррц|р|%',
+);
+const ADD_WORD = whole(
+  'добав\\p{L}{1,4}|цен[аыу]|за|после|перед|конец|конце|начало|начале',
+);
+const HEADER_WORDS = whole('добав\\p{L}{1,4}|шапк\\p{L}|описани\\p{L}|услови\\p{L}|заголов\\p{L}*');
+/** Отрицание из названия позиции условием реплику не объясняет. */
+const NEGATIONS: ReadonlySet<string> = new Set(['не', 'ни', 'без', 'нет']);
+const MIN_CONDITION_WORD = 3;
+
+interface Call {
+  deleteRows: readonly DeleteRequest[];
+  addRows: readonly AddRequest[];
+  fills: ReadonlyArray<FillCall & {
+    source: string; target: string; byColumn?: { column?: string } | undefined;
+  }>;
+  header?: { title?: string | undefined; description: string[]; terms: string[] } | undefined;
 }
 
-/** Названо ли то, чем условие задаёт строки, простой фразой. */
-export function saidDelete(request: DeleteRequest, reply: string): boolean {
-  const { rows, items, text, weight, keep } = request;
-  const said = lower(reply);
-  if (!plainReply(said, keep === true)) return false;
+export const wordsOf = (texts: ReadonlyArray<string | number | undefined>): string[] =>
+  texts.flatMap((text) => (text === undefined ? [] : normalize(String(text)).split(' ')))
+    .filter((word) => word !== '');
+
+/** То же слово в другой форме. */
+const sameWord = (word: string, asked: string): boolean =>
+  word === asked || (asked.length >= MIN_CONDITION_WORD && !NEGATIONS.has(asked) &&
+    likenessOf(word, asked) === 'exact');
+
+const stepsOf = (fill: FillCall): string[] =>
+  [...fill.steps, ...(fill.byColumn?.rules.flatMap((rule) => rule.steps) ?? [])];
+
+/** Слова реплики, которые не объяснены ни списками, ни самим вызовом. */
+function unexplained(call: Call, said: string, count: number): string[] {
+  const { deleteRows, addRows, fills, header } = call;
+  const grams = new Set(deleteRows.flatMap(({ weight }) => weightsOf(weight ?? '')));
+  const text = lower(said).replace(HARMLESS, ' ').replace(
+    /\d+(?:[.,]\d+)?\s*(?:кг|гр?|мл|л)(?!\p{L})\.?/gu,
+    (found) => (grams.has(weightsOf(found)[0] ?? '') ? ' ' : found));
+  const condition = wordsOf(deleteRows.flatMap(
+    ({ items = [], text: word, weight }) => [...items, word, weight]));
+  const values = addRows.flatMap(({ section, after, before, values: cells }) =>
+    [section, after, before, ...cells.map(({ value }) => value)]);
+  const columns = wordsOf(fills.flatMap(({ source, target, byColumn }) =>
+    [source, target, byColumn?.column]));
+  const numbers = new Set([
+    count,
+    ...deleteRows.flatMap(({ rows = [], expected }) => [...rows, expected ?? 0]),
+    ...numbersOf([
+      ...fills.flatMap(stepsOf), ...fills.map(({ round }) => round?.to), ...values, ...condition,
+    ].join('\n')),
+  ]);
+  const keep = deleteRows.some((request) => request.keep === true);
+  const chosen = deleteRows.some((request) => request.match !== undefined);
+  const byRows = deleteRows.some((request) => request.rows !== undefined);
+  const added = wordsOf(values);
+  const headed = wordsOf(header === undefined
+    ? [] : [header.title, ...header.description, ...header.terms]);
+  const explained = (word: string): boolean =>
+    WRAPPER.test(word) || (keep ? KEEP_WORD : REMOVE_WORD).test(word) ||
+    (chosen && VARIANT_WORD.test(word)) || (byRows && /^(?:ю|ую|я|й|ые)$/u.test(word)) ||
+    (/^\d+$/u.test(word) && numbers.has(Number(word))) ||
+    condition.some((asked) => sameWord(word, asked)) ||
+    (fills.length > 0 && (PRICE_WORD.test(word) || spokenNumbers(word).size > 0 ||
+      columns.includes(word))) ||
+    (addRows.length > 0 && (ADD_WORD.test(word) || added.some((own) => sameWord(word, own)))) ||
+    (header !== undefined && (HEADER_WORDS.test(word) || headed.includes(word)));
+  return normalize(text).replaceAll('%', ' % ').split(' ')
+    .filter((word) => word !== '' && !explained(word));
+}
+
+/** Названо ли то, чем условие задаёт строки. */
+function namesCondition(request: DeleteRequest, said: string): boolean {
+  const { rows, items, text, weight } = request;
   if (rows !== undefined) {
     const named = rowNumbersOf(said);
     if (!rows.every((row) => named.has(row))) return false;
@@ -129,6 +205,19 @@ export function saidDelete(request: DeleteRequest, reply: string): boolean {
   if (weight === undefined) return true;
   const [grams] = weightsOf(weight);
   return grams === undefined ? mentions(said, weight) : weightsOf(said).includes(grams);
+}
+
+/**
+ * Понята ли реплика целиком: проверяемые условия названы, а лишних слов нет. `call` - весь вызов
+ * (и сделанное в этом ходе): его слова объясняют части реплики. `count` - сколько строк уйдёт.
+ */
+export function saidDelete(
+  requests: readonly DeleteRequest[], call: Call, reply: string, count: number,
+): boolean {
+  if (requests.length === 0) return true;
+  const said = lower(reply);
+  return requests.every((request) => namesCondition(request, said)) &&
+    unexplained(call, said, count).length === 0;
 }
 
 /** Раздел назван словами этой реплики. */
@@ -196,7 +285,7 @@ export function spokenNumbers(text: string): Set<number> {
 
 /** Глагол повышения или снижения: с ним число без «%» - тоже просьба о проценте. */
 const CHANGE_VERB =
-  /подним|подня|повыс|сниз|сниж|увелич|уменьш|накин|прибав|добав|убав|наценк|скидк/u;
+  /подним|подня|повыс|сниз|сниж|увелич|уменьш|накин|прибав|убав|наценк|скидк/u;
 
 /** Реплика сама говорит об округлении: повтор округления - это новая просьба. */
 const ROUNDING = /округл|десят|сот[еняи]|цел|тысяч|копе/u;
@@ -222,12 +311,21 @@ export const roundKey = ({ to, mode }: { to: number; mode: string }): string => 
 /** Есть ли в вызове уже сделанное действие, которого реплика не называет. */
 export function repeatedAction(
   fills: readonly FillCall[], done: DoneActions, input: string,
+  adds: readonly AddRequest[] = [],
 ): boolean {
   const { files, text } = turnAttachments(input);
   const said = lower(text);
   if (files.length > 0 || AGAIN.test(said)) return false;
   const own = said.replace(ROUND_NUMBER, ' ');
-  const numbers = numbersOf(own);
+  // Цена и вес новой позиции - не число действия
+  const taken = adds.flatMap(({ values }) => values.flatMap(
+    ({ value }) => [...numbersOf(String(value).replace(/(\d),(\d)/gu, '$1.$2'))]));
+  const listed = (own.match(/\d+(?:[.,]\d+)?/gu) ?? []).map(numberOf);
+  for (const value of taken) {
+    const at = listed.indexOf(value);
+    if (at >= 0) listed.splice(at, 1);
+  }
+  const numbers = new Set(listed);
   const percents = new Set([...own.matchAll(PERCENT_SAID)].map(([, n = '']) => numberOf(n)));
   const spoken = spokenNumbers(own);
   const changes = CHANGE_VERB.test(own);
@@ -275,41 +373,36 @@ export function unsaidColumns(
     .map(({ column }) => column)))];
 }
 
-/** Слова, которые позицией не являются. */
-const GENERIC = new RegExp(
-  '^(?:цен\\p{L}*|стоимост\\p{L}*|все|всё|всем|всех|всю|весь|еще|ещё|тоже|это|теперь|' +
-  'наценк\\p{L}*|скидк\\p{L}*|прайс\\p{L}*|позици\\p{L}*|товар\\p{L}*|столб\\p{L}*|колонк\\p{L}*|' +
-  'итог\\p{L}*|ассортимент\\p{L}*|процент\\p{L}*|ндс|ррц|плюс|минус|будет|равна|пожалуйста|' +
-  'каждой|каждую|кажд\\p{L}*|наш\\p{L}*|текущ\\p{L}*)$',
-  'u',
+/** Слова о ценах, столбцах, файле и вежливость: названием позиции в расчёте они не бывают. */
+const PRICE_TALK = whole(
+  '(?:подним|подня|повыс|сниз|сниж|увелич|уменьш|накин|прибав|наценк|скидк|сделай|сделать|' +
+  'пересчита|посчита|рассчита|считай|умнож|раздели|подели|округл|заполн|измени|поменя|цен|' +
+  'стоимост|столб|колонк|процент|руб|копе|десят|сот|цел|тысяч|позици|товар|строк|прайс|файл|' +
+  'таблиц|лист|ассортимент|раздел|вес|удал|убер|убир|убра|остав|добав|шапк|описани|услови|' +
+  'итог|текущ|наш|кажд|все|вся|всю|весь)\\p{L}*|на|до|по|с|со|от|из|за|к|у|в|для|при|если|и|' +
+  'вверх|вниз|кратно|ндс|ррц|опт|розн|плюс|минус|будет|равна|выше|ниже|дороже|дешевле|еще|' +
+  'тоже|теперь|раз|это|этот|этом|их|так|же|пожалуйста|плиз|спасибо|давай|давайте|хорошо|' +
+  'ладно|можешь|можно|нужно|надо',
 );
-const VERBS = '(?:подним|подня|повыс|сниз|сниж|увелич|уменьш)\\p{L}*';
-const WORD = '«?(\\p{L}{3,})';
-/** Где в реплике названа отдельная позиция: первая группа - её слово. */
-const ITEM_FORMS: readonly RegExp[] = [
-  new RegExp(`(?<!\\p{L})цен\\p{L}* (?:у|для|на) ${WORD}`, 'gu'),
-  new RegExp(`(?<!\\p{L})цен(?:у|а) ${WORD}`, 'gu'),
-  new RegExp(`(?<!\\p{L})у ${WORD}\\p{L}* (?:\\d+ )?цен`, 'gu'),
-  new RegExp(`(?<!\\p{L})${VERBS} ${WORD}(?: \\d+)? (?:на|до) `, 'gu'),
-  new RegExp(`(?<!\\p{L})${WORD} на \\d+(?: \\d{3})* ?(?:руб|р(?!\\p{L})|₽)`, 'gu'),
-  new RegExp(`(?<!\\p{L})${WORD} теперь \\d`, 'gu'),
-  new RegExp(`(?<!\\p{L})(?:поставь|установи|сделай)\\p{L}* ${WORD}(?: по)? \\d`, 'gu'),
-  // Цена в разделе - часть листа; «добавь в раздел» ценой не является
-  new RegExp(
-    `(?<!\\p{L})(?:цен\\p{L}*|${VERBS})[^,.;]* (?:в|для) раздел\\p{L}* ${WORD}`, 'gu'),
-];
 
-/** Названия отдельных позиций (или раздела), цену которых просят поменять. */
-export function namedItems(said: string): string[] {
-  const text = lower(said);
-  return ITEM_FORMS.flatMap((form) => [...text.matchAll(form)].map(([, word = '']) => word))
-    .filter((word) => !GENERIC.test(word));
-}
-
-/** Расчёт всего столбца на просьбу о цене одной позиции файла. */
-export function pointsAtItem(said: string, names: readonly string[]): boolean {
-  return namedItems(turnAttachments(said).text)
-    .some((word) => names.some((name) => mentions(name, word)));
+/**
+ * Позиция или раздел файла, о которых говорит сотрудник, когда расчёт меняет весь столбец.
+ * Слова удаления и добавления этого же вызова позицией расчёта не считаются.
+ */
+export function pointsAtItem(
+  said: string, names: readonly string[], titles: readonly string[], call: Call,
+): string | undefined {
+  const own = wordsOf([
+    ...call.deleteRows.flatMap(({ items = [], text }) => [...items, text]),
+    ...call.addRows.flatMap(({ section, values }) =>
+      [section, ...values.map(({ value }) => value)]),
+    ...call.fills.flatMap(({ source, target, byColumn }) => [source, target, byColumn?.column]),
+    ...titles,
+  ]);
+  const words = wordsOf([lower(turnAttachments(said).text)]).filter((word) =>
+    word.length >= MIN_CONDITION_WORD && !/\d/u.test(word) && !PRICE_TALK.test(word) &&
+    spokenNumbers(word).size === 0 && !own.some((known) => sameWord(word, known)));
+  return names.find((name) => words.some((word) => mentions(name, word)));
 }
 
 const MAX_QUESTION_NAMES = 5;

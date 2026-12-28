@@ -333,31 +333,28 @@ function looksAnswered(words: readonly string[], options: Options): boolean {
 }
 
 const AFFIRM: ReadonlySet<string> = new Set(
-  ('да ага угу yes ок окей хорошо давай давайте верно правильно конечно точно подтверждаю все ' +
-  'удаляй удаляйте удаляем удали удалите убери уберите убирай').split(' '),
+  ('да ага угу yes ок окей хорошо ладно давай давайте верно правильно конечно точно ' +
+  'подтверждаю согласен согласна все удаляй удаляйте удаляем удали удалить удалите убери ' +
+  'уберите убрать убирай убирайте').split(' '),
 );
-const FILLER: ReadonlySet<string> = new Set('ну так их эти это пожалуйста спасибо плиз'.split(' '));
-
-/** С этих слов начинается согласие на подтверждение. */
-const CONSENT_START = new RegExp(
-  '^(?:(?:ну|так) )?(?:да|ага|угу|yes|ок|окей|верно|ладно|хорошо|давай|давайте|конечно|все|' +
-  'удаляй|удаляйте|подтверждаю)(?: |$)',
-  'u',
-);
-/** Слова, с которыми согласие уже не простое: оговорка или другое дело. */
-const RESERVED = new RegExp(
-  '(?<!\\p{L})(?:кроме|помимо|исключая|исключени|не|ни|без|но|а|пусть|только|остав|сохран|нужн)' +
-  '(?!\\p{L})|баз|диск|поставщик|письм|загруз',
-  'u',
+const FILLER: ReadonlySet<string> = new Set(
+  'ну так же их эти это пожалуйста спасибо плиз'.split(' '),
 );
 
-/** «Да», «ладно», «удаляй все тринадцать»; оговорка, другое число или задача - не согласие. */
+/** Согласие - только когда все слова реплики из списков: «давай пастилу убери» им не является. */
 function confirmed(said: string, count: number): boolean {
-  if (!CONSENT_START.test(said) && !said.startsWith(String(count))) return false;
-  const numbers = [...spokenNumbers(said), ...(said.match(/\d+/gu) ?? []).map(Number)];
-  return !RESERVED.test(said) && numbers.every((value) => value === count) &&
-    !otherTask(said.split(' '));
+  const words = said.split(' ');
+  const rest = words.filter((word) => !FILLER.has(word) && !UNITS.has(word));
+  const number = rest.filter((word) => !AFFIRM.has(word)).join(' ');
+  const spoken = [...spokenNumbers(number)];
+  // «Всё, спасибо» - это «хватит», а не «все строки»
+  if (words.includes('спасибо') && rest.every((word) => word === 'все')) return false;
+  return rest.length > 0 && (number === '' || number === String(count) ||
+    (spoken.length === 1 && spoken[0] === count && number.split(' ').every(isNumeral)));
 }
+
+/** Слово-числительное само по себе. */
+const isNumeral = (word: string): boolean => spokenNumbers(word).size > 0;
 
 /** Согласие без условия: «да», «ок», «все 13» - само по себе не говорит, на что отвечают. */
 const bareConsent = (words: readonly string[]): boolean => {
@@ -380,8 +377,7 @@ export function classifyReply(
   if (question.confirm === true) {
     const count = question.options[0]?.count ?? 0;
     if (confirmed(said, count)) return { kind: 'answer', index: 0, count };
-    // Согласие с оговоркой удаление не запрещает, а спрашивает заново
-    const other = otherTask(words) && !removing && !CONSENT_START.test(said);
+    const other = otherTask(words) && !removing;
     return { kind: other ? 'other' : 'unclear' };
   }
   if (question.prints.length === 1 &&

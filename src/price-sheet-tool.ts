@@ -15,7 +15,7 @@ import { openPriceSource } from './agents/prices/price-sources';
 import { parsePriceCell } from './agents/prices/table-rows';
 import { XLSX_MIME } from './adapters/xlsx-core';
 import {
-  fillSheet, priceColumnLetters, type FillOutcome, type FillSpec,
+  fillSheet, priceColumnLetters, titlesOf, type FillOutcome, type FillSpec,
 } from './price-sheet/fill';
 import { parseStep, parseVatTarget, type PriceStep } from './price-sheet/steps';
 import { headerLines, insertHeader, type PriceHeader } from './price-sheet/header';
@@ -325,6 +325,8 @@ interface TurnSheets {
   asked: Map<string, { choices: SheetOutput['choices']; question: string }>;
   /** Файлы, по которым в этом ходе названы отсутствующие названия. */
   absent: Set<string>;
+  /** Сами эти названия: сотрудник их говорил, лишними словами они не считаются. */
+  missed: string[];
   /** Вопрос прошлого хода с ответом сотрудника: повтор вызова в том же ходе берёт его же. */
   answered?: OpenQuestion;
   /** Подсказка «ответ уже есть» даётся за ход один раз. */
@@ -344,7 +346,7 @@ function sheetsOfTurn(): TurnSheets | undefined {
   const store = currentTurnFiles();
   if (store === undefined || store.closed) return undefined;
   const known = turnSheets.get(store) ?? {
-    byPath: new Map<string, TurnSheet>(), asked: new Map(), absent: new Set<string>(),
+    byPath: new Map<string, TurnSheet>(), asked: new Map(), absent: new Set<string>(), missed: [],
   };
   turnSheets.set(store, known);
   return known;
@@ -1020,6 +1022,19 @@ const blockedMessage = (stored: unknown): string =>
     : `${UNASKED_REMOVAL} В той же просьбе были расчёт, шапка или добавление: предложи ` +
       'сотруднику выполнить это без удаления.';
 
+/** Позиция или раздел книги, названные в реплике о расчёте. */
+function itemOfReply(book: PriceWorkbook, said: string, call: SheetInput): string | undefined {
+  const views = book.sheets.map((sheet) => viewOf(book, sheet));
+  const names = views.flatMap((view) => [
+    ...view.positions.map((item) => item.name), ...view.sectionRows.map((row) => row.text),
+    ...view.positions.flatMap((item) => item.sections),
+  ]);
+  const titles = views.flatMap(({ grid }) => Array.from(
+    { length: grid.lastColumn },
+    (_, index) => titlesOf(grid, index + 1).map(({ text }) => text)).flat());
+  return pointsAtItem(said, names, titles, call);
+}
+
 const MAX_QUOTED_CHARS = 200;
 /** Слова сотрудника для отказа модели. */
 const quoted = (said: string): string =>
@@ -1075,10 +1090,18 @@ async function guardRows(
     (reply === 'answer' || reply === 'unclear') &&
     open?.prints.includes(deletePrint(request)) === true;
   const passed = new Set(earlier?.deleteRows.map((item) => stableHash(item)) ?? []);
-  const unsaid = reask || call.deleteRows.some((request) => !passed.has(stableHash(request)) &&
-    !answering(request) && !saidDelete(request, text));
-  if (!unsaid) return undefined;
+  const checkedRows = call.deleteRows.filter(
+    (request) => !passed.has(stableHash(request)) && !answering(request));
+  // Сделанное и не найденное в этом ходе тоже объясняет слова реплики
+  const missed = sheetsOfTurn()?.missed ?? [];
+  const whole = {
+    ...call,
+    deleteRows: [...(earlier?.deleteRows ?? []), ...call.deleteRows,
+      ...(missed.length > 0 ? [{ items: missed }] : [])],
+  };
   const plan = planRows(book, call.deleteRows, [], known);
+  const count = plan.status === 'ok' ? plan.removed.length : 0;
+  if (!reask && saidDelete(checkedRows, whole, text, count)) return undefined;
   // Отбор и так спросит или откажет
   if (plan.status !== 'ok' || plan.removed.length === 0) return undefined;
   const names = plan.removed.slice(0, MAX_NAMES).map((row) => row.name);
@@ -1120,7 +1143,8 @@ async function updateSheet(
   const said = currentTurnFiles()?.said;
   const done = said === undefined || input.fills.length === 0 || deps.state === undefined
     ? undefined : await previousActions(deps.state, await chatOf(deps, context));
-  if (said !== undefined && done !== undefined && repeatedAction(input.fills, done, said)) {
+  if (said !== undefined && done !== undefined &&
+    repeatedAction(input.fills, done, said, input.addRows)) {
     return {
       ...EMPTY,
       status: 'refused',
@@ -1164,15 +1188,18 @@ async function updateSheet(
   const opened = await openBook(source, converter, context.signal);
   if ('refusal' in opened) return { ...EMPTY, ...opened.refusal };
   const { book } = opened;
-  if (said !== undefined && input.fills.length > 0 && pointsAtItem(said, book.sheets.flatMap(
-    (sheet) => viewOf(book, sheet).positions.map((item) => item.name)))) {
+  const item = said === undefined || input.fills.length === 0
+    ? undefined : itemOfReply(book, said, earlier === undefined ? input : {
+      ...input, deleteRows: [...earlier.edits.deleteRows, ...input.deleteRows],
+    });
+  if (item !== undefined) {
     return {
       ...EMPTY,
       status: 'refused',
       message:
-        'Файл не отправлен: сотрудник просит цену одной позиции, а fills меняет весь столбец. ' +
-        'Поправь одну цену инструментом editPriceInFile, если он у тебя есть, иначе спроси ' +
-        'сотрудника.',
+        `Файл не отправлен: сотрудник говорит о позиции «${item}», а расчёт меняет весь столбец. ` +
+        'Цену одной или нескольких названных позиций меняй инструментом editPriceInFile; если ' +
+        'его у тебя нет или просьба о всём столбце - спроси сотрудника.',
     };
   }
   // Номера по «последнему» файлу могли уже указывать на другие строки. Условия, уже
@@ -1241,7 +1268,11 @@ async function updateSheet(
       call = { ...call, addRows: [...call.addRows, ...(stored?.addRows ?? [])] };
     }
   }
-  if (said !== undefined && open?.record.reply === undefined) call = fromThisReply(call, said);
+  // Выбор модели берётся как есть, только когда реплика отвечает на этот же вопрос
+  const heard = open?.record.reply?.kind;
+  const answers = (heard === 'answer' || heard === 'unclear') &&
+    (own !== undefined || sameQuestion(open?.record, call));
+  if (said !== undefined && !answers) call = fromThisReply(call, said);
   // Выполнению ответа вопрос этого хода не мешает, остальным строкам вызова - мешает
   const answered = open?.record.reply?.kind === 'answer' ? own : undefined;
   const pending = stillAsking({
@@ -1298,6 +1329,7 @@ async function updateSheet(
     }
     if (plan.status === 'no_rows' && plan.absent === true) {
       sheetsOfTurn()?.absent.add(fileKey(source.name));
+      sheetsOfTurn()?.missed.push(...edits.deleteRows.flatMap((item) => item.items ?? []));
     }
     if (plan.status !== 'ok') return rowsRefusal(plan, asks);
     rows = applyRows(book, plan);
