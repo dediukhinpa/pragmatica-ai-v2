@@ -236,7 +236,7 @@ describe('4 и 5: загрузка и цена одной позиции - пр�
       const out = await turn(attached(said), () =>
         run({ path, fills: [{ ...RAISE, steps: ['+5 руб'] }] }));
       expect(out.status).toBe('refused');
-      expect(out.message).toContain('editPriceInFile');
+      expect(out.message).toContain('only');
       expect(sent).toHaveLength(0);
     });
 });

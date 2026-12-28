@@ -58,7 +58,12 @@ const rubles = (sign: 1 | -1): Make => (value, shown) => {
     : null;
 };
 
+/** «=N»: поставить цену N, старая цена не участвует. */
+const assign: Make = (value, shown) =>
+  ({ factor: 0, add: value, label: `=${shown}` });
+
 const FORMS: ReadonlyArray<readonly [RegExp, Make]> = [
+  [whole(`= ?${NUMBER} ?(?:руб\\p{L}*|р|₽)?`), assign],
   // Раньше простого процента: «вычти НДС 22%» - это деление на 1,22, а не минус 22%
   [whole(`${REMOVE} ?(?:ндс ?${NUMBER} ?%|${NUMBER.replace('<n>', '<m>')} ?% ?ндс)`),
     (n, shown) => multiply(PERCENT / (PERCENT + n), `без НДС ${shown}%`)],

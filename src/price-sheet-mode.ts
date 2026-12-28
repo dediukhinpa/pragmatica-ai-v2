@@ -1,7 +1,6 @@
 import { readState, stableHash, writeState } from '@business-ai/core';
 import type { AgentRunSpec, Clock, WorkflowStateStore } from '@business-ai/core';
 import { z } from 'zod';
-import { PRICE_EDIT_DIRECT_TOOL } from './price-edit-direct';
 import { loadQuestion } from './price-sheet-question';
 import { normalize } from './price-sheet/fill';
 import { REPLY_LANGUAGE_PROMPT_RULE } from './reply-language';
@@ -24,7 +23,6 @@ export const PRICE_SHEET_MODE_EVENT = 'price_sheet_mode';
 export const SHEET_MODE_TOOLS: readonly string[] = [
   'updatePriceSheet', 'readPriceFile', 'listIntakeFiles', 'resendLastPriceFile',
   'createPriceTable', 'searchConversationHistory', 'recordFeedback', 'createPriceFileCopy',
-  PRICE_EDIT_DIRECT_TOOL,
 ];
 /** Нужен только для старого формата: без него отказ по xls был бы тупиком. */
 const XLS_TOOL = 'createPriceFileCopy';
@@ -46,6 +44,8 @@ export const SHEET_MODE_PROMPT = `Ты - агент «Актуализация �
 - Цены: в steps и round только то, о чём сотрудник просит в последней реплике. Сделанное раньше
   уже в файле, повторять его нельзя: «округли до десятков вниз» - пустой steps и
   round {to:10, mode:"down"}.
+- Цена не всему столбцу: в fills добавь only (items, text, weight или rows словами
+  сотрудника); «поставь такую-то цену» - steps «=N» вместе с only.
 - Добавление: values только из слов сотрудника, столбец названий и столбец цены; название
   дословно. Чего он не назвал, не заполняй. Место - section, after или before.
 - Какой файл: в реплике есть вложение - его path. Вложения нет - path:"last", это последний
@@ -69,13 +69,6 @@ export const SHEET_MODE_PROMPT = `Ты - агент «Актуализация �
 инструмента (удалено, осталось, посчитано строк), что не сделано. Без рассуждений, плана,
 названий инструментов и полей. Знаки вида [PERSON_1] в вызовах инструментов переписывай как есть.
 ${REPLY_LANGUAGE_PROMPT_RULE}
-`;
-
-/** Добавляется к промпту, только когда точечная правка есть в spec агента. */
-const POINT_PRICE_RULE = `
-Цена одной или нескольких названных позиций («на зефир плюс», «у нуги поставь») - не fills, а
-editPriceInFile: path последнего отправленного файла (или вложения), старую цену прочитай в нём
-readPriceFile, в rowText - название позиции. Весь столбец - updatePriceSheet с fills.
 `;
 
 const MS_PER_HOUR = 3_600_000;
@@ -201,13 +194,11 @@ export interface SheetModeDeps {
 /** spec узкого хода: id и модель прежние. */
 function narrowSpec(spec: AgentRunSpec, input: string): AgentRunSpec {
   const xls = turnAttachments(input).files.some((name) => /\.xls$/iu.test(name));
-  const tools = spec.tools.filter(
-    ({ name }) => SHEET_MODE_TOOLS.includes(name) && (xls || name !== XLS_TOOL));
-  const point = tools.some(({ name }) => name === PRICE_EDIT_DIRECT_TOOL);
   return {
     ...spec,
-    prompt: point ? `${SHEET_MODE_PROMPT}${POINT_PRICE_RULE}` : SHEET_MODE_PROMPT,
-    tools,
+    prompt: SHEET_MODE_PROMPT,
+    tools: spec.tools.filter(
+      ({ name }) => SHEET_MODE_TOOLS.includes(name) && (xls || name !== XLS_TOOL)),
   };
 }
 

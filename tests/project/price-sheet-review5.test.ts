@@ -6,7 +6,7 @@ import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
 import { projectOnIncoming } from '../../src/chat-hooks';
 import { PriceWorkbook } from '../../src/price-sheet/workbook';
 import { updatePriceSheet } from '../../src/price-sheet-tool';
-import { createSheetModeChooser, routeOf } from '../../src/price-sheet-mode';
+import { routeOf } from '../../src/price-sheet-mode';
 import { withPriceRecap } from '../../src/price-turn-recap';
 import {
   clearPragmatikaRuntime, setPragmatikaRuntime, type PragmatikaRuntime,
@@ -134,12 +134,12 @@ describe('Б1: цена названной позиции не меняет ве
     'зефиру плюс 10 процентов', 'по зефиру подними на 10%', 'подними на 10% только зефир',
     'подними на зефир на 10%', 'зефир подними на 10%', 'подними зефир на 10%',
     'убери пастилу и подними на 10% мармелад',
-  ])('«%s» - отказ с editPriceInFile', async (said) => {
+  ])('«%s» - отказ с отсылкой к only', async (said) => {
     await replace([['Наименование', 'Цена'], ['Мармелад', 100], ['Зефир', 200],
       ['Пастила', 300], ['Нуга', 400]]);
     const out = await turn(attached(said), () => run({ path, fills: [RAISE] }));
     expect(out.status).toBe('refused');
-    expect(out.message).toContain('editPriceInFile');
+    expect(out.message).toContain('only');
     expect(sent).toHaveLength(0);
   });
 
@@ -150,19 +150,6 @@ describe('Б1: цена названной позиции не меняет ве
   ])('«%s» - весь столбец', async (said) => {
     const out = await turn(attached(said), () => run({ path, fills: [RAISE] }));
     expect(out.status).toBe('sent');
-  });
-
-  test.each([true, false])('точечная правка в узком ходе, есть в spec: %s', async (has) => {
-    const choose = createSheetModeChooser({ state: deps.state, clock: deps.clock, log: () => {} });
-    const names = ['updatePriceSheet', ...(has ? ['editPriceInFile'] : []), 'searchBase'];
-    const spec = {
-      id: PRICES_AGENT_ID, prompt: 'широкий', model: 'm',
-      tools: names.map((name) => ({ name, description: name })),
-    };
-    const chosen = (await choose(spec, EMPLOYEE_THREAD, attached('подними цены на 10%'))).spec;
-    expect(chosen.tools.map(({ name }) => name)).toEqual(names.slice(0, -1));
-    expect(chosen.prompt.includes('editPriceInFile')).toBe(has);
-    expect(chosen.prompt.length).toBeLessThanOrEqual(6000);
   });
 
   test.each(['680 замени на 700', 'поменяй 90 руб на 95'])('«%s» - прежний режим', (said) => {

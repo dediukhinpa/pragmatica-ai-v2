@@ -30,6 +30,8 @@ export interface FillSpec {
   rules: readonly FillRule[];
   vatTo?: number | undefined;
   round: PriceRound;
+  /** Считать только эти строки; не задано - все. */
+  rows?: ReadonlySet<number> | undefined;
 }
 
 /** Столбец листа для ответа модели: настоящая буква Excel и подпись. */
@@ -66,6 +68,8 @@ export interface FillOutcome {
   samples: Array<{ row: number; price: number; how: string; result: number }>;
   problem: string;
   columns: ColumnInfo[];
+  /** Записанные строки, когда считались не все. */
+  changedRows?: number[] | undefined;
 }
 
 /** Лист в удобном для расчёта виде. */
@@ -469,10 +473,12 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
   const textRows: number[] = [];
   const totals: number[] = [];
   for (const row of grid.rows) {
-    if (row <= grid.headerEnd) continue;
+    if (row <= grid.headerEnd || spec.rows?.has(row) === false) continue;
     const cells = grid.byRow.get(row) ?? new Map<number, SheetCell>();
     const priceCell = cells.get(source);
-    const price = priceOf(priceCell?.value);
+    // Цену «=N» отобранной строке ставим и там, где прежней цены числом нет
+    const set = spec.rows !== undefined && spec.steps.some(({ factor }) => factor === 0);
+    const price = priceOf(priceCell?.value) ?? (set ? 0 : null);
     if (price === null) {
       if (isUnpricedItem(cells, source)) textRows.push(row);
       continue;
@@ -514,6 +520,7 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
   outcome.textPriceCount = textRows.length;
   outcome.totalRows = totals.slice(0, MAX_ROWS_LISTED);
   outcome.written = writes.length;
+  if (spec.rows !== undefined) outcome.changedRows = writes.map(({ row }) => row);
   if (writes.length === 0) {
     return {
       ...outcome,

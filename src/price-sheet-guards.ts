@@ -121,9 +121,16 @@ const VARIANT_WORD = whole(
 );
 /** Слова расчёта: их выполняет сам вызов с fills. */
 const PRICE_WORD = whole(
-  '(?:подним|подня|повыс|сниз|сниж|увелич|уменьш|накин|прибав|наценк|скидк|сделай|пересчита|' +
-  'посчита|рассчита|считай|умнож|раздели|подели|округл|заполни|цен|стоимост|столб|колонк|' +
-  'процент|руб|копе|десят|сот|цел|тысяч)\\p{L}*|на|до|вверх|вниз|кратно|ндс|ррц|р|%',
+  '(?:подним|подня|повыс|сниз|сниж|увелич|уменьш|накин|прибав|наценк|скидк|сделай|сделать|' +
+  'пересчита|посчита|рассчита|считай|умнож|раздели|подели|округл|заполни|измени|поменя|' +
+  'постав|впиши|запиши|цен|стоимост|столб|колонк|процент|руб|копе|десят|сот|цел|тысяч|' +
+  'опт|розн|ставк|ассортимент)\\p{L}*|добав\\p{L}{0,3}|кажд\\p{L}{0,3}|наш\\p{L}{0,2}|' +
+  'нов(?:ый|ую|ая|ое|ом|ой)|весь|всем|всему|всех|всей|вся|всю|да|а|на|до|от|к|у|за|для|при|' +
+  'если|случае|вверх|вниз|кратно|плюс|минус|раз|раза|будет|равна|равно|выше|ниже|дороже|' +
+  'дешевле|лучше|одной|можешь|можно|нужно|надо|ндс|ррц|р|%|' +
+  // «Такую же», «повтори»: сотрудник просит прежнее действие
+  'так|же|такую|такой|такое|такая|такие|ту|то|тот|той|как|повтор\\p{L}{0,3}|раз|снова|опять|' +
+  'стольк\\p{L}{0,2}|аналогичн\\p{L}{0,3}|друг\\p{L}{0,3}',
 );
 const ADD_WORD = whole(
   'добав\\p{L}{1,4}|цен[аыу]|за|после|перед|конец|конце|начало|начале',
@@ -132,12 +139,16 @@ const HEADER_WORDS = whole('добав\\p{L}{1,4}|шапк\\p{L}|описани\
 /** Отрицание из названия позиции условием реплику не объясняет. */
 const NEGATIONS: ReadonlySet<string> = new Set(['не', 'ни', 'без', 'нет']);
 const MIN_CONDITION_WORD = 3;
+const NOTHING = /(?!)/u;
 
 interface Call {
   deleteRows: readonly DeleteRequest[];
   addRows: readonly AddRequest[];
-  fills: ReadonlyArray<FillCall & {
-    source: string; target: string; byColumn?: { column?: string } | undefined;
+  fills: ReadonlyArray<Omit<FillCall, 'byColumn'> & {
+    source: string; target: string; only?: DeleteRequest | undefined;
+    byColumn?: { column?: string; rules: ReadonlyArray<{
+      equals?: string; steps: readonly string[];
+    }> } | undefined;
   }>;
   header?: { title?: string | undefined; description: string[]; terms: string[] } | undefined;
 }
@@ -154,36 +165,53 @@ const sameWord = (word: string, asked: string): boolean =>
 const stepsOf = (fill: FillCall): string[] =>
   [...fill.steps, ...(fill.byColumn?.rules.flatMap((rule) => rule.steps) ?? [])];
 
-/** Слова реплики, которые не объяснены ни списками, ни самим вызовом. */
-function unexplained(call: Call, said: string, count: number): string[] {
+/**
+ * Слова реплики, которые не объяснены ни списками, ни самим вызовом. `titles` - подписи столбцов
+ * файла.
+ */
+function unexplained(
+  call: Call, said: string, count: number, titles: readonly string[] = [],
+): string[] {
   const { deleteRows, addRows, fills, header } = call;
-  const grams = new Set(deleteRows.flatMap(({ weight }) => weightsOf(weight ?? '')));
-  const text = lower(said).replace(HARMLESS, ' ').replace(
-    /\d+(?:[.,]\d+)?\s*(?:кг|гр?|мл|л)(?!\p{L})\.?/gu,
-    (found) => (grams.has(weightsOf(found)[0] ?? '') ? ' ' : found));
-  const condition = wordsOf(deleteRows.flatMap(
+  const only = fills.flatMap((fill) => (fill.only === undefined ? [] : [fill.only]));
+  const conditions = [...deleteRows, ...only];
+  const grams = new Set(conditions.flatMap(({ weight }) => weightsOf(weight ?? '')));
+  const condition = wordsOf(conditions.flatMap(
     ({ items = [], text: word, weight }) => [...items, word, weight]));
   const values = addRows.flatMap(({ section, after, before, values: cells }) =>
     [section, after, before, ...cells.map(({ value }) => value)]);
-  const columns = wordsOf(fills.flatMap(({ source, target, byColumn }) =>
-    [source, target, byColumn?.column]));
+  const steps = fills.flatMap(stepsOf);
+  const equals = fills.flatMap(({ byColumn }) => byColumn?.rules.map((rule) => rule.equals) ?? []);
+  const columns = wordsOf([
+    ...fills.flatMap(({ source, target, byColumn }) => [source, target, byColumn?.column]),
+    ...steps, ...equals, ...(fills.length > 0 ? titles : []),
+  ]);
+  const rowsAsked = new Set(conditions.flatMap(({ rows = [] }) => rows));
   const numbers = new Set([
     count,
-    ...deleteRows.flatMap(({ rows = [], expected }) => [...rows, expected ?? 0]),
+    ...rowsAsked,
+    ...deleteRows.map(({ expected }) => expected ?? 0),
     ...numbersOf([
-      ...fills.flatMap(stepsOf), ...fills.map(({ round }) => round?.to), ...values, ...condition,
+      ...steps, ...equals, ...fills.map(({ round }) => round?.to), ...values, ...condition,
     ].join('\n')),
   ]);
   const keep = deleteRows.some((request) => request.keep === true);
-  const chosen = deleteRows.some((request) => request.match !== undefined);
-  const byRows = deleteRows.some((request) => request.rows !== undefined);
+  const chosen = conditions.some((request) => request.match !== undefined);
   const added = wordsOf(values);
   const headed = wordsOf(header === undefined
     ? [] : [header.title, ...header.description, ...header.terms]);
+  // «Убери» без удаления в вызове объясняет только расчёт «без НДС»
+  const removes = deleteRows.length > 0 || steps.some((step) => /без|^-/iu.test(step));
+  const text = lower(said)
+    .replace(HARMLESS, ' ')
+    .replace(/\d+(?:[.,]\d+)?\s*(?:кг|гр?|мл|л)(?!\p{L})\.?/gu,
+      (found) => (grams.has(weightsOf(found)[0] ?? '') ? ' ' : found))
+    .replace(/(?<![\p{L}\d])\d+(?:[.,]\d+)?/gu,
+      (found) => (numbers.has(numberOf(found)) ? ' ' : found));
   const explained = (word: string): boolean =>
-    WRAPPER.test(word) || (keep ? KEEP_WORD : REMOVE_WORD).test(word) ||
-    (chosen && VARIANT_WORD.test(word)) || (byRows && /^(?:ю|ую|я|й|ые)$/u.test(word)) ||
-    (/^\d+$/u.test(word) && numbers.has(Number(word))) ||
+    WRAPPER.test(word) || (keep ? KEEP_WORD : removes ? REMOVE_WORD : NOTHING).test(word) ||
+    (chosen && VARIANT_WORD.test(word)) || (only.length > 0 && word === 'только') ||
+    (rowsAsked.size > 0 && /^(?:ю|ую|я|й|ые)$/u.test(word)) ||
     condition.some((asked) => sameWord(word, asked)) ||
     (fills.length > 0 && (PRICE_WORD.test(word) || spokenNumbers(word).size > 0 ||
       columns.includes(word))) ||
@@ -216,7 +244,8 @@ export function saidDelete(
 ): boolean {
   if (requests.length === 0) return true;
   const said = lower(reply);
-  return requests.every((request) => namesCondition(request, said)) &&
+  // «Убрать зефир?» - вопрос сотрудника, а не просьба
+  return !said.includes('?') && requests.every((request) => namesCondition(request, said)) &&
     unexplained(call, said, count).length === 0;
 }
 
@@ -373,36 +402,26 @@ export function unsaidColumns(
     .map(({ column }) => column)))];
 }
 
-/** Слова о ценах, столбцах, файле и вежливость: названием позиции в расчёте они не бывают. */
-const PRICE_TALK = whole(
-  '(?:подним|подня|повыс|сниз|сниж|увелич|уменьш|накин|прибав|наценк|скидк|сделай|сделать|' +
-  'пересчита|посчита|рассчита|считай|умнож|раздели|подели|округл|заполн|измени|поменя|цен|' +
-  'стоимост|столб|колонк|процент|руб|копе|десят|сот|цел|тысяч|позици|товар|строк|прайс|файл|' +
-  'таблиц|лист|ассортимент|раздел|вес|удал|убер|убир|убра|остав|добав|шапк|описани|услови|' +
-  'итог|текущ|наш|кажд|все|вся|всю|весь)\\p{L}*|на|до|по|с|со|от|из|за|к|у|в|для|при|если|и|' +
-  'вверх|вниз|кратно|ндс|ррц|опт|розн|плюс|минус|будет|равна|выше|ниже|дороже|дешевле|еще|' +
-  'тоже|теперь|раз|это|этот|этом|их|так|же|пожалуйста|плиз|спасибо|давай|давайте|хорошо|' +
-  'ладно|можешь|можно|нужно|надо',
-);
-
 /**
- * Позиция или раздел файла, о которых говорит сотрудник, когда расчёт меняет весь столбец.
- * Слова удаления и добавления этого же вызова позицией расчёта не считаются.
+ * Что в реплике о расчёте осталось непонятым: такой расчёт без вопроса не выполняется, ни весь
+ * столбец, ни отобранные строки. Пусто - реплика понята целиком.
  */
-export function pointsAtItem(
-  said: string, names: readonly string[], titles: readonly string[], call: Call,
-): string | undefined {
-  const own = wordsOf([
-    ...call.deleteRows.flatMap(({ items = [], text }) => [...items, text]),
-    ...call.addRows.flatMap(({ section, values }) =>
-      [section, ...values.map(({ value }) => value)]),
-    ...call.fills.flatMap(({ source, target, byColumn }) => [source, target, byColumn?.column]),
-    ...titles,
-  ]);
-  const words = wordsOf([lower(turnAttachments(said).text)]).filter((word) =>
-    word.length >= MIN_CONDITION_WORD && !/\d/u.test(word) && !PRICE_TALK.test(word) &&
-    spokenNumbers(word).size === 0 && !own.some((known) => sameWord(word, known)));
-  return names.find((name) => words.some((word) => mentions(name, word)));
+export function unclearFill(call: Call, reply: string, titles: readonly string[]): string[] {
+  const said = lower(turnAttachments(reply).text);
+  const unsaid = call.fills.flatMap(({ only, steps }) => {
+    const named = only === undefined || namesCondition(only, said) ? [] : ['условие only'];
+    // Цену «=N» называет сотрудник, а не модель
+    const prices = steps.filter((step) => step.trim().startsWith('='))
+      .flatMap((step) => [...numbersOf(step)])
+      .filter((value) => !numbersOf(said).has(value) && !spokenNumbers(said).has(value))
+      .map((value) => `цена ${value}`);
+    return [...named, ...prices];
+  });
+  const rows = new Set([...call.deleteRows, ...call.fills.map(({ only }) => only)]
+    .flatMap((request) => request?.rows ?? []));
+  const lines = [...rowNumbersOf(said)].filter((row) => !rows.has(row))
+    .map((row) => `строка ${row}`);
+  return [...new Set([...unexplained(call, said, 0, titles), ...lines, ...unsaid])];
 }
 
 const MAX_QUESTION_NAMES = 5;
@@ -420,11 +439,16 @@ export function confirmQuestion(
 
 /** Что ещё выполнится после ответа: вопрос всегда это называет. */
 export function restNote(
-  rest: { fills?: unknown[] | undefined; addRows?: unknown[] | undefined; header?: unknown }
-    | undefined,
+  rest: {
+    fills?: Array<{ only?: unknown }> | undefined; addRows?: unknown[] | undefined;
+    header?: unknown;
+  } | undefined,
 ): string {
   const parts = [
-    ...(rest?.fills?.length ? ['расчёт цен'] : []),
+    // Согласие на удаление - согласие и на расчёт: что он по всему столбцу, сказано прямо
+    ...(rest?.fills?.length
+      ? [rest.fills.some((fill) => fill.only === undefined)
+        ? 'расчёт цен по всему столбцу' : 'расчёт цен'] : []),
     ...(rest?.header === undefined ? [] : ['шапка']),
     ...(rest?.addRows?.length ? ['добавление позиций'] : []),
   ];

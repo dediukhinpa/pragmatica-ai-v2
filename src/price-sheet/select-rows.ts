@@ -1349,6 +1349,37 @@ function removalNotes(view: SheetView, removed: ReadonlySet<number>): string[] {
   return notes;
 }
 
+/** Строки, отобранные условием без правки книги: тот же отбор, что у удаления. */
+export type RowPick =
+  | { status: 'ok'; rows: Array<{ sheet: string; row: number; name: string }> }
+  | { status: 'need_choice'; choices: RowChoice[]; problem: string }
+  | { status: 'no_rows' | 'refused'; problem: string };
+
+export function pickRows(
+  book: PriceWorkbook, request: DeleteRequest, removedBefore: ReadonlySet<number> = new Set(),
+): RowPick {
+  const views = book.sheets.map((sheet) => viewOf(book, sheet))
+    .filter((view) => view.positions.length > 0);
+  if (views.length === 0) return { status: 'refused', problem: 'в файле не найдено позиций' };
+  const selected = selectRows(request, views, removedBefore);
+  if ('refuse' in selected) return { status: 'refused', problem: selected.refuse };
+  if ('ask' in selected) {
+    const gone = selected.absent ?? [];
+    return gone.length > 0 || selected.ask.length === 0
+      ? { status: 'no_rows', problem: absentProblem(gone) }
+      : { status: 'need_choice', choices: selected.ask, problem: selected.problem };
+  }
+  if (selected.hits.length === 0) {
+    const what = request.weight ?? request.text ?? (request.items ?? request.rows ?? []).join(', ');
+    return { status: 'no_rows', problem: `таких строк нет: «${what}»` };
+  }
+  return {
+    status: 'ok',
+    rows: selected.hits.map(({ view, position: { row, name } }) =>
+      ({ sheet: view.sheet, row, name })),
+  };
+}
+
 /** Спланировать удаление и добавление: всё по номерам строк ДО правки. */
 export function planRows(
   book: PriceWorkbook,

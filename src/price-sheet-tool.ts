@@ -20,7 +20,8 @@ import {
 import { parseStep, parseVatTarget, type PriceStep } from './price-sheet/steps';
 import { headerLines, insertHeader, type PriceHeader } from './price-sheet/header';
 import {
-  MAX_NAMES, planRows, viewOf, type AddRequest, type DeleteRequest, type RowPlan,
+  MAX_NAMES, pickRows, planRows, viewOf, type AddRequest, type DeleteRequest, type RowPick,
+  type RowPlan,
 } from './price-sheet/select-rows';
 import { PriceWorkbook } from './price-sheet/workbook';
 import {
@@ -30,8 +31,8 @@ import {
 } from './price-sheet-question';
 import { withEmployeeReason } from './employee-reason';
 import {
-  confirmQuestion, employeeSaid, noteEmployeeSaid, pointsAtItem, repeatedAction, restNote,
-  roundKey, saidChoice, saidDelete, saidNumber, saidSection, unsaidColumns,
+  confirmQuestion, employeeSaid, noteEmployeeSaid, repeatedAction, restNote,
+  roundKey, saidChoice, saidDelete, saidNumber, saidSection, unclearFill, unsaidColumns,
 } from './price-sheet-guards';
 import { previousActions } from './price-turn-recap';
 import { turnAttachments } from './turn-captions';
@@ -130,13 +131,30 @@ const headerSchema = z.object({
 
 /** Формы записи действия: одни и те же в схеме, отказе и разборе (`price-sheet/steps.ts`). */
 const STEP_FORMS =
-  '«+N%», «-N%», «*N», «/N», «+N руб», «-N руб», «+N% НДС», «без НДС N%»';
+  '«+N%», «-N%», «*N», «/N», «+N руб», «-N руб», «+N% НДС», «без НДС N%», «=N» (только с only)';
 /** Отдельного поля у ставки нет: числовое поле модель заполняла на «подними на N%» (27.12). */
 const VAT_FORM = '«к НДС N% по столбцу ИМЯ»';
 const RATES = `разные ставки НДС в столбце к одной - ${VAT_FORM}`;
 const columnName = z.string().trim().min(1).max(MAX_NAME_CHARS);
 // Число вместо строки тоже доходит до разбора: он отвечает, какой формы ждёт
 const stepList = z.array(z.coerce.string().max(MAX_NAME_CHARS)).max(MAX_STEPS);
+
+/** Какие номера годятся в rows: чтение файла считает строки иначе, чем Excel. */
+const ROW_NUMBERS =
+  'rows - номера строк Excel, названные сотрудником; номера из readPriceFile не годятся';
+
+/** Отбор строк расчёта: те же условия, что у удаления. */
+const onlySchema = z.object({
+  items: z.array(z.string().trim().min(1).max(MAX_LINE_CHARS)).min(1).max(MAX_ITEMS).optional()
+    .describe('Названия или артикулы, каждое - одна строка'),
+  text: z.string().trim().min(1).max(MAX_NAME_CHARS).optional()
+    .describe('Слово в названии или разделе'),
+  weight: z.string().trim().min(1).max(MAX_NAME_CHARS).optional().describe('Вес из просьбы'),
+  rows: z.array(z.number().int().positive()).min(1).max(MAX_ROW_NUMBERS).optional()
+    .describe(ROW_NUMBERS),
+  match: z.string().trim().max(MAX_NAME_CHARS).optional()
+    .describe('Выбор варианта, названный сотрудником в реплике'),
+}).strict();
 
 const fillSchema = z.object({
   sheet: z.string().min(1).optional(),
@@ -154,6 +172,10 @@ const fillSchema = z.object({
         .describe('Действия для таких строк, формы те же; оставить как есть - «*1»'),
     })).min(1).max(MAX_RULES),
   }).optional().describe('Только если для разных строк действия разные («если НДС такой - ...»)'),
+  only: onlySchema.optional().describe(
+    'Цена не всем строкам: одно из items, text, weight, rows словами сотрудника, смысл как в ' +
+      'deleteRows; остальные строки не меняются',
+  ),
   round: z.object({
     to: z.number().min(KOPECK).max(MAX_ROUND_STEP).describe('Кратно чему: до целых - 1'),
     mode: z.enum(['up', 'down', 'nearest']).default('nearest')
@@ -161,10 +183,6 @@ const fillSchema = z.object({
   }).optional().describe('Только если сотрудник просит округлить; иначе код считает до копейки'),
   // Лишнее поле не отбрасывается молча: файл ушёл бы без части просьбы
 }).strict(`Лишнее поле в fills. Действия над ценой передавай в steps: ${STEP_FORMS}; ${RATES}.`);
-
-/** Какие номера годятся в rows: чтение файла считает строки иначе, чем Excel. */
-const ROW_NUMBERS =
-  'rows - номера строк Excel, названные сотрудником; номера из readPriceFile не годятся';
 
 const deleteSchema = z.object({
   sheet: z.string().min(1).optional(),
@@ -355,8 +373,8 @@ function sheetsOfTurn(): TurnSheets | undefined {
 /** Правки хода вместе с новыми: расчёт того же столбца заменяет прежний, остальное остаётся. */
 function mergeEdits(before: SheetEdits | undefined, next: SheetEdits): SheetEdits {
   if (before === undefined) return next;
-  const place = ({ sheet, target }: SheetInput['fills'][number]): string =>
-    `${sheet ?? ''}!${target.toLowerCase()}`;
+  const place = ({ sheet, target, only }: SheetInput['fills'][number]): string =>
+    `${sheet ?? ''}!${target.toLowerCase()}!${only === undefined ? '' : stableHash(only)}`;
   // Расчёт и округление того же столбца, переданные порознь, складываются: иначе часть терялась бы
   const fills = next.fills.map((fill) => {
     const known = before.fills.find((item) => place(item) === place(fill));
@@ -429,8 +447,18 @@ async function readSource(
 function runFill(
   book: PriceWorkbook,
   fill: SheetInput['fills'][number],
+  picked?: ReadonlyArray<{ sheet: string; row: number }>,
 ): { done: FillOutcome[]; skipped: string[] } {
   const spec = specOf(fill);
+  if (picked !== undefined) {
+    return {
+      done: [...new Set(picked.map(({ sheet }) => sheet))].map((sheet) => fillSheet(book, sheet, {
+        ...spec,
+        rows: new Set(picked.filter((item) => item.sheet === sheet).map(({ row }) => row)),
+      })),
+      skipped: [],
+    };
+  }
   if (fill.sheet !== undefined) {
     return { done: [fillSheet(book, fill.sheet, spec)], skipped: [] };
   }
@@ -502,7 +530,7 @@ function stepsFrom(texts: readonly string[]): PriceStep[] {
 }
 
 /** Просьба модели как задание расчёту: оба вида условия сводятся к одному столбцу. */
-function specOf({ byColumn, round, ...fill }: SheetInput['fills'][number]): FillSpec {
+function specOf({ byColumn, round, only: _only, ...fill }: SheetInput['fills'][number]): FillSpec {
   const targets = fill.steps.map(parseVatTarget);
   const at = targets.findIndex((item) => item !== null);
   const vat = targets[at];
@@ -534,6 +562,19 @@ function checkFills(input: SheetInput): void {
       );
     }
     const { steps, rules, vatTo } = specOf(fill);
+    const assigns = [...steps, ...rules.flatMap((rule) => rule.steps)]
+      .some(({ factor }) => factor === 0);
+    if (assigns && (fill.only === undefined || steps.length !== 1 || rules.length > 0 ||
+      vatTo !== undefined)) {
+      throw invalidArgs(
+        'Действие «=N» передаётся единственным в steps и только вместе с only.', HOW_TO_COUNT,
+      );
+    }
+    const { items, text, weight, rows } = fill.only ?? {};
+    if (fill.only !== undefined &&
+      [items, text, weight, rows].filter((value) => value !== undefined).length !== 1) {
+      throw invalidArgs('В only ровно одно из: items, text, weight, rows.', HOW_TO_COUNT);
+    }
     if (steps.length + rules.length === 0 && vatTo === undefined && fill.round === undefined) {
       throw invalidArgs(
         `Не передано, что сделать с ценой: steps пуст. Формы: ${STEP_FORMS}; ${RATES}; N - число ` +
@@ -845,7 +886,25 @@ function rowsReport(rows: NonNullable<SheetOutput['rows']>): string {
   );
 }
 
-function fillReport(outcome: FillOutcome): string {
+const MAX_CHANGED_NAMES = 5;
+
+/** Расчёт по отобранным строкам: сколько, какие и пример «было -> стало». */
+function changedReport({ sheet, target, written, samples, names = [] }: FillLine): string {
+  const [sample] = samples;
+  const shown = names.slice(0, MAX_CHANGED_NAMES).join('; ');
+  return (
+    `лист «${sheet}»: в столбце ${target} изменено строк ${written}: ${shown}` +
+    (written > MAX_CHANGED_NAMES ? '; …' : '') +
+    (sample === undefined
+      ? '' : `, например ${sample.price === 0 ? 'пусто' : sample.price} -> ${sample.result}`) +
+    ', остальные не менялись'
+  );
+}
+
+type FillLine = FillOutcome & { round?: string; names?: string[] | undefined };
+
+function fillReport(outcome: FillLine): string {
+  if (outcome.names !== undefined) return changedReport(outcome);
   const { sheet, source, target, written, priceRows, targetIsNew, replacedFormulas } = outcome;
   return (
     `лист «${sheet}»: столбец ${target}${targetIsNew ? ' (новый)' : ''} рассчитан от столбца ` +
@@ -858,6 +917,44 @@ function fillReport(outcome: FillOutcome): string {
       ? `, строки итогов не пересчитаны: ${outcome.totalRows.join(', ')}`
       : '')
   );
+}
+
+/**
+ * Строки расчёта по only, по книге после удаления и добавления. Неоднозначно или пусто - файла
+ * нет, а вопрос о цене не хранится: сотрудник повторяет просьбу, назвав позиции точнее.
+ */
+function pickPriceRows(
+  book: PriceWorkbook,
+  fill: SheetInput['fills'][number],
+  only: NonNullable<SheetInput['fills'][number]['only']>,
+  moved: boolean,
+  known: ReadonlySet<number>,
+): { status: 'ok'; rows: Extract<RowPick, { status: 'ok' }>['rows'] }
+  | { status: 'no'; output: SheetOutput } {
+  // Номера строк сотрудник видел до удаления и добавления: после них это другие строки
+  const pick: RowPick = moved && only.rows !== undefined
+    ? { status: 'no_rows', problem: 'номера строк после удаления и добавления сдвигаются' }
+    : pickRows(book, { ...only, sheet: fill.sheet }, known);
+  if (pick.status === 'ok') return pick;
+  const choices = pick.status === 'need_choice' ? pick.choices : [];
+  const question = [
+    choices.length > 0
+      ? questionOf(choices, { adds: false, keep: false, price: true })
+      : `Не понял, каким позициям изменить цену: ${pick.problem}.`,
+    'Напишите просьбу целиком, назвав позиции точнее.',
+  ].join('\n');
+  return {
+    status: 'no',
+    output: {
+      ...EMPTY,
+      status: pick.status,
+      choices,
+      question,
+      message:
+        `Файл не отправлен: ${pick.problem}. Задай сотруднику вопрос из поля question и закончи ` +
+        'ход; после ответа передай просьбу заново с уточнённым only.',
+    },
+  };
 }
 
 /** Книга для правки: xlsx как есть, старый xls переводит сервис документов. */
@@ -1010,6 +1107,11 @@ function fromThisReply(call: SheetInput, said: string): SheetInput {
         expected: expected !== undefined && saidNumber(expected, text) ? expected : undefined,
       };
     }),
+    fills: call.fills.map((fill) => {
+      const match = fill.only?.match;
+      return match === undefined || saidChoice(match, text)
+        ? fill : { ...fill, only: { ...fill.only, match: undefined } };
+    }),
     addRows: call.addRows.map((add) => (add.section === undefined ||
       saidSection(add.section, text) ? add : { ...add, section: undefined })),
   };
@@ -1022,17 +1124,14 @@ const blockedMessage = (stored: unknown): string =>
     : `${UNASKED_REMOVAL} В той же просьбе были расчёт, шапка или добавление: предложи ` +
       'сотруднику выполнить это без удаления.';
 
-/** Позиция или раздел книги, названные в реплике о расчёте. */
-function itemOfReply(book: PriceWorkbook, said: string, call: SheetInput): string | undefined {
-  const views = book.sheets.map((sheet) => viewOf(book, sheet));
-  const names = views.flatMap((view) => [
-    ...view.positions.map((item) => item.name), ...view.sectionRows.map((row) => row.text),
-    ...view.positions.flatMap((item) => item.sections),
-  ]);
-  const titles = views.flatMap(({ grid }) => Array.from(
-    { length: grid.lastColumn },
-    (_, index) => titlesOf(grid, index + 1).map(({ text }) => text)).flat());
-  return pointsAtItem(said, names, titles, call);
+/** Подписи столбцов: нижняя строка шапки каждого (выше бывают реквизиты поставщика). */
+function columnTitles(book: PriceWorkbook): string[] {
+  return book.sheets.flatMap((sheet) => {
+    const { grid } = viewOf(book, sheet);
+    return Array.from(
+      { length: grid.lastColumn },
+      (_, index) => titlesOf(grid, index + 1).at(-1)?.text ?? '');
+  });
 }
 
 const MAX_QUOTED_CHARS = 200;
@@ -1188,20 +1287,6 @@ async function updateSheet(
   const opened = await openBook(source, converter, context.signal);
   if ('refusal' in opened) return { ...EMPTY, ...opened.refusal };
   const { book } = opened;
-  const item = said === undefined || input.fills.length === 0
-    ? undefined : itemOfReply(book, said, earlier === undefined ? input : {
-      ...input, deleteRows: [...earlier.edits.deleteRows, ...input.deleteRows],
-    });
-  if (item !== undefined) {
-    return {
-      ...EMPTY,
-      status: 'refused',
-      message:
-        `Файл не отправлен: сотрудник говорит о позиции «${item}», а расчёт меняет весь столбец. ` +
-        'Цену одной или нескольких названных позиций меняй инструментом editPriceInFile; если ' +
-        'его у тебя нет или просьба о всём столбце - спроси сотрудника.',
-    };
-  }
   // Номера по «последнему» файлу могли уже указывать на другие строки. Условия, уже
   // выполненные прошлыми вызовами этого хода, повторно не проверяются
   const known = key === LAST_FILE
@@ -1294,6 +1379,29 @@ async function updateSheet(
     });
     if (guarded !== undefined) return guarded;
   }
+  // После охраны строк: её вопрос сам называет расчёт. Сохранённый расчёт повторно не проверяется
+  const stored = own !== undefined &&
+    (restSchema.safeParse(open?.record.rest).data?.fills?.length ?? 0) > 0;
+  if (said !== undefined && call.fills.length > 0 && !stored) {
+    const unclear = unclearFill({
+      deleteRows: [...(earlier?.edits.deleteRows ?? []), ...call.deleteRows,
+        ...(sheetsOfTurn()?.missed.length ? [{ items: sheetsOfTurn()?.missed }] : [])],
+      addRows: [...(earlier?.edits.addRows ?? []), ...call.addRows],
+      fills: [...(earlier?.edits.fills ?? []), ...call.fills],
+      header: call.header ?? earlier?.edits.header,
+    }, said, columnTitles(book));
+    if (unclear.length > 0) {
+      return {
+        ...EMPTY,
+        status: 'refused',
+        message:
+          `Файл не отправлен: в реплике названо: ${unclear.join(', ')}. Если цена нужна не всему ` +
+          'столбцу, передай в fills only (items, text, weight или rows словами сотрудника); если ' +
+          'всему - спроси сотрудника: весь столбец или часть строк? Все расчёты реплики ' +
+          'передавай одним вызовом.',
+      };
+    }
+  }
   const edits = mergeEdits(earlier?.edits, call);
   const old = extensionOf(source.name) === XLS_EXTENSION;
   const withRows = edits.deleteRows.length > 0 || edits.addRows.length > 0;
@@ -1343,10 +1451,21 @@ async function updateSheet(
       message: 'Файл не отправлен: столбцов с ценой в подписи нет, спроси, какие считать.',
     };
   }
-  const fills: Array<FillOutcome & { round?: string }> = [];
+  const fills: FillLine[] = [];
   const skippedSheets = new Set<string>();
   for (const fill of planned) {
-    const { done: outcomes, skipped } = runFill(book, fill);
+    let picked: Extract<RowPick, { status: 'ok' }>['rows'] | undefined;
+    if (fill.only !== undefined) {
+      const pick = pickPriceRows(book, fill, fill.only, withRows, known);
+      if (pick.status !== 'ok') return pick.output;
+      picked = pick.rows;
+    }
+    const { done: ran, skipped } = runFill(book, fill, picked);
+    const outcomes: FillLine[] = ran.map((item) => (picked === undefined ? item : {
+      ...item,
+      names: picked.filter(({ sheet, row }) =>
+        sheet === item.sheet && item.changedRows?.includes(row) === true).map(({ name }) => name),
+    }));
     for (const sheet of skipped) skippedSheets.add(sheet);
     const { round } = fill;
     fills.push(...(round === undefined

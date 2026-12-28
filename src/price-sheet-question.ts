@@ -348,7 +348,10 @@ function confirmed(said: string, count: number): boolean {
   const number = rest.filter((word) => !AFFIRM.has(word)).join(' ');
   const spoken = [...spokenNumbers(number)];
   // «Всё, спасибо» - это «хватит», а не «все строки»
-  if (words.includes('спасибо') && rest.every((word) => word === 'все')) return false;
+  // «Хорошо, спасибо» тоже: без «да» и глагола удаления это не разрешение
+  if (words.includes('спасибо') && !rest.some((word) => /^(?:да|удал|убер|убир)/u.test(word))) {
+    return false;
+  }
   return rest.length > 0 && (number === '' || number === String(count) ||
     (spoken.length === 1 && spoken[0] === count && number.split(' ').every(isNumeral)));
 }
@@ -625,10 +628,13 @@ const MAX_EXAMPLES = 3;
  * чат. `adds` - спрашивается место новой позиции.
  */
 export function questionOf(
-  choices: readonly RowChoice[], asks: { adds: boolean; keep: boolean }, rest = '',
+  choices: readonly RowChoice[], asks: { adds: boolean; keep: boolean; price?: boolean },
+  rest = '',
 ): string {
-  const what = asks.adds
-    ? 'куда добавить позицию' : `какие строки ${asks.keep ? 'оставить' : 'удалить'}`;
+  const what = asks.price === true
+    ? 'каким позициям изменить цену'
+    : asks.adds
+      ? 'куда добавить позицию' : `какие строки ${asks.keep ? 'оставить' : 'удалить'}`;
   const lines = choices.map(({ label, count, names }) => {
     const examples = names.slice(0, MAX_EXAMPLES).join('; ');
     return `- ${label}${count > 0 ? ` - строк: ${count}` : ''}` +
