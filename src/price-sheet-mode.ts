@@ -2,6 +2,7 @@ import { readState, stableHash, writeState } from '@business-ai/core';
 import type { AgentRunSpec, Clock, WorkflowStateStore } from '@business-ai/core';
 import { z } from 'zod';
 import { loadQuestion } from './price-sheet-question';
+import { itemWords } from './price-sheet-guards';
 import { normalize } from './price-sheet/fill';
 import { REPLY_LANGUAGE_PROMPT_RULE } from './reply-language';
 import { turnAttachments } from './turn-captions';
@@ -58,6 +59,10 @@ export const SHEET_MODE_PROMPT = `Ты - агент «Актуализация �
 - not_converted: скажи причину и предложи таблицу без фото; createPriceFileCopy с
   withoutPictures=true - только после согласия.
 - Отказ инструмента: не подбирай другие строки, скажи причину и спроси.
+- Описание и условия для шапки переноси дословно, ничего не добавляй. Приводить цены к одной
+  ставке НДС без просьбы нельзя.
+- После отправки скажи и о том, что есть в ответе: пустые столбцы (emptyColumns), notes, строки
+  без расчёта (noRuleRows, textPriceRows), нетронутые листы и заменённые формулы из message.
 
 Ответ сотруднику: по-русски, на «вы», одна-три фразы: что сделано, числа только из ответа
 инструмента (удалено, осталось, посчитано строк), что не сделано. Без рассуждений, плана,
@@ -78,9 +83,21 @@ const REJECTED_FILE = /^Файл «.*» не принят: /mu;
 /** Задачи вне правки листа; начало слова. */
 const WIDE_WORD = new RegExp(
   '(?<!\\p{L})(?:баз|диск|загруз|импорт|сравн|поставщик|письм|почт|реестр|минпромторг|интернет|' +
-  'pdf|пдф|скан|презентац|слайд|pptx|word|docx|ворд|csv|устаревш)|в сети|файл[а-я]* изменен',
+  'pdf|пдф|скан|презентац|слайд|pptx|word|docx|ворд|csv|устаревш|сохран|выгруз|выгрузи|' +
+  'коммерческ|напиш|кп(?!\\p{L})|ответ[а-я]* клиент)|в сети|файл[а-я]* изменен|' +
+  '(?<!\\p{L})в (?:систем|каталог|прайсы|1с|1c|црм|crm)',
   'iu',
 );
+/** «Добавь этот прайс», «занеси это»: загружают сам файл, а не позицию в нём. */
+const LOAD_FILE = new RegExp(
+  '(?<!\\p{L})(?:добав|занес|внес)\\p{L}*(?: пожалуйста)? (?:(?:этот|эти|наш|новый) )?' +
+  '(?:прайс\\p{L}*|файл\\p{L}*|это)(?!\\p{L})',
+  'iu',
+);
+/** «Добавь» идёт узким, только когда названо, что именно добавить на лист. */
+const ADDED_THING =
+  /позиц|строк|товар|раздел|столб|колон|шапк|описани|услови|%|процент|руб|₽|ндс/iu;
+const ADD_WORD = /(?<!\p{L})добав\p{L}*/giu;
 /** Просьба о листе: строки, расчёт, округление, шапка. */
 const SHEET_WORD = new RegExp(
   '%|(?<!\\p{L})(?:удал|убер|убра|убир|остав|добав|процент|умнож|подним|подня|повыс|сниз|сниж|' +
@@ -133,9 +150,13 @@ export function routeOf({ input, question, prior, lastFile }: RouteFacts): Route
   const [only] = files;
   if (files.length > 1 || (only !== undefined && !SHEET_FILE.test(only))) return wide('files');
   const said = text.replaceAll('ё', 'е');
-  if (WIDE_WORD.test(said)) return wide('other_task');
-  if (POINT_PRICE.some((form) => form.test(said))) return wide('point_price');
-  const sheet = SHEET_WORD.test(said);
+  if (WIDE_WORD.test(said) || LOAD_FILE.test(said)) return wide('other_task');
+  if (POINT_PRICE.some((form) => form.test(said)) || itemWords(said).length > 0) {
+    return wide('point_price');
+  }
+  // Одно «добавь» без того, что добавить, - не просьба о листе
+  const sheet = SHEET_WORD.test(said) &&
+    (ADDED_THING.test(said) || SHEET_WORD.test(said.replace(ADD_WORD, ' ')));
   if (only !== undefined) return sheet ? narrow('file_request') : wide('file_only');
   if (question) return narrow('question');
   if (prior?.narrow !== true || !(lastFile || prior.waiting)) return wide('no_context');
@@ -197,6 +218,8 @@ async function decide(
   const record = known !== null && Date.parse(known.expiresAt) > now.getTime() ? known : null;
   if (record?.said === said && !record.closed) return { mode: record.mode, reason: 'repeat' };
   const question = await loadQuestion(state, threadId, now);
+  // Голое согласие после других реплик: неизвестно, на что оно
+  if (question?.reply?.late === true) return { mode: 'wide', reason: 'late_consent' };
   const reply = question?.reply?.kind;
   // После широкого хода открытый вопрос берётся только с однозначным ответом на него
   const open = question !== null && reply !== 'cancel' && reply !== 'other' &&

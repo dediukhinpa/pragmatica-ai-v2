@@ -76,6 +76,12 @@ const replySchema = z.object({
   /** Отпечаток текста и ключ события: повтор хода даёт тот же результат. */
   said: z.string(),
   sourceKey: z.string().optional(),
+  /** Написана до того, как вопрос дошёл: следующее согласие считается первым ответом. */
+  early: z.boolean().optional(),
+  /** Голое согласие после других реплик: не исполняется, вопрос задаётся снова. */
+  late: z.boolean().optional(),
+  /** Само было согласием по вопросу: следующее согласие - продолжение того же разговора. */
+  bare: z.boolean().optional(),
 });
 export type RowReply = z.infer<typeof replySchema>;
 
@@ -97,6 +103,8 @@ const questionSchema = z.object({
   asks: z.array(z.union([addAskSchema, deleteAskSchema])).optional(),
   /** Спрошено подтверждение всего списка `asks`. */
   confirm: z.boolean().optional(),
+  /** Остальные части спросившего вызова (расчёт, шапка, добавление): формат задаёт инструмент. */
+  rest: z.record(z.unknown()).optional(),
   reply: replySchema.optional(),
 });
 export type RowQuestion = z.infer<typeof questionSchema>;
@@ -324,17 +332,40 @@ function looksAnswered(words: readonly string[], options: Options): boolean {
 }
 
 const AFFIRM: ReadonlySet<string> = new Set(
-  ('да ага ок окей хорошо давай давайте верно конечно точно подтверждаю все удаляй удаляйте ' +
-  'удаляем удали удалите убери уберите убирай').split(' '),
+  ('да ага угу yes ок окей хорошо давай давайте верно правильно конечно точно подтверждаю все ' +
+  'удаляй удаляйте удаляем удали удалите убери уберите убирай').split(' '),
 );
+const ONES = ('  один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать ' +
+  'тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать')
+  .split(' ').slice(1);
+const TENS = 'двадцать тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто'
+  .split(' ');
+const TEN = 10;
+const FIRST_TENS = 20;
+
+/** Число словами до ста; больше - только цифрами. */
+function spelled(count: number): string {
+  if (count < FIRST_TENS) return ONES[count] ?? '';
+  const tens = TENS[Math.floor(count / TEN) - 2];
+  return tens === undefined ? '' : [tens, ONES[count % TEN]].filter(Boolean).join(' ');
+}
 const FILLER: ReadonlySet<string> = new Set('ну так их эти это пожалуйста спасибо плиз'.split(' '));
 
 /** «Да», «удаляй», «все 13»; другое число или любое другое слово - не согласие. */
 function confirmed(words: readonly string[], count: number): boolean {
   const rest = words.filter((word) => !FILLER.has(word) && !UNITS.has(word));
-  return rest.some((word) => AFFIRM.has(word) || word === String(count)) &&
-    rest.every((word) => AFFIRM.has(word) || word === String(count));
+  const number = rest.filter((word) => !AFFIRM.has(word)).join(' ')
+    .replace(/одна$/u, 'один').replace(/две$/u, 'два');
+  return rest.length > 0 &&
+    (number === '' || number === String(count) || number === spelled(count));
 }
+
+/** Согласие без условия: «да», «ок», «все 13» - само по себе не говорит, на что отвечают. */
+const bareConsent = (words: readonly string[]): boolean => {
+  const rest = words.filter((word) => !FILLER.has(word) && !UNITS.has(word));
+  return rest.length > 0 && rest.every((word) => AFFIRM.has(word) || /^\d+$/u.test(word) ||
+    ONES.includes(word) || TENS.includes(word));
+};
 
 /** Что ответил сотрудник на вопрос. */
 export function classifyReply(
@@ -424,11 +455,17 @@ export async function noteRowReply(
     }
   }
   const turn = (reply?.turn ?? question.turn) + 1;
+  // Прошлая реплика не была ответом, а вопрос с тех пор не повторялся (`rearmQuestion`)
+  const bare = bareConsent(normalize(text).split(' '));
+  const late = bare && reply !== undefined && reply.early !== true && reply.kind !== 'answer' &&
+    reply.bare !== true;
   const next = beforeDelivery(threadId, now)
-    ? { kind: 'wait' as const }
+    ? { kind: 'wait' as const, early: true }
     : reply?.kind === 'answer' && RETRY.test(normalize(text))
       ? { kind: reply.kind, index: reply.index, count: reply.count }
-      : classifyReply(text, question);
+      : late
+        ? { kind: 'unclear' as const, late: true }
+        : { ...classifyReply(text, question), ...(bare ? { bare: true } : {}) };
   await save(state, threadId, { ...question, reply: { ...next, turn, ...mark } });
 }
 
@@ -504,6 +541,11 @@ export function applyReply<D extends DeleteRequest, A extends AddRequest>(
     record.prints.includes(deletePrint(request));
   if (reply.kind === 'wait') return { ...plain, waiting: deleteRows.find(asked) };
   if (turn - reply.turn > ANSWER_TURN_LAG) return plain;
+  if (reply.late === true && record.confirm !== true && record.deleting) {
+    const [saved] = (record.asks ?? []) as D[];
+    const repeated = deleteRows.find((request) => bareMatch(request) || asked(request));
+    return repeated === undefined ? plain : { ...plain, waiting: saved ?? repeated };
+  }
   if (record.confirm === true) {
     const saved = (record.asks ?? []) as D[];
     if (reply.kind === 'unclear') {
@@ -618,6 +660,8 @@ export interface AskedRows {
   sole: boolean;
   /** Спрошено подтверждение всех `deleteRows` разом. */
   confirm?: boolean | undefined;
+  /** Что ещё было в вызове, кроме спрошенного. */
+  rest?: Record<string, unknown> | undefined;
 }
 
 /** Условие для записи: только то, что задаёт строки. */
@@ -671,6 +715,7 @@ export async function saveQuestion(
       // Два условия разом кодом не выполняются: второе потерялось бы
       ...(asked.sole && prints.length === 1 ? { asks } : {}),
       ...(asked.confirm === true ? { asks, confirm: true } : {}),
+      ...(asked.rest === undefined ? {} : { rest: asked.rest }),
       deleting,
       keep: remove?.keep === true,
       ...(sheet === undefined ? {} : { sheet }),
@@ -682,6 +727,12 @@ export async function saveQuestion(
   } catch {
     // Сбой хранилища ход не ломает
   }
+}
+
+/** Вопрос повторён сотруднику: следующее согласие отвечает уже на него. */
+export async function rearmQuestion(open: OpenQuestion, turn: number): Promise<void> {
+  const { reply: _reply, ...record } = open.record;
+  await save(open.state, open.thread, { ...record, turn }).catch(() => undefined);
 }
 
 /** Вопрос отработан: файл ушёл. Запрет на удаление остаётся до следующей реплики. */

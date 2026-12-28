@@ -20,18 +20,18 @@ import {
 import { parseStep, parseVatTarget, type PriceStep } from './price-sheet/steps';
 import { headerLines, insertHeader, type PriceHeader } from './price-sheet/header';
 import {
-  MAX_NAMES, planRows, type AddRequest, type DeleteRequest, type RowPlan,
+  MAX_NAMES, planRows, viewOf, type AddRequest, type DeleteRequest, type RowPlan,
 } from './price-sheet/select-rows';
 import { PriceWorkbook } from './price-sheet/workbook';
 import {
   applyReply, bareMatch, carriesCondition, closeQuestion, deletePrint, dropRowQuestion,
   needsHint, openQuestion,
-  questionOf, saveQuestion, type OpenQuestion,
+  questionOf, rearmQuestion, saveQuestion, type OpenQuestion,
 } from './price-sheet-question';
 import { withEmployeeReason } from './employee-reason';
 import {
-  confirmQuestion, employeeSaid, noteEmployeeSaid, repeatedAction, roundKey, saidDelete,
-  unsaidColumns,
+  confirmQuestion, employeeSaid, noteEmployeeSaid, pointsAtItem, repeatedAction, roundKey,
+  saidDelete, unsaidColumns,
 } from './price-sheet-guards';
 import { previousActions } from './price-turn-recap';
 import { turnAttachments } from './turn-captions';
@@ -735,6 +735,8 @@ async function rememberQuestion(
     deleteRows,
     addRows,
     sole: same.length === 1,
+    // Добавление, о месте которого спрашивают, уже входит в само условие
+    rest: deleteRows.length > 0 ? restOf(edits) : undefined,
   });
 }
 
@@ -930,6 +932,37 @@ export const createUpdatePriceSheet = (
   },
 });
 
+const restSchema = sheetInput.pick(
+  { addRows: true, fills: true, header: true, headerSheet: true }).partial();
+type Rest = z.infer<typeof restSchema>;
+
+/** Части вызова, кроме удаления: их надо исполнить после ответа на вопрос об удалении. */
+function restOf({ addRows, fills, header, headerSheet }: SheetEdits): Rest | undefined {
+  if (addRows.length === 0 && fills.length === 0 && header === undefined) return undefined;
+  return { addRows, fills, header, headerSheet };
+}
+
+/** Сохранённое главнее повтора модели: так ничего не теряется и не удваивается. */
+function withRest(call: SheetInput, stored: unknown): SheetInput {
+  const parsed = restSchema.safeParse(stored);
+  if (stored === undefined || !parsed.success) return call;
+  const { addRows = [], fills = [], header, headerSheet } = parsed.data;
+  return {
+    ...call,
+    addRows: addRows.length > 0 ? addRows : call.addRows,
+    fills: fills.length > 0 ? fills : call.fills,
+    header: header ?? call.header,
+    headerSheet: headerSheet ?? call.headerSheet,
+  };
+}
+
+/** Отказ от удаления: остальное из той же просьбы предлагается выполнить. */
+const blockedMessage = (stored: unknown): string =>
+  stored === undefined
+    ? UNASKED_REMOVAL
+    : `${UNASKED_REMOVAL} В той же просьбе были расчёт, шапка или добавление: предложи ` +
+      'сотруднику выполнить это без удаления.';
+
 const MAX_QUOTED_CHARS = 200;
 /** Слова сотрудника для отказа модели. */
 const quoted = (said: string): string =>
@@ -1000,11 +1033,13 @@ async function guardRows(
     count: plan.removed.length,
     names,
   }];
-  const question = confirmQuestion(names, plan.removed.length, plan.left, keep);
+  const rest = restOf(call);
+  const question = confirmQuestion(
+    names, plan.removed.length, plan.left, keep, rest !== undefined);
   sheetsOfTurn()?.asked.set(fileKey(name), { choices, question });
   await saveQuestion(deps, context, {
     file: fileKey(name), turn: context.turnNumber, choices, deleteRows: call.deleteRows,
-    addRows: [], sole: false, confirm: true,
+    addRows: [], sole: false, confirm: true, rest,
   });
   return {
     ...EMPTY,
@@ -1035,7 +1070,8 @@ async function updateSheet(
       status: 'refused',
       message:
         'Файл не отправлен, строки не менялись: это действие уже сделано в прошлом ходе, убери ' +
-        `его из steps и round; в реплике только: «${quoted(said)}».`,
+        `его из steps и round; в реплике только: «${quoted(said)}». Если повтор всё же нужен, ` +
+        'пусть сотрудник напишет «ещё раз» или назовёт число.',
     };
   }
   // Ответ на вопрос выполняется по его условию: тогда поля вызова проверяются после подстановки
@@ -1072,6 +1108,17 @@ async function updateSheet(
   const opened = await openBook(source, converter, context.signal);
   if ('refusal' in opened) return { ...EMPTY, ...opened.refusal };
   const { book } = opened;
+  if (said !== undefined && input.fills.length > 0 && pointsAtItem(said, book.sheets.flatMap(
+    (sheet) => viewOf(book, sheet).positions.map((item) => item.name)))) {
+    return {
+      ...EMPTY,
+      status: 'refused',
+      message:
+        'Файл не отправлен: сотрудник просит цену одной позиции, а fills меняет весь столбец. ' +
+        'Поправь одну цену инструментом editPriceInFile, если он у тебя есть, иначе спроси ' +
+        'сотрудника.',
+    };
+  }
   // Номера по «последнему» файлу могли уже указывать на другие строки. Условия, уже
   // выполненные прошлыми вызовами этого хода, повторно не проверяются
   const known = key === LAST_FILE
@@ -1099,7 +1146,9 @@ async function updateSheet(
     };
     const gate = applyReply(
       open.record, input.deleteRows, input.addRows, context.turnNumber, fresh);
-    if (gate.blocked) return { ...EMPTY, status: 'refused', message: UNASKED_REMOVAL };
+    if (gate.blocked) {
+      return { ...EMPTY, status: 'refused', message: blockedMessage(open.record.rest) };
+    }
     if (gate.stale !== undefined) {
       return askAgain(deps, context, {
         book, name: source.name, known, condition: gate.stale,
@@ -1107,6 +1156,7 @@ async function updateSheet(
       });
     }
     if (gate.waiting !== undefined) {
+      await rearmQuestion(open, context.turnNumber);
       const choices = fresh.remove(gate.waiting) as SheetOutput['choices'];
       return {
         ...EMPTY,
@@ -1118,6 +1168,8 @@ async function updateSheet(
     }
     call = { ...input, deleteRows: gate.deleteRows, addRows: gate.addRows };
     own = gate.own;
+    // Ответ выполняется вместе с тем, что было в спросившем вызове
+    if (own === 'delete') call = withRest(call, open.record.rest);
   }
   // Выполнению ответа вопрос этого хода не мешает, остальным строкам вызова - мешает
   const answered = open?.record.reply?.kind === 'answer' ? own : undefined;
