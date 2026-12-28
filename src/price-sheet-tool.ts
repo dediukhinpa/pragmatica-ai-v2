@@ -15,19 +15,30 @@ import { openPriceSource } from './agents/prices/price-sources';
 import { parsePriceCell } from './agents/prices/table-rows';
 import { XLSX_MIME } from './adapters/xlsx-core';
 import {
-  fillSheet, priceColumnLetters, type FillOutcome, type FillSpec,
+  fillSheet, findColumns, gridOf, normalize, priceColumnLetters, titlesOf,
+  type FillOutcome, type FillSpec,
 } from './price-sheet/fill';
 import { parseStep, parseVatTarget, type PriceStep } from './price-sheet/steps';
 import { headerLines, insertHeader, type PriceHeader } from './price-sheet/header';
 import {
-  MAX_NAMES, planRows, type AddRequest, type DeleteRequest, type RowPlan,
+  MAX_NAMES, pickRows, planRows, viewOf, type AddRequest, type DeleteRequest, type RowPick,
+  type RowPlan,
 } from './price-sheet/select-rows';
 import { PriceWorkbook } from './price-sheet/workbook';
 import {
-  applyReply, closeQuestion, dropRowQuestion, needsHint, openQuestion, saveQuestion,
-  type OpenQuestion,
+  addPrint, applyReply, bareMatch, carriesCondition, closeQuestion, deletePrint, dropRowQuestion,
+  needsHint, openQuestion,
+  questionOf, rearmQuestion, saveQuestion, type OpenQuestion,
 } from './price-sheet-question';
 import { withEmployeeReason } from './employee-reason';
+import {
+  botAsked, confirmQuestion, employeeSaid, noteBotReply, noteEmployeeSaid, repeatedAction, restNote,
+  roundKey, saidChoice, saidDelete, saidNumber, namesAmount, sameWord, saidSection, saysWholeColumn,
+  unclearFill, unsaidAmount, unsaidColumns, wordsOf,
+  type DoneActions,
+} from './price-sheet-guards';
+import { previousActions } from './price-turn-recap';
+import { turnAttachments } from './turn-captions';
 import { currentTurnFiles, lastTurnFileOf, type TurnFileStore } from './turn-file-buffer';
 import type { XlsConverter } from './xls-convert-client';
 
@@ -99,8 +110,8 @@ ${PRICE_SHEET_TOOL}, а не editPricesInSourceFile (он для прайса, �
   «оставь только» - keep=true; addRows: values и место), строки сам не высчитывай.
   Какие строки удалить, решает сотрудник: «любые», «несколько», «лишние» без названий, веса,
   слова или номеров - сначала спроси какие, сам не выбирай и не вызывай инструмент.
-- status=need_choice: задай ОДИН вопрос по choices (сколько и какие строки), а ответ сотрудника
-  передай повтором того же условия с match из choices, файл заново не читай.
+- status=need_choice: задай сотруднику вопрос из поля question и закончи ход, а его ответ передай
+  вызовом с match из choices, файл заново не читай.
 - После удаления и добавления назови число и названия из rows, сколько позиций осталось (left),
   пустые столбцы (emptyColumns) и notes.
 - Просьба без вложения после отправленного тобой файла относится к нему: path="${LAST_FILE}",
@@ -123,13 +134,30 @@ const headerSchema = z.object({
 
 /** Формы записи действия: одни и те же в схеме, отказе и разборе (`price-sheet/steps.ts`). */
 const STEP_FORMS =
-  '«+N%», «-N%», «*N», «/N», «+N руб», «-N руб», «+N% НДС», «без НДС N%»';
+  '«+N%», «-N%», «*N», «/N», «+N руб», «-N руб», «+N% НДС», «без НДС N%», «=N» (только с only)';
 /** Отдельного поля у ставки нет: числовое поле модель заполняла на «подними на N%» (27.12). */
 const VAT_FORM = '«к НДС N% по столбцу ИМЯ»';
 const RATES = `разные ставки НДС в столбце к одной - ${VAT_FORM}`;
 const columnName = z.string().trim().min(1).max(MAX_NAME_CHARS);
 // Число вместо строки тоже доходит до разбора: он отвечает, какой формы ждёт
 const stepList = z.array(z.coerce.string().max(MAX_NAME_CHARS)).max(MAX_STEPS);
+
+/** Какие номера годятся в rows: чтение файла считает строки иначе, чем Excel. */
+const ROW_NUMBERS =
+  'rows - номера строк Excel, названные сотрудником; номера из readPriceFile не годятся';
+
+/** Отбор строк расчёта: те же условия, что у удаления. */
+const onlySchema = z.object({
+  items: z.array(z.string().trim().min(1).max(MAX_LINE_CHARS)).min(1).max(MAX_ITEMS).optional()
+    .describe('Названия или артикулы, каждое - одна строка'),
+  text: z.string().trim().min(1).max(MAX_NAME_CHARS).optional()
+    .describe('Слово в названии или разделе'),
+  weight: z.string().trim().min(1).max(MAX_NAME_CHARS).optional().describe('Вес из просьбы'),
+  rows: z.array(z.number().int().positive()).min(1).max(MAX_ROW_NUMBERS).optional()
+    .describe(ROW_NUMBERS),
+  match: z.string().trim().max(MAX_NAME_CHARS).optional()
+    .describe('Выбор варианта, названный сотрудником в реплике'),
+}).strict();
 
 const fillSchema = z.object({
   sheet: z.string().min(1).optional(),
@@ -147,6 +175,10 @@ const fillSchema = z.object({
         .describe('Действия для таких строк, формы те же; оставить как есть - «*1»'),
     })).min(1).max(MAX_RULES),
   }).optional().describe('Только если для разных строк действия разные («если НДС такой - ...»)'),
+  only: onlySchema.optional().describe(
+    'Цена не всем строкам: одно из items, text, weight, rows словами сотрудника, смысл как в ' +
+      'deleteRows; остальные строки не меняются',
+  ),
   round: z.object({
     to: z.number().min(KOPECK).max(MAX_ROUND_STEP).describe('Кратно чему: до целых - 1'),
     mode: z.enum(['up', 'down', 'nearest']).default('nearest')
@@ -160,7 +192,8 @@ const deleteSchema = z.object({
   items: z.array(z.string().trim().min(1).max(MAX_LINE_CHARS)).min(1).max(MAX_ITEMS).optional(),
   text: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
   weight: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
-  rows: z.array(z.number().int().positive()).min(1).max(MAX_ROW_NUMBERS).optional(),
+  rows: z.array(z.number().int().positive()).min(1).max(MAX_ROW_NUMBERS).optional()
+    .describe(ROW_NUMBERS),
   match: z.string().trim().max(MAX_NAME_CHARS).optional()
     .describe('Ответ сотрудника на need_choice: match выбранного варианта из choices'),
   expected: z.number().int().positive().optional()
@@ -217,6 +250,8 @@ const sheetOutput = z.object({
       row: z.number().int(), price: z.number(), how: z.string(), result: z.number(),
     })),
     problem: z.string(),
+    /** Округление «шаг:вид»: по нему узнаётся повтор в следующей реплике. */
+    round: z.string().optional(),
   })),
   columns: z.array(z.object({
     sheet: z.string(), letter: z.string(), title: z.string(), prices: z.number().int(),
@@ -236,6 +271,8 @@ const sheetOutput = z.object({
     sheet: z.string(), label: z.string(), match: z.string(), count: z.number().int(),
     names: z.array(z.string()),
   })),
+  /** Готовый вопрос сотруднику для `need_choice`. */
+  question: z.string().optional(),
   message: z.string(),
 });
 type SheetOutput = z.infer<typeof sheetOutput>;
@@ -306,7 +343,11 @@ interface TurnSheets {
   byPath: Map<string, TurnSheet>;
   last?: { path: string | undefined; name: string; content: Uint8Array };
   /** Вопросы о строках этого хода по имени файла: ответа сотрудника до нового хода нет. */
-  asked: Map<string, SheetOutput['choices']>;
+  asked: Map<string, { choices: SheetOutput['choices']; question: string }>;
+  /** Файлы, по которым в этом ходе названы отсутствующие названия. */
+  absent: Set<string>;
+  /** Сами эти названия: сотрудник их говорил, лишними словами они не считаются. */
+  missed: string[];
   /** Вопрос прошлого хода с ответом сотрудника: повтор вызова в том же ходе берёт его же. */
   answered?: OpenQuestion;
   /** Подсказка «ответ уже есть» даётся за ход один раз. */
@@ -326,7 +367,7 @@ function sheetsOfTurn(): TurnSheets | undefined {
   const store = currentTurnFiles();
   if (store === undefined || store.closed) return undefined;
   const known = turnSheets.get(store) ?? {
-    byPath: new Map<string, TurnSheet>(), asked: new Map<string, SheetOutput['choices']>(),
+    byPath: new Map<string, TurnSheet>(), asked: new Map(), absent: new Set<string>(), missed: [],
   };
   turnSheets.set(store, known);
   return known;
@@ -335,8 +376,8 @@ function sheetsOfTurn(): TurnSheets | undefined {
 /** Правки хода вместе с новыми: расчёт того же столбца заменяет прежний, остальное остаётся. */
 function mergeEdits(before: SheetEdits | undefined, next: SheetEdits): SheetEdits {
   if (before === undefined) return next;
-  const place = ({ sheet, target }: SheetInput['fills'][number]): string =>
-    `${sheet ?? ''}!${target.toLowerCase()}`;
+  const place = ({ sheet, target, only }: SheetInput['fills'][number]): string =>
+    `${sheet ?? ''}!${target.toLowerCase()}!${only === undefined ? '' : stableHash(only)}`;
   // Расчёт и округление того же столбца, переданные порознь, складываются: иначе часть терялась бы
   const fills = next.fills.map((fill) => {
     const known = before.fills.find((item) => place(item) === place(fill));
@@ -409,14 +450,29 @@ async function readSource(
 function runFill(
   book: PriceWorkbook,
   fill: SheetInput['fills'][number],
+  picked?: ReadonlyArray<{ sheet: string; row: number }>,
+  skip: ReadonlyArray<{ sheet: string; row: number }> = [],
 ): { done: FillOutcome[]; skipped: string[] } {
   const spec = specOf(fill);
+  if (picked !== undefined) {
+    return {
+      done: [...new Set(picked.map(({ sheet }) => sheet))].map((sheet) => fillSheet(book, sheet, {
+        ...spec,
+        rows: new Set(picked.filter((item) => item.sheet === sheet).map(({ row }) => row)),
+      })),
+      skipped: [],
+    };
+  }
+  const on = (sheet: string): FillSpec => ({
+    ...spec,
+    skip: new Set(skip.filter((item) => item.sheet === sheet).map(({ row }) => row)),
+  });
   if (fill.sheet !== undefined) {
-    return { done: [fillSheet(book, fill.sheet, spec)], skipped: [] };
+    return { done: [fillSheet(book, fill.sheet, on(fill.sheet))], skipped: [] };
   }
   const outcomes: FillOutcome[] = [];
   for (const sheet of book.sheets) {
-    const outcome = fillSheet(book, sheet, spec);
+    const outcome = fillSheet(book, sheet, on(sheet));
     outcomes.push(outcome);
     if (outcome.byLetter && outcome.status === 'filled') break;
   }
@@ -482,7 +538,7 @@ function stepsFrom(texts: readonly string[]): PriceStep[] {
 }
 
 /** Просьба модели как задание расчёту: оба вида условия сводятся к одному столбцу. */
-function specOf({ byColumn, round, ...fill }: SheetInput['fills'][number]): FillSpec {
+function specOf({ byColumn, round, only: _only, ...fill }: SheetInput['fills'][number]): FillSpec {
   const targets = fill.steps.map(parseVatTarget);
   const at = targets.findIndex((item) => item !== null);
   const vat = targets[at];
@@ -514,6 +570,19 @@ function checkFills(input: SheetInput): void {
       );
     }
     const { steps, rules, vatTo } = specOf(fill);
+    const assigns = [...steps, ...rules.flatMap((rule) => rule.steps)]
+      .some(({ factor }) => factor === 0);
+    if (assigns && (fill.only === undefined || steps.length !== 1 || rules.length > 0 ||
+      vatTo !== undefined)) {
+      throw invalidArgs(
+        'Действие «=N» передаётся единственным в steps и только вместе с only.', HOW_TO_COUNT,
+      );
+    }
+    const { items, text, weight, rows } = fill.only ?? {};
+    if (fill.only !== undefined &&
+      [items, text, weight, rows].filter((value) => value !== undefined).length !== 1) {
+      throw invalidArgs('В only ровно одно из: items, text, weight, rows.', HOW_TO_COUNT);
+    }
     if (steps.length + rules.length === 0 && vatTo === undefined && fill.round === undefined) {
       throw invalidArgs(
         `Не передано, что сделать с ценой: steps пуст. Формы: ${STEP_FORMS}; ${RATES}; N - число ` +
@@ -535,7 +604,7 @@ function checkRows({ deleteRows, addRows }: SheetInput): void {
     if (given.length !== 1) {
       throw invalidArgs(
         'В каждом элементе deleteRows ровно одно из: items, text, weight, rows. Возьми то, что ' +
-          'назвал сотрудник, остальное убери.',
+          `назвал сотрудник, остальное убери. ${ROW_NUMBERS}.`,
         WHICH_ROWS,
       );
     }
@@ -554,15 +623,15 @@ const fileKey = (name: string): string => name.replace(/\.xlsx?$/iu, '').toLower
  */
 function stillAsking(input: SheetInput, name: string): SheetOutput | undefined {
   if (input.deleteRows.length === 0 && input.addRows.length === 0) return undefined;
-  const choices = sheetsOfTurn()?.asked.get(fileKey(name));
-  if (choices === undefined) return undefined;
+  const pending = sheetsOfTurn()?.asked.get(fileKey(name));
+  if (pending === undefined) return undefined;
   return {
     ...EMPTY,
     status: 'need_choice',
-    choices,
+    ...pending,
     message:
       'Файл не отправлен, строки не менялись: спроси сотрудника, его ответа ещё не было. Задай ' +
-      'один вопрос по choices и закончи ход; match передашь после ответа.',
+      'ему вопрос из поля question и закончи ход; match передашь после ответа.',
   };
 }
 
@@ -608,15 +677,19 @@ function withEarlierFile(output: SheetOutput): SheetOutput {
 }
 
 /** Ответ без файла: вопрос или причина, почему строки не тронуты. */
-function rowsRefusal(plan: Exclude<RowPlan, { status: 'ok' }>): SheetOutput {
+function rowsRefusal(
+  plan: Exclude<RowPlan, { status: 'ok' }>,
+  asks: { adds: boolean; keep: boolean },
+): SheetOutput {
   const base = { ...EMPTY, status: plan.status };
   if (plan.status === 'need_choice') {
     return {
       ...base,
       choices: plan.choices,
+      question: questionOf(plan.choices, asks),
       message:
-        `Файл не отправлен, строки не менялись: ${plan.problem}. Задай один вопрос по choices и ` +
-        'закончи ход; после ответа сотрудника повтори вызов с match из choices.',
+        `Файл не отправлен, строки не менялись: ${plan.problem}. Задай сотруднику вопрос из поля ` +
+        'question и закончи ход; после ответа сотрудника повтори вызов с match из choices.',
     };
   }
   if (plan.status === 'need_column') {
@@ -636,31 +709,53 @@ const UNASKED_REMOVAL =
 const NOT_ANSWERED =
   'Файл не отправлен, строки не менялись: сотрудник ещё не ответил на вопрос: ответь ему и ' +
   'повтори вопрос.';
+const ABSENT_PENDING =
+  'Файл не отправлен, строки не менялись: названных строк в файле не нашлось, другие не ' +
+  'подбирай. Спроси сотрудника и закончи ход.';
+/**
+ * Один match по чужому файлу: вопрос и ответ остаются для своего файла, поэтому отказ называет
+ * его, а не требует поля, которых модель не помнит (ревью 231-1).
+ */
+const otherFile = (name: string): string =>
+  `Файл не отправлен, строки не менялись: вопрос был о другом файле («${name}»). Повтори вызов ` +
+  'с его path.';
 const ANSWERED_HINT =
   'Файл не отправлен, строки не менялись: сотрудник уже ответил на этот вопрос. Передай match ' +
   '(для добавления - section) по его последней реплике; если по ней выбрать нельзя, задай ' +
   'сотруднику вопрос.';
 
 /**
- * Вопрос прошлого хода для этого файла. Ответ на вопрос о другом файле снимает его; отвеченный
- * вопрос запоминается на ход, чтобы второй вызов не спросил заново после отправки файла.
+ * Вопрос прошлого хода для этого файла. Отвеченный вопрос запоминается на ход: вызовы по другим
+ * файлам и второй вызов после отправки его не теряют.
  */
 async function questionFor(
   deps: PricesDeps, context: ToolContext, name: string,
 ): Promise<OpenQuestion | null> {
   const turn = sheetsOfTurn();
-  const open = (await openQuestion(deps, context)) ?? turn?.answered ?? null;
+  // Ответ этого хода по тому же файлу главнее вопроса, заданного уже после него
+  const answered = turn?.answered;
+  const open = answered?.record.file === fileKey(name)
+    ? answered : (await openQuestion(deps, context)) ?? answered ?? null;
   if (open === null) return null;
-  if (open.record.file !== fileKey(name)) {
-    // Запрет после отказа остаётся: иначе вызов по другому файлу открыл бы старое удаление
-    const kind = open.record.reply?.kind;
-    if (kind !== undefined && kind !== 'cancel' && kind !== 'other') {
-      await dropRowQuestion(open.state, open.thread).catch(() => undefined);
-    }
-    return null;
+  if (turn !== undefined && turn.answered === undefined && open.record.reply !== undefined) {
+    turn.answered = open;
   }
-  if (turn !== undefined && open.record.reply !== undefined) turn.answered = open;
-  return open;
+  return open.record.file === fileKey(name) ? open : null;
+}
+
+/**
+ * Отправлен другой файл: неразобранный вопрос о прежнем снимается. Однозначный ответ остаётся -
+ * его ещё выполнят; запрет после отказа тоже, иначе открылось бы старое удаление.
+ */
+async function dropOtherQuestion(
+  deps: PricesDeps, context: ToolContext, name: string,
+): Promise<void> {
+  const open = await openQuestion(deps, context);
+  if (open === null || open.record.file === fileKey(name)) return;
+  const kind = open.record.reply?.kind;
+  if (kind === 'unclear' || kind === 'wait') {
+    await dropRowQuestion(open.state, open.thread).catch(() => undefined);
+  }
 }
 
 /** Запомнить вопрос о строках: в этом ходе - для повтора, между репликами - в состоянии треда. */
@@ -669,20 +764,79 @@ async function rememberQuestion(
   context: ToolContext,
   asked: {
     book: PriceWorkbook; name: string; edits: SheetEdits; known: ReadonlySet<number>;
-    choices: SheetOutput['choices'];
+    choices: SheetOutput['choices']; keep: boolean; adds: boolean;
+    /** Остальное из прошлого вопроса по тому же условию. */
+    stored?: unknown;
   },
-): Promise<void> {
-  const { book, name, edits, known, choices } = asked;
-  sheetsOfTurn()?.asked.set(fileKey(name), choices);
+): Promise<string> {
+  const { book, name, edits, known, choices, keep, adds, stored } = asked;
+  const deleteRows = edits.deleteRows.flatMap((item) => {
+    const plan = planRows(book, [item], [], known);
+    if (plan.status !== 'need_choice') return [];
+    // Названия, которых в файле нет, в спрошенное условие не входят
+    const items = item.items?.filter((one) => !plan.absent.includes(one));
+    return [{ ...item, items }];
+  });
+  const addRows = edits.addRows.filter(
+    (item) => planRows(book, [], [item], known).status === 'need_choice');
+  const same = deleteRows.length > 0 ? edits.deleteRows : edits.addRows;
+  // Добавление, о месте которого спрашивают, уже входит в само условие
+  const others = deleteRows.length > 0
+    ? edits.addRows : edits.addRows.filter((item) => !addRows.includes(item));
+  const rest = restOf(carried({ ...edits, addRows: others }, stored));
+  const question = questionOf(choices, { adds, keep }, restNote(rest));
+  sheetsOfTurn()?.asked.set(fileKey(name), { choices, question });
   await saveQuestion(deps, context, {
     file: fileKey(name),
     turn: context.turnNumber,
     choices,
-    deleteRows: edits.deleteRows.filter(
-      (item) => planRows(book, [item], [], known).status === 'need_choice'),
-    addRows: edits.addRows.filter(
-      (item) => planRows(book, [], [item], known).status === 'need_choice'),
+    deleteRows,
+    addRows,
+    sole: same.length === 1,
+    rest,
   });
+  return question;
+}
+
+/**
+ * Файл изменился после вопроса: ответ к нему не применяется, по тому же условию спрашивается
+ * заново.
+ */
+async function askAgain(
+  deps: PricesDeps,
+  context: ToolContext,
+  asked: {
+    book: PriceWorkbook; name: string; known: ReadonlySet<number>;
+    condition: SheetEdits['deleteRows'][number]; choices: SheetOutput['choices'];
+    stored: unknown;
+  },
+): Promise<SheetOutput> {
+  const { condition, choices, ...rest } = asked;
+  if (choices.length === 0) {
+    return {
+      ...EMPTY,
+      status: 'no_rows',
+      message:
+        'Файл не отправлен, строки не менялись: файл изменился, по прежнему условию строк в нём ' +
+        'нет. Спроси сотрудника, что удалить.',
+    };
+  }
+  // Невозможное expected: условие остаётся спрошенным, даже если теперь оно однозначно
+  const edits = {
+    deleteRows: [{ ...condition, expected: -1 }], addRows: [], fills: [],
+  };
+  const question = await rememberQuestion(deps, context, {
+    ...rest, edits, choices, adds: false, keep: condition.keep === true,
+  });
+  return {
+    ...EMPTY,
+    status: 'need_choice',
+    choices,
+    question,
+    message:
+      'Файл не отправлен, строки не менялись: файл изменился после вопроса. Задай сотруднику ' +
+      'вопрос из поля question и закончи ход.',
+  };
 }
 
 /** Удалить и добавить строки по плану; номера в ответе: удалённые - прежние, новые - новые. */
@@ -740,7 +894,44 @@ function rowsReport(rows: NonNullable<SheetOutput['rows']>): string {
   );
 }
 
-function fillReport(outcome: FillOutcome): string {
+const MAX_CHANGED_NAMES = 5;
+
+/** Расчёт по отобранным строкам: сколько, какие и пример «было -> стало». */
+const ROUND_WORDS: Readonly<Record<string, string>> = { up: ' вверх', down: ' вниз' };
+
+/** Что сделано с ценой словами: «+10%», «округлено до 50 вверх». */
+function actionOf({ samples, round }: FillLine): string {
+  const steps = [...new Set(samples.map(({ how }) => how).filter((how) => how !== ''))];
+  const [to, mode = ''] = round?.split(':') ?? [];
+  const parts = [
+    ...steps,
+    ...(to === undefined
+      ? [] : [`округлено до ${to.replace('.', ',')}${ROUND_WORDS[mode] ?? ''}`]),
+  ];
+  return parts.length === 0 ? '' : ` (${parts.join('; ')})`;
+}
+
+function changedReport(outcome: FillLine): string {
+  const { sheet, target, written, samples, names = [] } = outcome;
+  const [sample] = samples;
+  const shown = names.slice(0, MAX_CHANGED_NAMES).join('; ');
+  return (
+    `лист «${sheet}»: в столбце ${target} изменено строк ${written}: ${shown}` +
+    (written > MAX_CHANGED_NAMES ? '; …' : '') +
+    (sample === undefined
+      ? '' : `, например ${sample.price === 0 ? 'пусто' : sample.price} -> ${sample.result}`) +
+    `, остальные не менялись${actionOf(outcome)}`
+  );
+}
+
+type FillLine = FillOutcome & { round?: string; names?: string[] | undefined };
+
+function fillReport(outcome: FillLine): string {
+  if (outcome.names !== undefined) return changedReport(outcome);
+  return `${plainReport(outcome)}${actionOf(outcome)}`;
+}
+
+function plainReport(outcome: FillLine): string {
   const { sheet, source, target, written, priceRows, targetIsNew, replacedFormulas } = outcome;
   return (
     `лист «${sheet}»: столбец ${target}${targetIsNew ? ' (новый)' : ''} рассчитан от столбца ` +
@@ -753,6 +944,89 @@ function fillReport(outcome: FillOutcome): string {
       ? `, строки итогов не пересчитаны: ${outcome.totalRows.join(', ')}`
       : '')
   );
+}
+
+/**
+ * Строки расчёта по only, по книге после удаления и добавления. Неоднозначно или пусто - файла
+ * нет, а вопрос о цене не хранится: сотрудник повторяет просьбу, назвав позиции точнее.
+ */
+function pickPriceRows(
+  book: PriceWorkbook,
+  fill: SheetInput['fills'][number],
+  only: NonNullable<SheetInput['fills'][number]['only']>,
+  moved: boolean,
+  known: ReadonlySet<number>,
+): { status: 'ok'; rows: Extract<RowPick, { status: 'ok' }>['rows'] }
+  | { status: 'no'; output: SheetOutput } {
+  // Номера строк сотрудник видел до удаления и добавления: после них это другие строки
+  const pick: RowPick = moved && only.rows !== undefined
+    ? { status: 'no_rows', problem: 'номера строк после удаления и добавления сдвигаются' }
+    : pickRows(book, { ...only, sheet: fill.sheet }, known);
+  if (pick.status === 'ok') return pick;
+  const choices = pick.status === 'need_choice' ? pick.choices : [];
+  const question = [
+    choices.length > 0
+      ? questionOf(choices, { adds: false, keep: false, price: true })
+      : `Не понял, каким позициям изменить цену: ${pick.problem}.`,
+    'Напишите просьбу целиком, назвав позиции точнее.',
+  ].join('\n');
+  return {
+    status: 'no',
+    output: {
+      ...EMPTY,
+      status: pick.status,
+      choices,
+      question,
+      message:
+        `Файл не отправлен: ${pick.problem}. Задай сотруднику вопрос из поля question и закончи ` +
+        'ход; после ответа передай просьбу заново с уточнённым only.',
+    },
+  };
+}
+
+/** Столбцы, в которые пишет расчёт: по листам, подпись и буква одного столбца совпадают. */
+function targetColumns(book: PriceWorkbook, fill: SheetInput['fills'][number]): string[] {
+  return (fill.sheet === undefined ? book.sheets : [fill.sheet]).map((sheet) => {
+    const [col] = findColumns(gridOf(book, sheet), fill.target).cols;
+    return `${sheet}!${col ?? normalize(fill.target)}`;
+  });
+}
+
+const sameColumn = (
+  book: PriceWorkbook, one: SheetInput['fills'][number], other: SheetInput['fills'][number],
+): boolean => {
+  const columns = new Set(targetColumns(book, one));
+  return targetColumns(book, other).some((column) => columns.has(column));
+};
+
+/** Отборы расчётов, делящих столбец с расчётом по всему столбцу. */
+function mixedParts(book: PriceWorkbook, fills: SheetInput['fills']): DeleteRequest[] {
+  const whole = fills.filter((fill) => fill.only === undefined);
+  return fills.flatMap((fill) => (fill.only !== undefined &&
+    whole.some((other) => sameColumn(book, fill, other)) ? [fill.only] : []));
+}
+
+const ONE_FILL =
+  'Файл не отправлен: в одном вызове расчёт всего столбца и расчёт части строк того же ' +
+  'столбца, а реплика не говорит о всём столбце прямо. Передай один расчёт; если нужны оба, ' +
+  'спроси сотрудника: весь столбец или часть строк?';
+
+type Picks = Map<SheetInput['fills'][number], Extract<RowPick, { status: 'ok' }>['rows']>;
+
+/** Что в отборах расчётов дало бы неверную цену: строка считалась бы дважды или по-разному. */
+function clashOf(book: PriceWorkbook, picks: Picks, fills: SheetInput['fills']): string {
+  const parts = [...picks];
+  for (const [at, [fill, rows]] of parts.entries()) {
+    const taken = new Set(rows.map(({ sheet, row }) => `${sheet}!${row}`));
+    const twice = parts.slice(at + 1).some(([other, more]) => sameColumn(book, fill, other) &&
+      more.some(({ sheet, row }) => taken.has(`${sheet}!${row}`)));
+    if (twice) return 'отборы only пересекаются: одни и те же строки посчитались бы дважды';
+    const rounded = fills.some((other) => other.only === undefined &&
+      sameColumn(book, fill, other) &&
+      stableHash(other.round ?? 0) !== stableHash(fill.round ?? 0));
+    if (rounded) return 'округление у всего столбца и у части строк разное: передай одинаковое';
+  }
+  return '';
 }
 
 /** Книга для правки: xlsx как есть, старый xls переводит сервис документов. */
@@ -814,7 +1088,7 @@ export const createUpdatePriceSheet = (
     'fileRef) либо ' +
     `"${LAST_FILE}" - последний отправленный тобой файл. deleteRows: в элементе одно из ` +
     'items (названия или артикулы, каждое - одна строка), text (слово в названии или разделе), ' +
-    'weight («1 кг»), rows (номера строк); keep=true - «оставь только»; match - ответ на ' +
+    `weight («1 кг»), rows; ${ROW_NUMBERS}; keep=true - «оставь только»; match - ответ на ` +
     'need_choice; expected - число строк, названное сотрудником. addRows: values [{column, ' +
     'value}] и место after/before (название или номер строки) либо section. fills: ' +
     'source - столбец цены, target - куда писать (имеющийся столбец, тот же самый или название ' +
@@ -838,6 +1112,223 @@ export const createUpdatePriceSheet = (
   },
 });
 
+const restSchema = sheetInput.pick(
+  { addRows: true, fills: true, header: true, headerSheet: true }).partial();
+type Rest = z.infer<typeof restSchema>;
+
+/** Части вызова, кроме удаления: их надо исполнить после ответа на вопрос об удалении. */
+function restOf({ addRows, fills, header, headerSheet }: SheetEdits): Rest | undefined {
+  if (addRows.length === 0 && fills.length === 0 && header === undefined) return undefined;
+  return { addRows, fills, header, headerSheet };
+}
+
+/** Сохранённое главнее повтора модели: так ничего не теряется и не удваивается. */
+function withRest(call: SheetInput, stored: unknown): SheetInput {
+  const parsed = restSchema.safeParse(stored);
+  if (stored === undefined || !parsed.success) return call;
+  const { addRows = [], fills = [], header, headerSheet } = parsed.data;
+  return {
+    ...call,
+    addRows: addRows.length > 0 ? addRows : call.addRows,
+    fills: fills.length > 0 ? fills : call.fills,
+    header: header ?? call.header,
+    headerSheet: headerSheet ?? call.headerSheet,
+  };
+}
+
+/** Повторный вопрос: новое из вызова, а чего в нём нет - из прежнего вопроса. */
+function carried<T extends SheetEdits>(call: T, stored: unknown): T {
+  const parsed = restSchema.safeParse(stored);
+  if (stored === undefined || !parsed.success) return call;
+  const { addRows = [], fills = [], header, headerSheet } = parsed.data;
+  return {
+    ...call,
+    addRows: call.addRows.length > 0 ? call.addRows : addRows,
+    fills: call.fills.length > 0 ? call.fills : fills,
+    header: call.header ?? header,
+    headerSheet: call.headerSheet ?? headerSheet,
+  };
+}
+
+/** Вызов повторяет то, о чём спрашивали. */
+function sameQuestion(record: OpenQuestion['record'] | undefined, call: SheetInput): boolean {
+  if (record === undefined) return false;
+  const prints = new Set([
+    ...record.prints,
+    ...(record.asks ?? []).map((ask) => ('values' in ask ? addPrint(ask) : deletePrint(ask))),
+  ]);
+  const asks = record.deleting
+    ? call.deleteRows.map(deletePrint) : call.addRows.map(addPrint);
+  return asks.length > 0 && asks.every((print) => prints.has(print));
+}
+
+/**
+ * Без ответа на вопрос кода выбор берётся только из слов реплики: модель подставляла match,
+ * число и раздел из прошлой переписки, и строки удалялись без спроса.
+ */
+function fromThisReply(call: SheetInput, said: string): SheetInput {
+  const { text } = turnAttachments(said);
+  return {
+    ...call,
+    deleteRows: call.deleteRows.map((request) => {
+      if (bareMatch(request)) return request;
+      const { match, expected } = request;
+      return {
+        ...request,
+        match: match !== undefined && saidChoice(match, text) ? match : undefined,
+        expected: expected !== undefined && saidNumber(expected, text) ? expected : undefined,
+      };
+    }),
+    fills: call.fills.map((fill) => {
+      const match = fill.only?.match;
+      return match === undefined || saidChoice(match, text)
+        ? fill : { ...fill, only: { ...fill.only, match: undefined } };
+    }),
+    addRows: call.addRows.map((add) => (add.section === undefined ||
+      saidSection(add.section, text) ? add : { ...add, section: undefined })),
+  };
+}
+
+/** Отказ от удаления: остальное из той же просьбы предлагается выполнить. */
+const blockedMessage = (stored: unknown): string =>
+  stored === undefined
+    ? UNASKED_REMOVAL
+    : `${UNASKED_REMOVAL} В той же просьбе были расчёт, шапка или добавление: предложи ` +
+      'сотруднику выполнить это без удаления.';
+
+/**
+ * Слова подписей столбцов, объясняющие реплику: нижняя строка шапки каждого (выше бывают
+ * реквизиты). Слово, которое есть и в названиях позиций или разделов («МАРМЕЛАД»), объясняет
+ * реплику только в обороте «столбец <подпись>»: иначе «на мармелад» меняло бы весь прайс.
+ */
+function columnTitles(book: PriceWorkbook, said: string): string[] {
+  const views = book.sheets.map((sheet) => viewOf(book, sheet));
+  const names = wordsOf(views.flatMap((view) => [
+    ...view.positions.flatMap((item) => [item.name, ...item.sections]),
+    ...view.sectionRows.map((row) => row.text),
+  ]));
+  const heard = normalize(said);
+  return views.flatMap(({ grid }) => Array.from({ length: grid.lastColumn }, (_, index) => {
+    const words = wordsOf([titlesOf(grid, index + 1).at(-1)?.text]);
+    const column = new RegExp(`(?:столб|колон)\\p{L}* ${words.join(' ')}(?!\\p{L})`, 'u');
+    return words.length > 0 && column.test(heard)
+      ? words : words.filter((word) => !names.some((name) => sameWord(word, name)));
+  }).flat());
+}
+
+const MAX_QUOTED_CHARS = 200;
+/** Слова сотрудника для отказа модели. */
+const quoted = (said: string): string =>
+  turnAttachments(said).text.trim().slice(0, MAX_QUOTED_CHARS);
+
+/** Просьба вернуться к исходному файлу. */
+const FROM_SOURCE = /исходн|первонач|оригинал|заново|сначала/iu;
+const MOVED_NOTE =
+  ' Правки внесены в последний отправленный файл, прежние изменения в нём сохранены.';
+
+/** Назван путь исходника того же файла, что уже отправлен, а вложения и такой просьбы нет. */
+async function sentInstead(
+  deps: PricesDeps, context: ToolContext, path: string, name: string, said: string | undefined,
+): Promise<boolean> {
+  if (said === undefined || path === LAST_FILE || sheetsOfTurn()?.last !== undefined) {
+    return false;
+  }
+  const { files, text } = turnAttachments(said);
+  if (files.length > 0 || FROM_SOURCE.test(text)) return false;
+  const last = lastTurnFileOf(await chatOf(deps, context));
+  return last !== undefined && last.outdated !== true && fileKey(last.name) === fileKey(name);
+}
+
+/** Охраны строк: значения новых позиций и удаление того, чего сотрудник не называл. */
+async function guardRows(
+  deps: PricesDeps,
+  context: ToolContext,
+  checked: {
+    book: PriceWorkbook; name: string; known: ReadonlySet<number>; call: SheetInput;
+    own: 'delete' | 'add' | undefined; said: string; earlier: SheetEdits | undefined;
+    open: OpenQuestion['record'] | undefined; reask: boolean;
+  },
+): Promise<SheetOutput | undefined> {
+  const { book, name, known, call, own, said, earlier, open, reask } = checked;
+  if (own !== 'add' && call.addRows.length > 0) {
+    noteEmployeeSaid(context.threadId, said);
+    const columns = unsaidColumns(call.addRows, employeeSaid(context.threadId));
+    if (columns.length > 0) {
+      return {
+        ...EMPTY,
+        status: 'refused',
+        message:
+          `Файл не отправлен, строки не менялись: значения столбцов ${columns.join(', ')} ` +
+          'сотрудник не называл, убери их из values; название передай дословно.',
+      };
+    }
+  }
+  if (own === 'delete') return undefined;
+  const { text } = turnAttachments(said);
+  const reply = open?.confirm === true ? undefined : open?.reply?.kind;
+  // Повтор спрошенного условия после ответа - это ответ на вопрос кода
+  const answering = (request: DeleteRequest): boolean =>
+    (reply === 'answer' || reply === 'unclear') &&
+    open?.prints.includes(deletePrint(request)) === true;
+  const passed = new Set(earlier?.deleteRows.map((item) => stableHash(item)) ?? []);
+  const checkedRows = call.deleteRows.filter(
+    (request) => !passed.has(stableHash(request)) && !answering(request));
+  // Сделанное и не найденное в этом ходе тоже объясняет слова реплики
+  const missed = sheetsOfTurn()?.missed ?? [];
+  const whole = {
+    ...call,
+    deleteRows: [...(earlier?.deleteRows ?? []), ...call.deleteRows,
+      ...(missed.length > 0 ? [{ items: missed }] : [])],
+  };
+  const plan = planRows(book, call.deleteRows, [], known);
+  const count = plan.status === 'ok' ? plan.removed.length : 0;
+  if (!reask && saidDelete(checkedRows, whole, text, count)) return undefined;
+  // Отбор и так спросит или откажет
+  if (plan.status !== 'ok' || plan.removed.length === 0) return undefined;
+  const names = plan.removed.slice(0, MAX_NAMES).map((row) => row.name);
+  const keep = call.deleteRows.some((item) => item.keep === true);
+  const choices = [{
+    sheet: [...new Set(plan.removed.map((row) => row.sheet))].join(', '),
+    label: 'подтвердить удаление',
+    match: 'да',
+    count: plan.removed.length,
+    names,
+  }];
+  const rest = restOf(carried(call, sameQuestion(open, call) ? open?.rest : undefined));
+  const question = confirmQuestion(names, plan.removed.length, plan.left, keep, restNote(rest));
+  sheetsOfTurn()?.asked.set(fileKey(name), { choices, question });
+  await saveQuestion(deps, context, {
+    file: fileKey(name), turn: context.turnNumber, choices, deleteRows: call.deleteRows,
+    addRows: [], sole: false, confirm: true, rest,
+  });
+  return {
+    ...EMPTY,
+    status: 'need_choice',
+    choices,
+    question,
+    message:
+      'Файл не отправлен, строки не менялись: этих строк сотрудник не называл. Задай ему вопрос ' +
+      `из поля question и закончи ход; после «да» передай match "да". ${ROW_NUMBERS}.`,
+  };
+}
+
+/** Вопрос о числе расчёта, которого сотрудник не называл. Сохранённый расчёт уже проверен. */
+function askAmount(
+  context: ToolContext, call: SheetInput, said: string, open: OpenQuestion | null,
+  done: DoneActions | undefined,
+): string | undefined {
+  const saved = restSchema.safeParse(open?.record.rest).data?.fills;
+  if (call.fills.length === 0 || stableHash(call.fills) === stableHash(saved ?? [])) {
+    return undefined;
+  }
+  const { text } = turnAttachments(said);
+  const before = employeeSaid(context.threadId).filter((item) => item !== text);
+  noteEmployeeSaid(context.threadId, said);
+  return unsaidAmount(call.fills, said, {
+    earlier: before, asked: botAsked(context.threadId, said), done, saved: saved ?? [],
+  });
+}
+
 /** Один вызов `updatePriceSheet`: строки, расчёт, шапка и отправка файла. */
 async function updateSheet(
   input: SheetInput,
@@ -846,10 +1337,35 @@ async function updateSheet(
   converter: XlsConverter | undefined,
 ): Promise<SheetOutput> {
   checkFills(input);
-  checkRows(input);
-  const key = turnKey(input.path);
-  const earlier = sheetsOfTurn()?.byPath.get(key);
-  const source = earlier?.source ?? (await readSource(deps, input.path, context));
+  // Реплики хода нет (прочие пути) - охраны молчат
+  const said = currentTurnFiles()?.said;
+  const done = said === undefined || input.fills.length === 0 || deps.state === undefined
+    ? undefined : await previousActions(deps.state, await chatOf(deps, context));
+  if (said !== undefined && done !== undefined &&
+    repeatedAction(input.fills, done, said, input.addRows)) {
+    return {
+      ...EMPTY,
+      status: 'refused',
+      message:
+        'Файл не отправлен, строки не менялись: это действие уже сделано в прошлом ходе, убери ' +
+        `его из steps и round; в реплике только: «${quoted(said)}». Если повтор всё же нужен, ` +
+        'пусть сотрудник напишет «ещё раз» или назовёт число.',
+    };
+  }
+  // Ответ на вопрос выполняется по его условию: тогда поля вызова проверяются после подстановки
+  const standing = sheetsOfTurn()?.answered ?? (await openQuestion(deps, context));
+  if (!carriesCondition(standing)) checkRows(input);
+  let key = turnKey(input.path);
+  let earlier = sheetsOfTurn()?.byPath.get(key);
+  let source = earlier?.source ?? (await readSource(deps, input.path, context));
+  // Путь исходного вместо отправленного: прошлые правки пропали бы
+  const moved = earlier === undefined && source !== null &&
+    (await sentInstead(deps, context, input.path, source.name, said));
+  if (moved) {
+    key = turnKey(LAST_FILE);
+    earlier = sheetsOfTurn()?.byPath.get(key);
+    source = await readSource(deps, LAST_FILE, context);
+  }
   if (source === null) {
     return {
       ...EMPTY,
@@ -857,18 +1373,16 @@ async function updateSheet(
       message: 'Последнего отправленного файла нет: возьми path из listIntakeFiles.',
     };
   }
-  const pending = stillAsking(input, source.name);
-  if (pending !== undefined) return pending;
   const open = await questionFor(deps, context, source.name);
-  let edits = mergeEdits(earlier?.edits, input);
-  const old = extensionOf(source.name) === XLS_EXTENSION;
-  const withRows = edits.deleteRows.length > 0 || edits.addRows.length > 0;
-  const hasHeader = edits.header !== undefined && headerLines(edits.header).length > 0;
-  if (!withRows && edits.fills.length === 0 && !hasHeader && !old) {
-    return {
-      ...EMPTY, status: 'nothing_to_do', message: 'Не передано ни строк, ни расчёта, ни шапки.',
-    };
+  const foreign = open === null && carriesCondition(standing) ? standing?.record : undefined;
+  const replied = foreign?.reply?.kind;
+  if (foreign?.deleting === true && (replied === 'answer' || replied === 'unclear') &&
+    input.deleteRows.some(bareMatch)) {
+    return { ...EMPTY, status: 'refused', message: otherFile(foreign.file) };
   }
+  // Без вопроса отказ по повтору не открывает книгу
+  const early = open === null ? stillAsking(input, source.name) : undefined;
+  if (early !== undefined) return early;
   const opened = await openBook(source, converter, context.signal);
   if ('refusal' in opened) return { ...EMPTY, ...opened.refusal };
   const { book } = opened;
@@ -880,6 +1394,9 @@ async function updateSheet(
   for (const row of earlier?.edits.deleteRows.flatMap((item) => item.rows ?? []) ?? []) {
     known.delete(row);
   }
+  let call = input;
+  let own: 'delete' | 'add' | undefined;
+  let reask = false;
   if (open !== null) {
     const choicesOf = (plan: RowPlan): SheetOutput['choices'] =>
       (plan.status === 'need_choice' ? plan.choices : []);
@@ -890,18 +1407,136 @@ async function updateSheet(
       add: (request: AddRequest) => choicesOf(planRows(
         book, [], [{ ...request, section: undefined, after: undefined, before: undefined }],
         known)),
+      count: (requests: readonly DeleteRequest[]) => {
+        const plan = planRows(book, requests, [], known);
+        return plan.status === 'ok' ? plan.removed.length : -1;
+      },
     };
     const gate = applyReply(
       open.record, input.deleteRows, input.addRows, context.turnNumber, fresh);
-    if (gate.blocked) return { ...EMPTY, status: 'refused', message: UNASKED_REMOVAL };
+    if (gate.blocked) {
+      return { ...EMPTY, status: 'refused', message: blockedMessage(open.record.rest) };
+    }
+    if (gate.stale !== undefined) {
+      return askAgain(deps, context, {
+        book, name: source.name, known, condition: gate.stale,
+        choices: fresh.remove(gate.stale) as SheetOutput['choices'], stored: open.record.rest,
+      });
+    }
     if (gate.waiting !== undefined) {
+      await rearmQuestion(open, context.turnNumber);
+      const choices = fresh.remove(gate.waiting) as SheetOutput['choices'];
       return {
-        ...EMPTY, status: 'need_choice', choices: fresh.remove(gate.waiting) as
-          SheetOutput['choices'], message: NOT_ANSWERED,
+        ...EMPTY,
+        status: 'need_choice',
+        choices,
+        question: questionOf(
+          choices, { adds: false, keep: gate.waiting.keep === true },
+          restNote(restSchema.safeParse(open.record.rest).data)),
+        message: NOT_ANSWERED,
       };
     }
-    edits = mergeEdits(
-      earlier?.edits, { ...input, deleteRows: gate.deleteRows, addRows: gate.addRows });
+    call = { ...input, deleteRows: gate.deleteRows, addRows: gate.addRows };
+    own = gate.own;
+    reask = gate.reask === true;
+    // Ответ выполняется вместе с тем, что было в спросившем вызове
+    const kind = open.record.reply?.kind;
+    const repeats = (kind === 'answer' || kind === 'unclear') &&
+      open.record.confirm !== true && sameQuestion(open.record, call);
+    if (open.record.deleting && (own === 'delete' || repeats)) {
+      call = withRest(call, open.record.rest);
+    } else if (!open.record.deleting && (own === 'add' || repeats)) {
+      // Само добавление уже в вызове: из записи берётся всё прочее
+      const stored = restSchema.safeParse(open.record.rest).data;
+      call = withRest(call, stored && { ...stored, addRows: [] });
+      call = { ...call, addRows: [...call.addRows, ...(stored?.addRows ?? [])] };
+    }
+  }
+  // Выбор модели берётся как есть, только когда реплика отвечает на этот же вопрос
+  const heard = open?.record.reply?.kind;
+  const answers = (heard === 'answer' || heard === 'unclear') &&
+    (own !== undefined || sameQuestion(open?.record, call));
+  if (said !== undefined && !answers) call = fromThisReply(call, said);
+  const amountQuestion =
+    said === undefined ? undefined : askAmount(context, call, said, open, done);
+  // Отказ о расчёте - вопрос сотруднику: следующая реплика отвечает на него
+  if (said !== undefined && amountQuestion !== undefined) {
+    noteBotReply(context.threadId, amountQuestion, said);
+  }
+  const unsaidNumbers: SheetOutput | undefined = amountQuestion === undefined ? undefined : {
+    ...EMPTY,
+    status: 'refused',
+    question: amountQuestion,
+    message:
+      'Файл не отправлен: числа для расчёта сотрудник не называл, сам их не выбирай. Задай ему ' +
+      'вопрос из поля question и закончи ход.',
+  };
+  // Без единого числа или вместе с удалением отказ сразу: «да» на вопрос об удалении выполнило
+  // бы и выдуманный процент. Иначе сначала охраны ниже: они называют, что именно непонятно
+  if (unsaidNumbers !== undefined &&
+    (call.deleteRows.length > 0 || !namesAmount(said ?? ''))) {
+    return unsaidNumbers;
+  }
+  // Выполнению ответа вопрос этого хода не мешает, остальным строкам вызова - мешает
+  const answered = open?.record.reply?.kind === 'answer' ? own : undefined;
+  const pending = stillAsking({
+    ...call,
+    ...(answered === 'delete' ? { deleteRows: [] } : {}),
+    ...(answered === 'add' ? { addRows: [] } : {}),
+  }, source.name);
+  if (pending !== undefined) return pending;
+  // С репликой хода названное проходит, а остальное спрашивает охрана ниже
+  if (said === undefined && own !== 'delete' && call.deleteRows.length > 0 &&
+    sheetsOfTurn()?.absent.has(fileKey(source.name)) === true) {
+    return { ...EMPTY, status: 'no_rows', message: ABSENT_PENDING };
+  }
+  checkRows(call);
+  if (said !== undefined) {
+    const guarded = await guardRows(deps, context, {
+      book, name: source.name, known, call, own, said, earlier: earlier?.edits,
+      open: open?.record, reask,
+    });
+    if (guarded !== undefined) return guarded;
+  }
+  // После охраны строк: её вопрос сам называет расчёт. Сохранённый расчёт повторно не проверяется
+  const stored = own !== undefined &&
+    (restSchema.safeParse(open?.record.rest).data?.fills?.length ?? 0) > 0;
+  if (said !== undefined && call.fills.length > 0 && !stored) {
+    const unclear = unclearFill({
+      deleteRows: [...(earlier?.edits.deleteRows ?? []), ...call.deleteRows,
+        ...(sheetsOfTurn()?.missed.length ? [{ items: sheetsOfTurn()?.missed }] : [])],
+      addRows: [...(earlier?.edits.addRows ?? []), ...call.addRows],
+      fills: [...(earlier?.edits.fills ?? []), ...call.fills],
+      header: call.header ?? earlier?.edits.header,
+    }, said, columnTitles(book, said));
+    const parts = mixedParts(
+      book, expandAll(book, [...(earlier?.edits.fills ?? []), ...call.fills]));
+    if (parts.length > 0 && !saysWholeColumn(said, parts)) {
+      return { ...EMPTY, status: 'refused', message: ONE_FILL };
+    }
+    if (unclear.length > 0) {
+      if (said !== undefined) noteBotReply(context.threadId, '?', said);
+      return {
+        ...EMPTY,
+        status: 'refused',
+        ...(amountQuestion === undefined ? {} : { question: amountQuestion }),
+        message:
+          `Файл не отправлен: в реплике названо: ${unclear.join(', ')}. Если цена нужна не всему ` +
+          'столбцу, передай в fills only (items, text, weight или rows словами сотрудника); если ' +
+          'всему - спроси сотрудника: весь столбец или часть строк? Все расчёты реплики ' +
+          'передавай одним вызовом.',
+      };
+    }
+  }
+  if (unsaidNumbers !== undefined) return unsaidNumbers;
+  const edits = mergeEdits(earlier?.edits, call);
+  const old = extensionOf(source.name) === XLS_EXTENSION;
+  const withRows = edits.deleteRows.length > 0 || edits.addRows.length > 0;
+  const hasHeader = edits.header !== undefined && headerLines(edits.header).length > 0;
+  if (!withRows && edits.fills.length === 0 && !hasHeader && !old) {
+    return {
+      ...EMPTY, status: 'nothing_to_do', message: 'Не передано ни строк, ни расчёта, ни шапки.',
+    };
   }
   const header: PriceHeader | undefined = edits.header;
   const withHeader = header !== undefined && headerLines(header).length > 0;
@@ -910,17 +1545,28 @@ async function updateSheet(
   let emptied: Extract<RowPlan, { status: 'ok' }>['emptyColumns'] = [];
   if (withRows) {
     const plan = planRows(book, edits.deleteRows, edits.addRows, known);
+    const asks = {
+      adds: edits.deleteRows.length === 0,
+      keep: edits.deleteRows.some(({ keep }) => keep === true),
+    };
     if (plan.status === 'need_choice') {
       const turn = sheetsOfTurn();
       if (open !== null && turn !== undefined && turn.hinted !== true &&
         needsHint(open.record, edits.deleteRows, edits.addRows)) {
         turn.hinted = true;
-        return { ...rowsRefusal(plan), message: ANSWERED_HINT };
+        return { ...rowsRefusal(plan, asks), message: ANSWERED_HINT };
       }
-      await rememberQuestion(
-        deps, context, { book, name: source.name, edits, known, choices: plan.choices });
+      const question = await rememberQuestion(deps, context, {
+        book, name: source.name, edits, known, choices: plan.choices, ...asks,
+        stored: sameQuestion(open?.record, edits as SheetInput) ? open?.record.rest : undefined,
+      });
+      return { ...rowsRefusal(plan, asks), question };
     }
-    if (plan.status !== 'ok') return rowsRefusal(plan);
+    if (plan.status === 'no_rows' && plan.absent === true) {
+      sheetsOfTurn()?.absent.add(fileKey(source.name));
+      sheetsOfTurn()?.missed.push(...edits.deleteRows.flatMap((item) => item.items ?? []));
+    }
+    if (plan.status !== 'ok') return rowsRefusal(plan, asks);
     rows = applyRows(book, plan);
     emptied = plan.emptyColumns;
   }
@@ -932,12 +1578,34 @@ async function updateSheet(
       message: 'Файл не отправлен: столбцов с ценой в подписи нет, спроси, какие считать.',
     };
   }
-  const fills: FillOutcome[] = [];
+  const fills: FillLine[] = [];
   const skippedSheets = new Set<string>();
+  // Отбор всех частей до расчётов: их строки расчёт всего столбца обходит
+  const picks: Picks = new Map();
   for (const fill of planned) {
-    const { done: outcomes, skipped } = runFill(book, fill);
+    if (fill.only === undefined) continue;
+    const pick = pickPriceRows(book, fill, fill.only, withRows, known);
+    if (pick.status !== 'ok') return pick.output;
+    picks.set(fill, pick.rows);
+  }
+  const clash = clashOf(book, picks, planned);
+  if (clash !== '') {
+    return { ...EMPTY, status: 'refused', message: `Файл не отправлен: ${clash}.` };
+  }
+  for (const fill of planned) {
+    const picked = picks.get(fill);
+    const own = picked !== undefined ? [] : [...picks]
+      .filter(([other]) => sameColumn(book, fill, other)).flatMap(([, rows]) => rows);
+    const { done: ran, skipped } = runFill(book, fill, picked, own);
+    const outcomes: FillLine[] = ran.map((item) => (picked === undefined ? item : {
+      ...item,
+      names: picked.filter(({ sheet, row }) =>
+        sheet === item.sheet && item.changedRows?.includes(row) === true).map(({ name }) => name),
+    }));
     for (const sheet of skipped) skippedSheets.add(sheet);
-    fills.push(...outcomes);
+    const { round } = fill;
+    fills.push(...(round === undefined
+      ? outcomes : outcomes.map((item) => ({ ...item, round: roundKey(round) }))));
     if (outcomes.some(({ status }) => status === 'filled')) continue;
     return {
       ...EMPTY,
@@ -969,7 +1637,10 @@ async function updateSheet(
     key === LAST_FILE || input.path === LAST_FILE || earlier !== undefined,
   );
   rememberTurn(key, source, opened.name, edits, content);
-  if (open !== null) await closeQuestion(open, edits.deleteRows.length, edits.addRows.length);
+  if (open === null) await dropOtherQuestion(deps, context, opened.name);
+  else {
+    await closeQuestion(open, edits.deleteRows.length, edits.addRows.length, deps.clock.now());
+  }
   const report = [
     ...(rows === undefined ? [] : [rowsReport(rows)]),
     ...fills.map(fillReport),
@@ -1006,7 +1677,8 @@ async function updateSheet(
     choices: [],
     message:
       `Файл «${opened.name}» уйдёт сотруднику${report.length > 0 ? ': ' : ''}` +
-      `${report.join('; ')}. ${sheetsNote}${untouched}Фото и оформление сохранены.${opened.note}`,
+      `${report.join('; ')}. ${sheetsNote}${untouched}Фото и оформление сохранены.${opened.note}` +
+      `${moved ? MOVED_NOTE : ''}`,
   };
 }
 

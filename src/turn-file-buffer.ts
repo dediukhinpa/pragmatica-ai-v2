@@ -122,6 +122,8 @@ function emit(event: string, fields?: Record<string, string | number>): void {
 
 /** Последний отправленный файл треда (содержимое в памяти). */
 export interface LastTurnFile {
+  /** После отправки сотрудник прислал файл с тем же именем. */
+  outdated?: boolean;
   name: string;
   mimeType: string;
   content: Uint8Array;
@@ -168,6 +170,15 @@ function rememberSentFile(threadId: string, file: Omit<LastTurnFile, 'sentAt'>):
   }
 }
 
+/**
+ * Сотрудник прислал файл с тем же именем: отправленный раньше больше не подменяет присланный.
+ */
+export function noteUploadedName(threadId: string, name: string): void {
+  const entry = lastFiles.get(threadId);
+  const bare = (value: string): string => value.replace(/\.xlsx?$/iu, '').toLowerCase();
+  if (entry !== undefined && bare(entry.file.name) === bare(name)) entry.file.outdated = true;
+}
+
 /** Последний ОТПРАВЛЕННЫЙ файл треда из кэша в памяти; просроченный не отдаётся. */
 export function lastTurnFileOf(chatThreadId: string): LastTurnFile | undefined {
   const entry = lastFiles.get(chatThreadId);
@@ -207,6 +218,10 @@ export interface TurnFileStore {
   readonly afterClose: Array<() => void>;
   /** Отложенные файлы, не дошедшие до сотрудника (ключи как в `pending`); после flush. */
   readonly undelivered: Set<string>;
+  /** Реплика сотрудника этого хода (только память): по ней охраны прайса сверяют вызов. */
+  said?: string | undefined;
+  /** Узкий ход: первый запрос к модели обязан вызвать инструмент. */
+  requireTool?: boolean | undefined;
 }
 
 /** Создать пустое хранилище хода. */

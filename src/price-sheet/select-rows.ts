@@ -65,9 +65,16 @@ export type RowPlan =
     emptyColumns: ColumnRef[];
     notes: string[];
   }
-  | { status: 'need_choice'; choices: RowChoice[]; problem: string }
+  | {
+    status: 'need_choice';
+    choices: RowChoice[];
+    problem: string;
+    /** Названия из items, которых в файле нет: вариантами они не становятся. */
+    absent: readonly string[];
+  }
   | { status: 'need_column'; columns: ColumnRef[]; problem: string }
-  | { status: 'refused' | 'no_rows'; problem: string };
+  /** `absent` - отказ из-за названий, которых в файле нет. */
+  | { status: 'refused' | 'no_rows'; problem: string; absent?: boolean };
 
 export interface ColumnRef {
   sheet: string;
@@ -166,7 +173,7 @@ const UNIT_WORD =
 /** Число без единицы в столбце веса: килограммы или граммы, неизвестно. */
 const PLAIN_NUMBER = /^\d+(?:[.,]\d+)?$/;
 const WEIGHT_TOKEN =
-  /(?<![\d.,])(\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?)\s*(кг|гр|г|мл|л)(?!\p{L})/giu;
+  /(?<![\d.,])(\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?)\s*(кг|грамм(?:а|ов)?|гр|г|мл|л)(?!\p{L})/giu;
 
 const text = (value: string | number | null | undefined): string =>
   value === null || value === undefined ? '' : String(value).trim();
@@ -530,7 +537,7 @@ const choice = (label: string, match: string, hits: readonly Hit[]): RowChoice =
 /** Итог одного условия: строки или вопрос. */
 type Selected =
   | { hits: Hit[]; options: RowChoice[]; note?: string | undefined; headers?: Hit[] }
-  | { ask: RowChoice[]; problem: string }
+  | { ask: RowChoice[]; problem: string; absent?: readonly string[] }
   | { refuse: string };
 
 const hitsOf = (views: readonly SheetView[], pick: (view: SheetView) => Position[]): Hit[] =>
@@ -698,6 +705,7 @@ function byText(
 function byItems(request: DeleteRequest, views: readonly SheetView[]): Selected {
   const found: Hit[] = [];
   const ask: RowChoice[] = [];
+  const absent: string[] = [];
   let similar = false;
   for (const item of request.items ?? []) {
     // Точное название на любом листе главнее производного слова на другом
@@ -711,21 +719,30 @@ function byItems(request: DeleteRequest, views: readonly SheetView[]): Selected 
       found.push(...hits);
       continue;
     }
-    similar ||= derived && hits.length > 0;
+    if (hits.length === 0) {
+      absent.push(item);
+      continue;
+    }
+    similar ||= derived;
     const column = derived ? all.find((one) => one.column !== undefined)?.column : undefined;
     const label = column === undefined ? item : `«${item}» есть только в столбце «${column}»`;
-    ask.push(choice(label, hits.length === 0 ? '' : 'all', hits));
+    ask.push(choice(label, 'all', hits));
   }
-  if (ask.length === 0) return { hits: unite(found), options: [] };
-  const missing = ask.filter(({ count }) => count === 0).map(({ label }) => `«${label}»`);
-  const problem = [
-    ...(missing.length === 0 ? [] : [`таких строк нет: ${missing.join(', ')}`]),
-    ...(ask.length > missing.length
-      ? [similar ? 'есть только похожие слова или несколько строк' : 'названию отвечает ' +
-        'больше одной строки']
-      : []),
-  ].join('; ');
-  return { ask, problem };
+  if (ask.length === 0 && absent.length === 0) return { hits: unite(found), options: [] };
+  const problem = ask.length === 0 ? '' : similar
+    ? 'есть только похожие слова или несколько строк' : 'названию отвечает больше одной строки';
+  return { ask, problem, absent };
+}
+
+/** Отсутствующих названий в одном отказе: остальные - числом. */
+const MAX_ABSENT_NAMES = 10;
+
+/** Выдуманные моделью названия не должны дойти до сотрудника как позиции файла. */
+function absentProblem(names: readonly string[]): string {
+  const listed = names.slice(0, MAX_ABSENT_NAMES).map((name) => `«${short(name)}»`).join(', ');
+  const more = names.length - MAX_ABSENT_NAMES;
+  return `таких названий в файле нет: ${listed}${more > 0 ? ` и ещё ${more}` : ''}; ` +
+    'не показывай их сотруднику как позиции файла';
 }
 
 /** Номера Excel и номера из столбца «№»: если указывают на разное, выбирает сотрудник. */
@@ -1118,6 +1135,10 @@ function sideBySide(view: SheetView, removed: readonly number[]): boolean {
   return false;
 }
 
+/** Лист с двумя таблицами рядом. */
+const twinSheet = (views: readonly SheetView[]): string | undefined =>
+  views.find((view) => sideBySide(view, view.positions.map(({ row }) => row)))?.sheet;
+
 const twinProblem = (sheet: string): string =>
   `на листе «${sheet}» две таблицы рядом: удаление строки задело бы обе`;
 
@@ -1328,6 +1349,37 @@ function removalNotes(view: SheetView, removed: ReadonlySet<number>): string[] {
   return notes;
 }
 
+/** Строки, отобранные условием без правки книги: тот же отбор, что у удаления. */
+export type RowPick =
+  | { status: 'ok'; rows: Array<{ sheet: string; row: number; name: string }> }
+  | { status: 'need_choice'; choices: RowChoice[]; problem: string }
+  | { status: 'no_rows' | 'refused'; problem: string };
+
+export function pickRows(
+  book: PriceWorkbook, request: DeleteRequest, removedBefore: ReadonlySet<number> = new Set(),
+): RowPick {
+  const views = book.sheets.map((sheet) => viewOf(book, sheet))
+    .filter((view) => view.positions.length > 0);
+  if (views.length === 0) return { status: 'refused', problem: 'в файле не найдено позиций' };
+  const selected = selectRows(request, views, removedBefore);
+  if ('refuse' in selected) return { status: 'refused', problem: selected.refuse };
+  if ('ask' in selected) {
+    const gone = selected.absent ?? [];
+    return gone.length > 0 || selected.ask.length === 0
+      ? { status: 'no_rows', problem: absentProblem(gone) }
+      : { status: 'need_choice', choices: selected.ask, problem: selected.problem };
+  }
+  if (selected.hits.length === 0) {
+    const what = request.weight ?? request.text ?? (request.items ?? request.rows ?? []).join(', ');
+    return { status: 'no_rows', problem: `таких строк нет: «${what}»` };
+  }
+  return {
+    status: 'ok',
+    rows: selected.hits.map(({ view, position: { row, name } }) =>
+      ({ sheet: view.sheet, row, name })),
+  };
+}
+
 /** Спланировать удаление и добавление: всё по номерам строк ДО правки. */
 export function planRows(
   book: PriceWorkbook,
@@ -1346,10 +1398,15 @@ export function planRows(
   const problems: string[] = [];
   const notes: string[] = [];
   const missing: string[] = [];
+  const absent: string[] = [];
   for (const request of deletes) {
     const selected = selectRows(request, views, removedBefore);
     if ('refuse' in selected) return { status: 'refused', problem: selected.refuse };
     if ('ask' in selected) {
+      const gone = selected.absent ?? [];
+      absent.push(...gone);
+      // «Оставь только»: неузнанное название могли просить оставить, вариантов тогда нет
+      if (selected.ask.length === 0 || (request.keep === true && gone.length > 0)) continue;
       asked.push(...selected.ask);
       problems.push(selected.problem);
       continue;
@@ -1364,10 +1421,18 @@ export function planRows(
     if (selected.note !== undefined) notes.push(selected.note);
     (request.keep === true ? keepHits : removeHits).push(...selected.hits);
   }
-  const absent = `таких строк нет: ${missing.join(', ')}`;
-  if (missing.length > 0) {
-    if (asked.length === 0) return { status: 'no_rows', problem: absent };
-    problems.push(absent);
+  const lacking = [
+    ...(missing.length > 0 ? [`таких строк нет: ${missing.join(', ')}`] : []),
+    ...(absent.length > 0 ? [absentProblem(absent)] : []),
+  ].join('; ');
+  if (lacking !== '') {
+    // Во второй таблице рядом название «не находится»: честнее отказать по таблицам
+    const twin = absent.length > 0 && twinSheet(views);
+    if (twin) return { status: 'refused', problem: twinProblem(twin) };
+    if (asked.length === 0) {
+      return { status: 'no_rows', problem: lacking, absent: absent.length > 0 };
+    }
+    problems.push(lacking);
   }
   // «Оставь только»: лишними считаются строки только тех листов, где что-то нашлось
   const kept = views.filter((view) => keepHits.some((hit) => hit.view === view));
@@ -1427,11 +1492,10 @@ export function planRows(
   }
   if (asked.length > 0) {
     // В двух таблицах рядом позиция «не находится» из-за второй таблицы: честнее отказать сразу
-    const twin = deletes.length > 0 &&
-      views.find((view) => sideBySide(view, view.positions.map(({ row }) => row)));
-    if (twin) return { status: 'refused', problem: twinProblem(twin.sheet) };
+    const twin = deletes.length > 0 && twinSheet(views);
+    if (twin) return { status: 'refused', problem: twinProblem(twin) };
     const unique = [...new Map(asked.map((item) => [stableHash(item), item])).values()];
-    return { status: 'need_choice', choices: unique, problem: problems.join('; ') };
+    return { status: 'need_choice', choices: unique, problem: problems.join('; '), absent };
   }
 
   const sheets: SheetPlan[] = [];

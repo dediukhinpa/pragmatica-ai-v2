@@ -117,9 +117,9 @@ describe('названия, слова и номера строк', () => {
   test('items: две строки или ни одной - вопрос, ничего не удалено', async () => {
     const out = await update(del({ items: ['вишневый', 'Халва'] }));
     expect(out.status).toBe('need_choice');
-    expect(out.choices.map(({ label, count }) => [label, count])).toEqual([
-      ['вишневый', 2], ['Халва', 0],
-    ]);
+    // Названия, которых нет в файле, вариантом не становятся (бой 28.12)
+    expect(out.choices.map(({ label, count }) => [label, count])).toEqual([['вишневый', 2]]);
+    expect(out.message).toContain('таких названий в файле нет: «Халва»');
     expect(sent).toHaveLength(0);
     const all = await update(del({ items: ['вишневый'], match: 'all' }));
     expect(all.rows?.removedCount).toBe(2);
@@ -301,7 +301,7 @@ describe('порядок правок и повторы', () => {
       const again = await run({ path: 'last', ...del({ weight: '1 кг', match: 'all' }) });
       expect(again).toMatchObject({ status: 'no_rows', delivered: false });
       const gone = await run({ path: 'last', ...del({ items: [NAMES[0]] }) });
-      expect(gone).toMatchObject({ status: 'need_choice', delivered: false });
+      expect(gone).toMatchObject({ status: 'no_rows', delivered: false, choices: [] });
       const head = await run({ path: 'last', header: { title: 'ПРАЙС' } });
       expect(head.status).toBe('sent');
     });
@@ -437,7 +437,7 @@ describe('ревью 1: чего нельзя удалить молча', () => 
     expect(other).toMatchObject({ status: 'need_choice', delivered: false });
     expect(other.choices[0]?.label).toContain('Полка');
     const price = await update(del({ items: ['1500'] }), coded('Срок хранения'));
-    expect(price.choices[0]?.count).toBe(0);
+    expect(price).toMatchObject({ status: 'no_rows', choices: [] });
   });
 
   const weighted = (title: string) => book({

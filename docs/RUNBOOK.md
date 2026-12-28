@@ -2516,6 +2516,7 @@ measure() {
     -v "$SRC/src/assembly/model-cancel-quiet.ts:/app/project/src/assembly/model-cancel-quiet.ts:ro" \
     -v "$SRC/src/assembly/model-failure-salvage.ts:/app/project/src/assembly/model-failure-salvage.ts:ro" \
     -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro" \
+    -v "$SRC/src/assembly/model-tool-choice.ts:/app/project/src/assembly/model-tool-choice.ts:ro" \
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/pdf-layout-client.ts:/app/project/src/assembly/pdf-layout-client.ts:ro" \
     -v "$SRC/src/assembly/pdf-page-subset.ts:/app/project/src/assembly/pdf-page-subset.ts:ro" \
@@ -2524,6 +2525,9 @@ measure() {
     -v "$SRC/src/price-sheet-tool.ts:/app/project/src/price-sheet-tool.ts:ro" \
     -v "$SRC/src/employee-reason.ts:/app/project/src/employee-reason.ts:ro" \
     -v "$SRC/src/price-turn-recap.ts:/app/project/src/price-turn-recap.ts:ro" \
+    -v "$SRC/src/price-reply-words.ts:/app/project/src/price-reply-words.ts:ro" \
+    -v "$SRC/src/price-sheet-mode.ts:/app/project/src/price-sheet-mode.ts:ro" \
+    -v "$SRC/src/price-sheet-guards.ts:/app/project/src/price-sheet-guards.ts:ro" \
     -v "$SRC/src/price-sheet-question.ts:/app/project/src/price-sheet-question.ts:ro" \
     -v "$SRC/src/turn-file-buffer.ts:/app/project/src/turn-file-buffer.ts:ro" \
     -v "$SRC/src/create-file-price-guard.ts:/app/project/src/create-file-price-guard.ts:ro" \
@@ -3152,6 +3156,7 @@ measure() {
     -v "$SRC/src/assembly/model-cancel-quiet.ts:/app/project/src/assembly/model-cancel-quiet.ts:ro" \
     -v "$SRC/src/assembly/model-failure-salvage.ts:/app/project/src/assembly/model-failure-salvage.ts:ro" \
     -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro" \
+    -v "$SRC/src/assembly/model-tool-choice.ts:/app/project/src/assembly/model-tool-choice.ts:ro" \
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/pdf-layout-client.ts:/app/project/src/assembly/pdf-layout-client.ts:ro" \
     -v "$SRC/src/assembly/pdf-page-subset.ts:/app/project/src/assembly/pdf-page-subset.ts:ro" \
@@ -3160,6 +3165,9 @@ measure() {
     -v "$SRC/src/price-sheet-tool.ts:/app/project/src/price-sheet-tool.ts:ro" \
     -v "$SRC/src/employee-reason.ts:/app/project/src/employee-reason.ts:ro" \
     -v "$SRC/src/price-turn-recap.ts:/app/project/src/price-turn-recap.ts:ro" \
+    -v "$SRC/src/price-reply-words.ts:/app/project/src/price-reply-words.ts:ro" \
+    -v "$SRC/src/price-sheet-mode.ts:/app/project/src/price-sheet-mode.ts:ro" \
+    -v "$SRC/src/price-sheet-guards.ts:/app/project/src/price-sheet-guards.ts:ro" \
     -v "$SRC/src/price-sheet-question.ts:/app/project/src/price-sheet-question.ts:ro" \
     -v "$SRC/src/turn-file-buffer.ts:/app/project/src/turn-file-buffer.ts:ro" \
     -v "$SRC/src/create-file-price-guard.ts:/app/project/src/create-file-price-guard.ts:ro" \
@@ -3701,6 +3709,7 @@ MOUNTS=(
   -v "$SRC/src/assembly/model-cancel-quiet.ts:/app/project/src/assembly/model-cancel-quiet.ts:ro"
   -v "$SRC/src/assembly/model-failure-salvage.ts:/app/project/src/assembly/model-failure-salvage.ts:ro"
   -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro"
+  -v "$SRC/src/assembly/model-tool-choice.ts:/app/project/src/assembly/model-tool-choice.ts:ro" \
   -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro"
   -v "$SRC/src/assembly/pdf-layout-client.ts:/app/project/src/assembly/pdf-layout-client.ts:ro"
   -v "$SRC/src/assembly/pdf-page-subset.ts:/app/project/src/assembly/pdf-page-subset.ts:ro"
@@ -3708,6 +3717,9 @@ MOUNTS=(
   -v "$SRC/src/assembly/price-file-copy.ts:/app/project/src/assembly/price-file-copy.ts:ro"
   -v "$SRC/src/price-sheet-tool.ts:/app/project/src/price-sheet-tool.ts:ro"
   -v "$SRC/src/price-turn-recap.ts:/app/project/src/price-turn-recap.ts:ro"
+  -v "$SRC/src/price-reply-words.ts:/app/project/src/price-reply-words.ts:ro"
+  -v "$SRC/src/price-sheet-mode.ts:/app/project/src/price-sheet-mode.ts:ro"
+  -v "$SRC/src/price-sheet-guards.ts:/app/project/src/price-sheet-guards.ts:ro"
   -v "$SRC/src/employee-reason.ts:/app/project/src/employee-reason.ts:ro"
   -v "$SRC/src/price-sheet-question.ts:/app/project/src/price-sheet-question.ts:ro"
   -v "$SRC/src/turn-file-buffer.ts:/app/project/src/turn-file-buffer.ts:ro"
