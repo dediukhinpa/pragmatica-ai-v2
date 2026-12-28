@@ -33,8 +33,8 @@ import {
 import { withEmployeeReason } from './employee-reason';
 import {
   confirmQuestion, employeeSaid, noteEmployeeSaid, repeatedAction, restNote,
-  roundKey, saidChoice, saidDelete, saidNumber, saidSection, saysWholeColumn, unclearFill,
-  unsaidColumns,
+  roundKey, saidChoice, saidDelete, saidNumber, sameWord, saidSection, saysWholeColumn,
+  unclearFill, unsaidColumns, wordsOf,
 } from './price-sheet-guards';
 import { previousActions } from './price-turn-recap';
 import { turnAttachments } from './turn-captions';
@@ -1176,14 +1176,24 @@ const blockedMessage = (stored: unknown): string =>
     : `${UNASKED_REMOVAL} В той же просьбе были расчёт, шапка или добавление: предложи ` +
       'сотруднику выполнить это без удаления.';
 
-/** Подписи столбцов: нижняя строка шапки каждого (выше бывают реквизиты поставщика). */
-function columnTitles(book: PriceWorkbook): string[] {
-  return book.sheets.flatMap((sheet) => {
-    const { grid } = viewOf(book, sheet);
-    return Array.from(
-      { length: grid.lastColumn },
-      (_, index) => titlesOf(grid, index + 1).at(-1)?.text ?? '');
-  });
+/**
+ * Слова подписей столбцов, объясняющие реплику: нижняя строка шапки каждого (выше бывают
+ * реквизиты). Слово, которое есть и в названиях позиций или разделов («МАРМЕЛАД»), объясняет
+ * реплику только в обороте «столбец <подпись>»: иначе «на мармелад» меняло бы весь прайс.
+ */
+function columnTitles(book: PriceWorkbook, said: string): string[] {
+  const views = book.sheets.map((sheet) => viewOf(book, sheet));
+  const names = wordsOf(views.flatMap((view) => [
+    ...view.positions.flatMap((item) => [item.name, ...item.sections]),
+    ...view.sectionRows.map((row) => row.text),
+  ]));
+  const heard = normalize(said);
+  return views.flatMap(({ grid }) => Array.from({ length: grid.lastColumn }, (_, index) => {
+    const words = wordsOf([titlesOf(grid, index + 1).at(-1)?.text]);
+    const column = new RegExp(`(?:столб|колон)\\p{L}* ${words.join(' ')}(?!\\p{L})`, 'u');
+    return words.length > 0 && column.test(heard)
+      ? words : words.filter((word) => !names.some((name) => sameWord(word, name)));
+  }).flat());
 }
 
 const MAX_QUOTED_CHARS = 200;
@@ -1441,7 +1451,7 @@ async function updateSheet(
       addRows: [...(earlier?.edits.addRows ?? []), ...call.addRows],
       fills: [...(earlier?.edits.fills ?? []), ...call.fills],
       header: call.header ?? earlier?.edits.header,
-    }, said, columnTitles(book));
+    }, said, columnTitles(book, said));
     const parts = mixedParts(
       book, expandAll(book, [...(earlier?.edits.fills ?? []), ...call.fills]));
     if (parts.length > 0 && !saysWholeColumn(said, parts)) {

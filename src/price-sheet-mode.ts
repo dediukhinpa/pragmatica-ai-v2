@@ -51,6 +51,7 @@ export const SHEET_MODE_PROMPT = `Ты - агент «Актуализация �
 - Какой файл: в реплике есть вложение - его path. Вложения нет - path:"last", это последний
   отправленный файл со всеми прошлыми правками. Исходный бери, только если об этом просят.
 - «Вышли файл» - resendLastPriceFile. Прайс из текста сообщения - createPriceTable.
+- Числа и варианты из прошлых сообщений устарели: по ним не отвечай, вызывай инструмент.
 
 Ответы инструмента
 - need_choice: задай сотруднику вопрос из поля question и закончи ход. Его ответ передай вызовом
@@ -191,6 +192,30 @@ export interface SheetModeDeps {
   log(event: string, fields?: Record<string, string>): void;
 }
 
+/** «Спасибо», «нет, не надо», «ок»: просьбы в реплике нет, вызывать нечего. */
+const THANKS = /спасибо|благодар/u;
+const REFUSAL = /^(?:нет|не надо|не нужно|отмена|отбой)(?!\p{L})/u;
+const ACK_ONLY = /^(?:(?:ок|окей|хорошо|ладно|понял|поняла|понятно|отлично|ага|угу)(?: |$))+$/u;
+
+/**
+ * Обязан ли узкий ход вызвать инструмент: есть файл с просьбой, ответ на вопрос о строках или
+ * слово о правке листа. Короткие ответы без просьбы и отказ - нет.
+ */
+function mustCall(input: string, reply: string | undefined): boolean {
+  const { files, text } = turnAttachments(input);
+  if (reply === 'cancel') return false;
+  if (reply === 'answer') return true;
+  const said = normalize(text);
+  const asks = SHEET_WORD.test(text.replaceAll('ё', 'е'));
+  if (REFUSAL.test(said) || ACK_ONLY.test(said) || (THANKS.test(said) && !asks)) return false;
+  return reply === 'unclear' || files.length > 0 || asks;
+}
+
+const toolRequired = new WeakSet<AgentRunSpec>();
+
+/** Выбран ли этот spec с обязательным вызовом инструмента. */
+export const requiresToolCall = (spec: AgentRunSpec): boolean => toolRequired.has(spec);
+
 /** spec узкого хода: id и модель прежние. */
 function narrowSpec(spec: AgentRunSpec, input: string): AgentRunSpec {
   const xls = turnAttachments(input).files.some((name) => /\.xls$/iu.test(name));
@@ -204,19 +229,22 @@ function narrowSpec(spec: AgentRunSpec, input: string): AgentRunSpec {
 
 async function decide(
   { state, clock }: SheetModeDeps, threadId: string, input: string, said: string,
-): Promise<Route> {
+): Promise<Route & { call?: boolean }> {
   const now = clock.now();
   const known = await readState(state, PRICE_SHEET_MODE_NAMESPACE, threadId, recordSchema);
   const record = known !== null && Date.parse(known.expiresAt) > now.getTime() ? known : null;
-  if (record?.said === said && !record.closed) return { mode: record.mode, reason: 'repeat' };
   const question = await loadQuestion(state, threadId, now);
+  const call = mustCall(input, question?.reply?.kind);
+  if (record?.said === said && !record.closed) {
+    return { mode: record.mode, reason: 'repeat', call };
+  }
   // Голое согласие после других реплик: неизвестно, на что оно
   if (question?.reply?.late === true) return { mode: 'wide', reason: 'late_consent' };
   const reply = question?.reply?.kind;
   // После широкого хода открытый вопрос берётся только с однозначным ответом на него
   const open = question !== null && reply !== 'cancel' && reply !== 'other' &&
     (record?.mode !== 'wide' || reply === 'answer');
-  return routeOf({
+  const route = routeOf({
     input,
     question: open,
     prior: record === null
@@ -224,6 +252,7 @@ async function decide(
       : { narrow: record.mode === 'narrow' && !record.closed, waiting: record.waiting },
     lastFile: lastTurnFileOf(threadId) !== undefined,
   });
+  return { ...route, call };
 }
 
 /** Выбор spec на ход сотрудника агенту прайсов; сбой хранилища - прежний режим. */
@@ -233,7 +262,7 @@ export function createSheetModeChooser(deps: SheetModeDeps): SheetModeChooser {
     const plain: SheetModeChoice = { spec, done: async () => undefined };
     try {
       const said = stableHash(input).slice(0, PRINT_CHARS);
-      const { mode, reason } = await decide(deps, threadId, input, said);
+      const { mode, reason, call } = await decide(deps, threadId, input, said);
       const record: ModeRecord = {
         said,
         mode,
@@ -247,8 +276,10 @@ export function createSheetModeChooser(deps: SheetModeDeps): SheetModeChooser {
       await save(record);
       log(PRICE_SHEET_MODE_EVENT, { mode, reason });
       if (mode === 'wide') return plain;
+      const chosen = narrowSpec(spec, input);
+      if (call === true) toolRequired.add(chosen);
       return {
-        spec: narrowSpec(spec, input),
+        spec: chosen,
         done: async (output) => {
           await save({
             ...record,

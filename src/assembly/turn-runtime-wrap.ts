@@ -9,7 +9,7 @@ import type {
 } from '@business-ai/core';
 import { scrubPriceWords } from '../price-reply-words';
 import { noteEmployeeSaid } from '../price-sheet-guards';
-import type { SheetModeChooser } from '../price-sheet-mode';
+import { requiresToolCall, type SheetModeChooser } from '../price-sheet-mode';
 import { dropForeignParagraphs } from '../reply-language';
 import { cleanReasoning } from '../reply-internal-codes';
 import { cleanFalseClaims } from '../reply-false-claims';
@@ -125,14 +125,22 @@ function separatesSteps(spec: AgentRunSpec, options: AgentRunOptions | undefined
   return current.allAgents === true || spec.id === current.pricesAgentId;
 }
 
+/** Событие журнала: обязательный вызов нужен, а хранилища хода нет. */
+export const TOOL_CHOICE_NO_STORE_EVENT = 'price_sheet_tool_choice_no_store';
+
 /** Реплика сотрудника агенту прайсов - в хранилище хода: по ней сверяются вызовы правки. */
 function noteSaid(
   spec: AgentRunSpec, threadId: string, input: string, options: AgentRunOptions | undefined,
 ): void {
   if (spec.id !== current.pricesAgentId || !isEmployeeTurn(options)) return;
   const store = currentTurnFiles();
-  if (store === undefined || store.closed) return;
+  if (store === undefined || store.closed) {
+    // Без хранилища хода признак до шлюза не донести: вызов остаётся на усмотрение модели
+    if (requiresToolCall(spec)) emit(TOOL_CHOICE_NO_STORE_EVENT);
+    return;
+  }
   store.said = input;
+  store.requireTool = requiresToolCall(spec);
   noteEmployeeSaid(threadId, input);
 }
 

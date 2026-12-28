@@ -220,6 +220,8 @@ export interface TurnFileStore {
   readonly undelivered: Set<string>;
   /** Реплика сотрудника этого хода (только память): по ней охраны прайса сверяют вызов. */
   said?: string | undefined;
+  /** Узкий ход: первый запрос к модели обязан вызвать инструмент. */
+  requireTool?: boolean | undefined;
 }
 
 /** Создать пустое хранилище хода. */

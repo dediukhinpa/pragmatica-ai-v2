@@ -173,7 +173,7 @@ const UNIT_WORD =
 /** Число без единицы в столбце веса: килограммы или граммы, неизвестно. */
 const PLAIN_NUMBER = /^\d+(?:[.,]\d+)?$/;
 const WEIGHT_TOKEN =
-  /(?<![\d.,])(\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?)\s*(кг|гр|г|мл|л)(?!\p{L})/giu;
+  /(?<![\d.,])(\d{1,3}(?:[ \u00a0]\d{3})+|\d+(?:[.,]\d+)?)\s*(кг|грамм(?:а|ов)?|гр|г|мл|л)(?!\p{L})/giu;
 
 const text = (value: string | number | null | undefined): string =>
   value === null || value === undefined ? '' : String(value).trim();

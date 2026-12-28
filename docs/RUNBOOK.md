@@ -2516,6 +2516,7 @@ measure() {
     -v "$SRC/src/assembly/model-cancel-quiet.ts:/app/project/src/assembly/model-cancel-quiet.ts:ro" \
     -v "$SRC/src/assembly/model-failure-salvage.ts:/app/project/src/assembly/model-failure-salvage.ts:ro" \
     -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro" \
+    -v "$SRC/src/assembly/model-tool-choice.ts:/app/project/src/assembly/model-tool-choice.ts:ro" \
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/pdf-layout-client.ts:/app/project/src/assembly/pdf-layout-client.ts:ro" \
     -v "$SRC/src/assembly/pdf-page-subset.ts:/app/project/src/assembly/pdf-page-subset.ts:ro" \
@@ -3155,6 +3156,7 @@ measure() {
     -v "$SRC/src/assembly/model-cancel-quiet.ts:/app/project/src/assembly/model-cancel-quiet.ts:ro" \
     -v "$SRC/src/assembly/model-failure-salvage.ts:/app/project/src/assembly/model-failure-salvage.ts:ro" \
     -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro" \
+    -v "$SRC/src/assembly/model-tool-choice.ts:/app/project/src/assembly/model-tool-choice.ts:ro" \
     -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro" \
     -v "$SRC/src/assembly/pdf-layout-client.ts:/app/project/src/assembly/pdf-layout-client.ts:ro" \
     -v "$SRC/src/assembly/pdf-page-subset.ts:/app/project/src/assembly/pdf-page-subset.ts:ro" \
@@ -3707,6 +3709,7 @@ MOUNTS=(
   -v "$SRC/src/assembly/model-cancel-quiet.ts:/app/project/src/assembly/model-cancel-quiet.ts:ro"
   -v "$SRC/src/assembly/model-failure-salvage.ts:/app/project/src/assembly/model-failure-salvage.ts:ro"
   -v "$SRC/src/assembly/model-format-retry.ts:/app/project/src/assembly/model-format-retry.ts:ro"
+  -v "$SRC/src/assembly/model-tool-choice.ts:/app/project/src/assembly/model-tool-choice.ts:ro" \
   -v "$SRC/src/assembly/model-stream-diag.ts:/app/project/src/assembly/model-stream-diag.ts:ro"
   -v "$SRC/src/assembly/pdf-layout-client.ts:/app/project/src/assembly/pdf-layout-client.ts:ro"
   -v "$SRC/src/assembly/pdf-page-subset.ts:/app/project/src/assembly/pdf-page-subset.ts:ro"

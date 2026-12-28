@@ -124,14 +124,16 @@ const VARIANT_WORD = whole(
 const PRICE_WORD = whole(
   '(?:подним|подня|повыс|сниз|сниж|увелич|уменьш|накин|прибав|наценк|скидк|сделай|сделать|' +
   'пересчита|посчита|рассчита|считай|умнож|раздели|подели|округл|заполни|измени|поменя|' +
-  'постав|впиши|запиши|цен|стоимост|столб|колонк|процент|руб|копе|десят|сот|цел|тысяч|' +
-  'опт|розн|ставк|ассортимент)\\p{L}*|добав\\p{L}{0,3}|кажд\\p{L}{0,3}|наш\\p{L}{0,2}|' +
+  'впиши|запиши|цен|стоимост|столб|колонк|процент|копе|десят|тысяч|' +
+  'опт|розн|ставк|ассортимент)\\p{L}*|постав(?:ь|ьте|ить)?|сот(?:ен|ни|ых|ые)|' +
+  'цел(?:ых|ого|иком)|руб(?:ль|ля|лей|лю|ли|лям|лях)?|добав\\p{L}{0,3}|кажд\\p{L}{0,3}|' +
+  'наш\\p{L}{0,2}|' +
   'нов(?:ый|ую|ая|ое|ом|ой)|весь|всем|всему|всех|всей|вся|всю|да|а|на|до|от|к|у|за|для|при|' +
   'если|случае|вверх|вниз|кратно|плюс|минус|раз|раза|будет|равна|равно|выше|ниже|дороже|' +
   'дешевле|лучше|одной|можешь|можно|нужно|надо|ндс|ррц|р|%|' +
   // «Такую же», «повтори»: сотрудник просит прежнее действие
   'так|же|такую|такой|такое|такая|такие|ту|то|тот|той|как|повтор\\p{L}{0,3}|раз|снова|опять|' +
-  'стольк\\p{L}{0,2}|аналогичн\\p{L}{0,3}|друг\\p{L}{0,3}',
+  'стольк\\p{L}{0,2}|аналогичн\\p{L}{0,3}|другом|другой|другого|другую',
 );
 const ADD_WORD = whole(
   'добав\\p{L}{1,4}|цен[аыу]|за|после|перед|конец|конце|начало|начале',
@@ -159,7 +161,7 @@ export const wordsOf = (texts: ReadonlyArray<string | number | undefined>): stri
     .filter((word) => word !== '');
 
 /** То же слово в другой форме. */
-const sameWord = (word: string, asked: string): boolean =>
+export const sameWord = (word: string, asked: string): boolean =>
   word === asked || (asked.length >= MIN_CONDITION_WORD && !NEGATIONS.has(asked) &&
     likenessOf(word, asked) === 'exact');
 
@@ -205,7 +207,7 @@ function unexplained(
   const removes = deleteRows.length > 0 || steps.some((step) => /без|^-/iu.test(step));
   const text = lower(said)
     .replace(HARMLESS, ' ')
-    .replace(/\d+(?:[.,]\d+)?\s*(?:кг|гр?|мл|л)(?!\p{L})\.?/gu,
+    .replace(/\d+(?:[.,]\d+)?\s*(?:кг|грамм(?:а|ов)?|гр?|мл|л)(?!\p{L})\.?/gu,
       (found) => (grams.has(weightsOf(found)[0] ?? '') ? ' ' : found))
     .replace(/(?<![\p{L}\d])\d+(?:[.,]\d+)?/gu,
       (found) => (numbers.has(numberOf(found)) ? ' ' : found));
@@ -409,6 +411,23 @@ export function unsaidColumns(
     .map(({ column }) => column)))];
 }
 
+const COMPARISON =
+  /(?<!\p{L})(дешевле|дороже|выше|ниже|от|до)[\s,]+(\p{L}+|\d+(?:[.,]\d+)?)(\s*%)?/gu;
+const LARGE_NUMERAL = /^(?:сот|тысяч|полтыс)/u;
+
+/**
+ * «Дешевле ста», «от 100», «выше 200»: отбор по цене, которого расчёт всего столбца не делает.
+ * «На 10% выше» и «округли до 100» условием не являются.
+ */
+function hasPriceCondition(said: string, rounds: ReadonlySet<number>): boolean {
+  return [...said.matchAll(COMPARISON)].some(([, word = '', next = '', percent]) => {
+    const amount = numberOf(next);
+    if (percent !== undefined || (word === 'до' && rounds.has(amount))) return false;
+    return !Number.isNaN(amount) || next === 'чем' || LARGE_NUMERAL.test(next) ||
+      spokenNumbers(next).size > 0;
+  });
+}
+
 /**
  * Что в реплике о расчёте осталось непонятым: такой расчёт без вопроса не выполняется, ни весь
  * столбец, ни отобранные строки. Пусто - реплика понята целиком.
@@ -424,6 +443,12 @@ export function unclearFill(call: Call, reply: string, titles: readonly string[]
       .map((value) => `цена ${value}`);
     return [...named, ...prices];
   });
+  const rounds = new Set(
+    call.fills.flatMap(({ round }) => (round === undefined ? [] : [round.to])));
+  if (call.fills.some(({ only, byColumn }) => only === undefined && byColumn === undefined) &&
+    hasPriceCondition(said, rounds)) {
+    unsaid.push('условие по цене');
+  }
   const rows = new Set([...call.deleteRows, ...call.fills.map(({ only }) => only)]
     .flatMap((request) => request?.rows ?? []));
   const lines = [...rowNumbersOf(said)].filter((row) => !rows.has(row))

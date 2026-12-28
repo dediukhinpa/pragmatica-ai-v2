@@ -334,6 +334,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/assembly/model-failure-salvage.ts',
   'src/assembly/model-format-retry.ts',
   'src/assembly/model-stream-diag.ts',
+  'src/assembly/model-tool-choice.ts',
   'src/assembly/pdf-layout-client.ts',
   'src/assembly/pdf-page-subset.ts',
   'src/assembly/price-copy-tools.ts',
