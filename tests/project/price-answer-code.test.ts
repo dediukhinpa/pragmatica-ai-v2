@@ -198,7 +198,7 @@ describe('A2, A3: ответ выполняет код по условию из 
     await asked();
     const other = await put(catalogue(11), 'Другой.xlsx');
     await turn('все 13 позиций', async () => {
-      await expect(del(other, { match: 'all' })).rejects.toThrow('ровно одно из');
+      expect((await del(other, { match: 'all' })).status).toBe('refused');
       expect((await run({ path: other })).status).toBe('nothing_to_do');
     });
     expect(sent).toHaveLength(0);
@@ -217,6 +217,67 @@ function exactly13ButHeader(out: Out): void {
   expect(out).toMatchObject({ status: 'sent' });
   expect(out.rows?.removedCount).toBe(ALL);
 }
+
+describe('ревью 231-1: вызов по чужому файлу ответ не стирает', () => {
+  /** «Другой.xlsx» бот уже отправлял (он же path="last"), затем задан вопрос о «Прайс.xlsx». */
+  async function twoFiles(): Promise<{ file: string; other: string }> {
+    const other = await put(catalogue(11), 'Другой.xlsx');
+    await turn('добавь шапку', () => run({ path: other, header: { title: 'П' } }));
+    return { file: await asked(), other };
+  }
+
+  test.each(['last', 'путь'])('один match по чужому файлу (%s): отказ, затем 13', async (kind) => {
+    const { file, other } = await twoFiles();
+    const before = sent.length;
+    const last = await turn('все 13 позиций', async () => {
+      const out = await del(kind === 'last' ? 'last' : other, { match: 'all' });
+      expect(out).toMatchObject({ status: 'refused', delivered: false });
+      expect(out.message).toContain('о другом файле («прайс»)');
+      expect(out.message).toContain('с его path');
+      return del(file, { match: 'all' });
+    });
+    expect(sent).toHaveLength(before + 1);
+    exactly13(last);
+  });
+
+  test('отказ по чужому файлу вопрос не снимает и на следующем ходу', async () => {
+    const { file, other } = await twoFiles();
+    await turn('все 13', () => del(other, { match: 'all' }));
+    expect((await record())?.reply?.kind).toBe('answer');
+    exactly13(await turn('повтори', () => del(file, { match: 'all' })));
+  });
+
+  test.each([
+    ['шапка', { header: { title: 'П' } }, 'sent'],
+    ['своё условие с вопросом', { deleteRows: [WEIGHT] }, 'need_choice'],
+  ])('%s другому файлу в ходе ответа, затем удаление', async (_name, value, status) => {
+    const { file, other } = await twoFiles();
+    const last = await turn('все 13', async () => {
+      expect((await run({ path: other, ...value })).status).toBe(status as 'sent');
+      return run({ path: file });
+    });
+    exactly13(last);
+  });
+
+  test('после отказа чужой файл запрет не снимает', async () => {
+    const { file, other } = await twoFiles();
+    await turn('нет', async () => {
+      await run({ path: other, header: { title: 'П' } });
+      expect((await del(file, { match: 'all' })).status).toBe('refused');
+    });
+  });
+});
+
+describe('ревью 231-1: «да» на изменённом файле', () => {
+  test('числа вариантов другие: новый вопрос, не удаление', async () => {
+    await asked();
+    const changed = await put(catalogue(11));
+    const out = await turn('да', () => del(changed, { match: 'all' }));
+    expect(out).toMatchObject({ status: 'need_choice', delivered: false });
+    expect(out.choices.map(({ count }) => count)).toEqual([11, 1, 12]);
+    expect(sent).toHaveLength(0);
+  });
+});
 
 describe('A4: неясный ответ, в вызове один match', () => {
   test.each([['название', 12], ['all', ALL], ['Вес, кг', 1]] as const)(
@@ -407,8 +468,8 @@ describe('C: справка следующей реплики', () => {
     return tool as unknown as typeof updatePriceSheet;
   };
 
-  async function replied(text: string): Promise<string> {
-    const file = await put();
+  async function replied(text: string, path?: string): Promise<string> {
+    const file = path ?? (await put());
     await turn('удали 1 кг', () => wrapped().execute(
       updatePriceSheet.inputSchema.parse({ path: file, deleteRows: [WEIGHT] }), deps, context()));
     turnNumber += 1;
@@ -430,9 +491,26 @@ describe('C: справка следующей реплики', () => {
   test('unclear: варианты с числом и match', async () => {
     const out = await replied('да');
     expect(out).toContain('по названию - 12 (match "название")');
-    expect(out).toContain('по столбцу - 1 (match "вес кг")');
+    expect(out).toContain('по столбцу - 1 (match "вес")');
     expect(out).toContain('все - 13 (match "all")');
     expect(out).toContain('deleteRows:[{"match":"..."}]');
+  });
+
+  test.each(['да', 'все 13'])('«%s»: длинный заголовок столбца, блок не длиннее предела',
+    async (text) => {
+      const title = `Вес, кг (${'по данным технолога и склада '.repeat(20)})`;
+      const rows: Value[][] = [['Наименование', title, 'Цена']];
+      for (let i = 0; i < 12; i += 1) rows.push([`Мармелад ${i + 100} 1 кг`, '3 кг', 10 + i]);
+      rows.push(['Набор большой', '1 кг', 50], ['Зефир', '2 кг', 60]);
+      const out = await replied(text, await put(book({ rows })));
+      expect(out).toContain('названия не перечисляй');
+      expect(out.length).toBeLessThanOrEqual(PRICE_RECAP_MAX_CHARS);
+    });
+
+  test('«да», вариант по столбцу из справки выполняется', async () => {
+    const file = await asked();
+    const out = await turn('да', () => del(file, { match: 'вес' }));
+    expect(out.rows?.removedCount).toBe(1);
   });
 
   test.each(['нет', 'добавь позицию Нуга', 'все 13?'])('«%s»: ничего нового', async (text) => {

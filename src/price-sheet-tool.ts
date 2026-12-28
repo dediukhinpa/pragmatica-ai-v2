@@ -24,7 +24,7 @@ import {
 } from './price-sheet/select-rows';
 import { PriceWorkbook } from './price-sheet/workbook';
 import {
-  applyReply, carriesCondition, closeQuestion, dropRowQuestion, needsHint, openQuestion,
+  applyReply, bareMatch, carriesCondition, closeQuestion, dropRowQuestion, needsHint, openQuestion,
   questionOf, saveQuestion, type OpenQuestion,
 } from './price-sheet-question';
 import { withEmployeeReason } from './employee-reason';
@@ -647,14 +647,21 @@ const NOT_ANSWERED =
 const ABSENT_PENDING =
   'Файл не отправлен, строки не менялись: названных строк в файле не нашлось, другие не ' +
   'подбирай. Спроси сотрудника и закончи ход.';
+/**
+ * Один match по чужому файлу: вопрос и ответ остаются для своего файла, поэтому отказ называет
+ * его, а не требует поля, которых модель не помнит (ревью 231-1).
+ */
+const otherFile = (name: string): string =>
+  `Файл не отправлен, строки не менялись: вопрос был о другом файле («${name}»). Повтори вызов ` +
+  'с его path.';
 const ANSWERED_HINT =
   'Файл не отправлен, строки не менялись: сотрудник уже ответил на этот вопрос. Передай match ' +
   '(для добавления - section) по его последней реплике; если по ней выбрать нельзя, задай ' +
   'сотруднику вопрос.';
 
 /**
- * Вопрос прошлого хода для этого файла. Ответ на вопрос о другом файле снимает его; отвеченный
- * вопрос запоминается на ход, чтобы второй вызов не спросил заново после отправки файла.
+ * Вопрос прошлого хода для этого файла. Отвеченный вопрос запоминается на ход: вызовы по другим
+ * файлам и второй вызов после отправки его не теряют.
  */
 async function questionFor(
   deps: PricesDeps, context: ToolContext, name: string,
@@ -665,16 +672,25 @@ async function questionFor(
   const open = answered?.record.file === fileKey(name)
     ? answered : (await openQuestion(deps, context)) ?? answered ?? null;
   if (open === null) return null;
-  if (open.record.file !== fileKey(name)) {
-    // Запрет после отказа остаётся: иначе вызов по другому файлу открыл бы старое удаление
-    const kind = open.record.reply?.kind;
-    if (kind !== undefined && kind !== 'cancel' && kind !== 'other') {
-      await dropRowQuestion(open.state, open.thread).catch(() => undefined);
-    }
-    return null;
+  if (turn !== undefined && turn.answered === undefined && open.record.reply !== undefined) {
+    turn.answered = open;
   }
-  if (turn !== undefined && open.record.reply !== undefined) turn.answered = open;
-  return open;
+  return open.record.file === fileKey(name) ? open : null;
+}
+
+/**
+ * Отправлен другой файл: неразобранный вопрос о прежнем снимается. Однозначный ответ остаётся -
+ * его ещё выполнят; запрет после отказа тоже, иначе открылось бы старое удаление.
+ */
+async function dropOtherQuestion(
+  deps: PricesDeps, context: ToolContext, name: string,
+): Promise<void> {
+  const open = await openQuestion(deps, context);
+  if (open === null || open.record.file === fileKey(name)) return;
+  const kind = open.record.reply?.kind;
+  if (kind === 'unclear' || kind === 'wait') {
+    await dropRowQuestion(open.state, open.thread).catch(() => undefined);
+  }
 }
 
 /** Запомнить вопрос о строках: в этом ходе - для повтора, между репликами - в состоянии треда. */
@@ -922,6 +938,12 @@ async function updateSheet(
     };
   }
   const open = await questionFor(deps, context, source.name);
+  const foreign = open === null && carriesCondition(standing) ? standing?.record : undefined;
+  const replied = foreign?.reply?.kind;
+  if (foreign?.deleting === true && (replied === 'answer' || replied === 'unclear') &&
+    input.deleteRows.some(bareMatch)) {
+    return { ...EMPTY, status: 'refused', message: otherFile(foreign.file) };
+  }
   // Без вопроса отказ по повтору не открывает книгу
   const early = open === null ? stillAsking(input, source.name) : undefined;
   if (early !== undefined) return early;
@@ -1068,7 +1090,8 @@ async function updateSheet(
     key === LAST_FILE || input.path === LAST_FILE || earlier !== undefined,
   );
   rememberTurn(key, source, opened.name, edits, content);
-  if (open !== null) {
+  if (open === null) await dropOtherQuestion(deps, context, opened.name);
+  else {
     await closeQuestion(open, edits.deleteRows.length, edits.addRows.length, deps.clock.now());
   }
   const report = [

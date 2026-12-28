@@ -457,7 +457,7 @@ const forbids = ({ reply, deleting }: RowQuestion): boolean => deleting &&
   (reply?.kind === 'cancel' || reply?.kind === 'other');
 
 /** Элемент из одного match: условия в нём нет. */
-const bareMatch = ({ match, items, text, weight, rows }: DeleteRequest): boolean =>
+export const bareMatch = ({ match, items, text, weight, rows }: DeleteRequest): boolean =>
   match !== undefined && [items, text, weight, rows].every((value) => value === undefined);
 
 /** Те же виды и числа вариантов, что видел сотрудник: иначе файл изменился. */
@@ -486,6 +486,9 @@ export function applyReply<D extends DeleteRequest, A extends AddRequest>(
   const savedAdd = ask !== undefined && 'values' in ask ? ask as A : undefined;
   if (reply.kind === 'unclear') {
     if (savedDelete === undefined || !deleteRows.some(bareMatch)) return plain;
+    // Изменившийся файл: match выбран по прежним вариантам, нужен новый вопрос
+    const base = { ...savedDelete, sheet: record.sheet };
+    if (!sameChoices(fresh.remove(base), record.options)) return { ...plain, stale: base };
     return {
       ...plain,
       deleteRows: deleteRows.map((request) => (bareMatch(request)

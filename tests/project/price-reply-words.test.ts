@@ -12,7 +12,8 @@ afterAll(resetAssemblyGuards);
 const RAW = 'Есть три choices (match), status=need_choice.';
 const CLEAN = 'Есть три варианты (вариант), статус.';
 const KEPT =
-  'Файл «match.xlsx», ссылка https://a.ru/match?choices=1 и позиция Perfect match 100 г.';
+  'Файл «match.xlsx», ссылка https://a.ru/match?choices=1, позиции Perfect match 100 г, ' +
+  'Чай match, 100 г и Набор (чай match).';
 
 async function answer(agentId: string, text: string, streamed = false): Promise<string> {
   configureTurnRuntimeWrap({
@@ -37,6 +38,13 @@ describe('D2: служебные слова в ответе агента пра�
 
   test('имена файлов, ссылки и латинские названия не меняются', async () => {
     expect(await answer(PRICES_AGENT_ID, KEPT)).toBe(KEPT);
+  });
+
+  test.each([
+    ['передам `match` и «match»', 'передам `вариант` и «вариант»'],
+    ['match=all, match: название', 'вариант=all, вариант: название'],
+  ])('match в разметке заменяется: %s', async (raw, clean) => {
+    expect(await answer(PRICES_AGENT_ID, raw)).toBe(clean);
   });
 
   test('другие агенты не затронуты', async () => {

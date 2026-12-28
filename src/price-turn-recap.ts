@@ -440,8 +440,9 @@ export function questionNote(record: RowQuestion): string | undefined {
   const call = (match: string): string =>
     `Сделай один вызов ${PRICE_SHEET_TOOL} с path того же файла и deleteRows:` +
     `[{"match":${JSON.stringify(match)}}]. Условие код возьмёт сам, названия не перечисляй.`;
+  // Вариант по столбцу отбор узнаёт по слову «вес»: заголовок бывает длиннее всей справки
   const matchOf = (option: RowQuestion['options'][number]): string =>
-    option.match ?? option.title ?? 'all';
+    option.kind === 'column' ? 'вес' : option.match ?? 'all';
   if (kind === 'answer') {
     const option = record.options[record.reply?.index ?? -1];
     return option === undefined ? undefined
@@ -466,7 +467,8 @@ export function recapText(
   const sent = hasLastFile && calls.every(({ file }) => file === undefined) &&
     calls.some(({ tool, delivered }) => tool === PRICE_SHEET_TOOL && delivered === true);
   const intro = sent ? [HEADER, LAST_FILE_NOTE] : [HEADER];
-  const reserved = tail.join('\n').length;
+  // Строка о вопросе входит в общий предел вместе с переводом строки перед ней
+  const reserved = note === undefined ? 0 : note.length + 1;
   let left = Math.min(RECAP_CALLS_CHARS, PRICE_RECAP_MAX_CHARS - reserved) -
     intro.join('\n').length;
   for (const call of [...calls].reverse()) {
@@ -477,7 +479,7 @@ export function recapText(
     lines.unshift(fits);
     left -= fits.length + 1;
   }
-  return [...intro, ...lines, ...tail].join('\n');
+  return [...intro, ...lines, ...tail].join('\n').slice(0, PRICE_RECAP_MAX_CHARS);
 }
 
 /** Блок состояния этой реплики; чтение ничего не меняет, поэтому повтор хода даёт то же. */
