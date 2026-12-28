@@ -8,7 +8,7 @@ import type {
   AgentRuntime,
 } from '@business-ai/core';
 import { scrubPriceWords } from '../price-reply-words';
-import { noteEmployeeSaid } from '../price-sheet-guards';
+import { noteBotReply, noteEmployeeSaid } from '../price-sheet-guards';
 import { requiresToolCall, type SheetModeChooser } from '../price-sheet-mode';
 import { dropForeignParagraphs } from '../reply-language';
 import { cleanReasoning } from '../reply-internal-codes';
@@ -551,11 +551,20 @@ function install(): void {
     options?: AgentRunOptions,
   ): Promise<AgentRunResult> {
     const choose = chooserFor(spec, options);
-    if (choose === undefined) return siteRun.call(this, spec, threadId, input, options);
+    // Спрашивал ли бот: от этого зависит, годятся ли числа прошлых реплик
+    const noted = (result: AgentRunResult): AgentRunResult => {
+      if (spec.id === current.pricesAgentId && isEmployeeTurn(options)) {
+        noteBotReply(threadId, result.output);
+      }
+      return result;
+    };
+    if (choose === undefined) {
+      return siteRun.call(this, spec, threadId, input, options).then(noted);
+    }
     return choose(spec, threadId, input).then(async (choice) => {
       const result = await siteRun.call(this, choice.spec, threadId, input, options);
       await choice.done(result.output);
-      return result;
+      return noted(result);
     });
   };
   proto.stream = function sheetStream(
@@ -566,12 +575,19 @@ function install(): void {
     options?: AgentRunOptions,
   ): AsyncIterable<AgentEvent> {
     const choose = chooserFor(spec, options);
-    if (choose === undefined) return siteStream.call(this, spec, threadId, input, options);
     const self = this;
+    const watched = spec.id === current.pricesAgentId && isEmployeeTurn(options);
+    if (choose === undefined && !watched) {
+      return siteStream.call(this, spec, threadId, input, options);
+    }
     return (async function* sheetEvents(): AsyncGenerator<AgentEvent> {
-      const choice = await choose(spec, threadId, input);
+      const choice = choose === undefined
+        ? { spec, done: async () => undefined } : await choose(spec, threadId, input);
       for await (const event of siteStream.call(self, choice.spec, threadId, input, options)) {
-        if (event.type === 'done') await choice.done(event.result.output);
+        if (event.type === 'done') {
+          await choice.done(event.result.output);
+          noteBotReply(threadId, event.result.output);
+        }
         yield event;
       }
     })();

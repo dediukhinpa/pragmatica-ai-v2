@@ -32,9 +32,10 @@ import {
 } from './price-sheet-question';
 import { withEmployeeReason } from './employee-reason';
 import {
-  confirmQuestion, employeeSaid, noteEmployeeSaid, repeatedAction, restNote,
+  botAsked, confirmQuestion, employeeSaid, noteBotReply, noteEmployeeSaid, repeatedAction, restNote,
   roundKey, saidChoice, saidDelete, saidNumber, namesAmount, sameWord, saidSection, saysWholeColumn,
   unclearFill, unsaidAmount, unsaidColumns, wordsOf,
+  type DoneActions,
 } from './price-sheet-guards';
 import { previousActions } from './price-turn-recap';
 import { turnAttachments } from './turn-captions';
@@ -1314,6 +1315,7 @@ async function guardRows(
 /** Вопрос о числе расчёта, которого сотрудник не называл. Сохранённый расчёт уже проверен. */
 function askAmount(
   context: ToolContext, call: SheetInput, said: string, open: OpenQuestion | null,
+  done: DoneActions | undefined,
 ): string | undefined {
   const saved = restSchema.safeParse(open?.record.rest).data?.fills;
   if (call.fills.length === 0 || stableHash(call.fills) === stableHash(saved ?? [])) {
@@ -1322,7 +1324,9 @@ function askAmount(
   const { text } = turnAttachments(said);
   const before = employeeSaid(context.threadId).filter((item) => item !== text);
   noteEmployeeSaid(context.threadId, said);
-  return unsaidAmount(call.fills, said, before);
+  return unsaidAmount(call.fills, said, {
+    earlier: before, asked: botAsked(context.threadId, said), done, saved: saved ?? [],
+  });
 }
 
 /** Один вызов `updatePriceSheet`: строки, расчёт, шапка и отправка файла. */
@@ -1453,7 +1457,12 @@ async function updateSheet(
   const answers = (heard === 'answer' || heard === 'unclear') &&
     (own !== undefined || sameQuestion(open?.record, call));
   if (said !== undefined && !answers) call = fromThisReply(call, said);
-  const amountQuestion = said === undefined ? undefined : askAmount(context, call, said, open);
+  const amountQuestion =
+    said === undefined ? undefined : askAmount(context, call, said, open, done);
+  // Отказ о расчёте - вопрос сотруднику: следующая реплика отвечает на него
+  if (said !== undefined && amountQuestion !== undefined) {
+    noteBotReply(context.threadId, amountQuestion, said);
+  }
   const unsaidNumbers: SheetOutput | undefined = amountQuestion === undefined ? undefined : {
     ...EMPTY,
     status: 'refused',
@@ -1506,6 +1515,7 @@ async function updateSheet(
       return { ...EMPTY, status: 'refused', message: ONE_FILL };
     }
     if (unclear.length > 0) {
+      if (said !== undefined) noteBotReply(context.threadId, '?', said);
       return {
         ...EMPTY,
         status: 'refused',

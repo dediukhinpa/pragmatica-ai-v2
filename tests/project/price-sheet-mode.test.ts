@@ -9,6 +9,7 @@ import {
   createSheetModeChooser, dropSheetMode, routeOf, SHEET_MODE_PROMPT, SHEET_MODE_TOOLS,
   type SheetModeChooser,
 } from '../../src/price-sheet-mode';
+import { botAsked } from '../../src/price-sheet-guards';
 import { PRICE_ROW_QUESTION_NAMESPACE } from '../../src/price-sheet-question';
 import { resetTurnFileBufferForTests } from '../../src/turn-file-buffer';
 import { resetAssemblyGuards } from './guards-reset';
@@ -262,4 +263,21 @@ describe('M4: настоящий рантайм с подставной моде
       expect(given(request)).toEqual(toolsOf(TOOL_NAMES));
     }
   });
+});
+
+describe('вопрос бота виден проверке чисел', () => {
+  test.each([['run', true], ['stream', true], ['run', false], ['stream', false]] as const)(
+    '%s, узкий режим=%s', async (how, on) => {
+      configureTurnRuntimeWrap({
+        enabled: false, stepTextEnabled: false, allAgents: false,
+        pricesAgentId: PRICES_AGENT_ID, sheetMode: on ? choose : undefined,
+      });
+      const thread = `asked-${how}-${String(on)}`;
+      for (const [reply, asked] of [['На сколько?', true], ['Готово.', false]] as const) {
+        const { runtime, spec: built } = scriptedRuntime(declaration(), {}, () => say(reply));
+        if (how === 'run') await runtime.run(built, thread, sheetTurn('подними цены'));
+        else for await (const _e of runtime.stream(built, thread, 'подними цены')) { /* всё */ }
+        expect(botAsked(thread, 'да')).toBe(asked);
+      }
+    });
 });

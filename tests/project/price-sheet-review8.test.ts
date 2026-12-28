@@ -6,7 +6,9 @@ import { PRICES_AGENT_ID } from '../../src/agents/prices/deps';
 import { projectOnIncoming } from '../../src/chat-hooks';
 import { PriceWorkbook } from '../../src/price-sheet/workbook';
 import { updatePriceSheet } from '../../src/price-sheet-tool';
-import { forgetEmployeeSaidForTests, noteEmployeeSaid } from '../../src/price-sheet-guards';
+import {
+  forgetEmployeeSaidForTests, noteBotReply, noteEmployeeSaid,
+} from '../../src/price-sheet-guards';
 import { createSheetModeChooser, requiresToolCall } from '../../src/price-sheet-mode';
 import { SHEET_MODE_PROMPT, SHEET_MODE_TOOLS } from '../../src/price-sheet-mode';
 import { withPriceRecap } from '../../src/price-turn-recap';
@@ -193,16 +195,6 @@ describe('число названо - проходит', () => {
     expect(out.status).toBe('sent');
   });
 
-  test('число из прошлой реплики и «да»', async () => {
-    noteEmployeeSaid(EMPLOYEE_THREAD, 'нам нужна наценка 15%');
-    const out = await turn(attached('подними цены'), () => run({ path, fills: [step('+15%')] }));
-    expect(out.status).toBe('sent');
-  });
-
-  test('«да» на предложение бота', async () => {
-    const out = await turn(attached('да'), () => run({ path, fills: [step('+10%')] }));
-    expect(out.status).toBe('sent');
-  });
 });
 
 test('«подними цены» - вопрос - «на 10% и только в разделе» - раздел, один раз', async () => {
@@ -250,5 +242,67 @@ describe('обязательный вызов только при названн
     'подними вдвое', 'убери зефир', 'убери зефир и подними цены'])('«%s» - обязательный',
     async (said) => {
       expect(await forced(said)).toBe(true);
+    });
+});
+
+describe('числа из прошлых реплик', () => {
+  const earlier = (...said: string[]): void => {
+    for (const text of said) noteEmployeeSaid(EMPLOYEE_THREAD, text);
+    noteBotReply(EMPLOYEE_THREAD, 'На сколько изменить цены?');
+  };
+  const after = async (said: string, fill: object) =>
+    (await turn(attached(said), () => run({ path, fills: [fill] }))).status;
+
+  test.each([
+    ['подними цены на 10%', 'подними цены', '+10%'],
+    ['удали 10 строк', 'да', '+10%'],
+    ['нам нужна наценка 15%', 'подними цены', '+15%'],
+    ['ничего', 'да', '+10%'],
+  ])('после «%s» реплика «%s» - вопрос', async (before, said, percent) => {
+    earlier(before);
+    expect(await after(said, step(percent))).toBe('refused');
+  });
+
+  test.each([
+    ['нужна наценка 15%', 'да', step('+15%')],
+    ['нужно десять процентов сверху', 'да, весь', step('+10%')],
+    ['округли до 50', 'да', round(50)],
+  ])('после «%s» и вопроса бота «%s» - проходит', async (before, said, fill) => {
+    earlier(before);
+    expect(await after(said, fill)).toBe('sent');
+  });
+
+  test('повтор вызова в том же ходе не открывает прошлые числа', async () => {
+    noteEmployeeSaid(EMPLOYEE_THREAD, 'нужна наценка 15%');
+    const out = await turn(attached('да'), async () => {
+      await run({ path, fills: [step('+20%')] });
+      return run({ path, fills: [step('+15%')] });
+    });
+    expect(out.status).toBe('refused');
+  });
+
+  test('без вопроса бота «да» числа не берёт', async () => {
+    noteEmployeeSaid(EMPLOYEE_THREAD, 'нужна наценка 15%');
+    noteBotReply(EMPLOYEE_THREAD, 'Готово.');
+    expect(await after('да', step('+15%'))).toBe('refused');
+  });
+
+  test.each([['округли до 10'], ['округли цены до 10 вверх']])(
+    '«%s» с +10%% - отказ и в первом ходе', async (said) => {
+      expect(await after(said, { ...step('+10%'), round: { to: 10 } })).toBe('refused');
+    });
+
+  test('ответ «на 10» на вопрос о «подними цены» - проходит', async () => {
+    earlier('подними цены');
+    expect(await after('на 10', step('+10%'))).toBe('sent');
+  });
+
+  test.each([['+10%', 'sent'], ['+20%', 'refused']] as const)(
+    '«ещё раз» после +10%% с %s - %s', async (percent, status) => {
+      await turn(attached('подними цены на 10%'), () => run({ path, fills: [step('+10%')] }));
+      sent.length = 0;
+      const out = await turn('ещё раз так же',
+        () => run({ path: 'last', fills: [step(percent)] }));
+      expect(out.status).toBe(status);
     });
 });

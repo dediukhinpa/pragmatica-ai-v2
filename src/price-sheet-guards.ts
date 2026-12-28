@@ -30,8 +30,31 @@ export function noteEmployeeSaid(threadId: string, input: string, now = Date.now
   if (saidByThread.size > SAID_MAX_THREADS && oldest !== undefined) saidByThread.delete(oldest);
 }
 
+/** Треды, в которых бот перед этим спрашивал: только память процесса. */
+const askedThreads = new Map<string, string>();
+
+/**
+ * Итог хода бота или отказ инструмента: спрашивал ли он сотрудника. `during` - реплика, на
+ * которую отказал инструмент: повторный вызов в том же ходе - ещё не ответ на вопрос.
+ */
+export function noteBotReply(threadId: string, output: string, during = ''): void {
+  askedThreads.delete(threadId);
+  if (!output.includes('?')) return;
+  askedThreads.set(threadId, during);
+  const [oldest] = askedThreads.keys();
+  if (askedThreads.size > SAID_MAX_THREADS && oldest !== undefined) askedThreads.delete(oldest);
+}
+
+export function botAsked(threadId: string, said: string): boolean {
+  const during = askedThreads.get(threadId);
+  return during !== undefined && during !== said;
+}
+
 /** Тесты: забыть реплики всех тредов. */
-export const forgetEmployeeSaidForTests = (): void => saidByThread.clear();
+export function forgetEmployeeSaidForTests(): void {
+  saidByThread.clear();
+  askedThreads.clear();
+}
 
 /** Реплики треда за срок памяти. */
 export const employeeSaid = (threadId: string, now = Date.now()): string[] =>
@@ -465,9 +488,32 @@ export const namesAmount = (reply: string): boolean => {
 
 const LOWERS = /снизь|сниж|сниз|скидк|уменьш|убав|минус|дешевле/u;
 const RAISES = /подним|подня|повыс|увелич|наценк|накин|прибав|плюс|дороже/u;
-/** «Да», «так же», «ещё раз»: число уже прозвучало в разговоре. */
-const AGREES =
-  /^(?:(?:да|ага|угу|ок|окей|хорошо|давай|давайте|верно|согласен|согласна|все)(?: |$))+$/u;
+/** Глагол или слово изменения цены, процент, знак действия. */
+const PRICE_CHANGE = new RegExp(
+  '%|проц|[+×*÷]|-\\s?\\d|подним|подня|повыс|сниз|сниж|увелич|уменьш|накин|прибав|убав|выч|' +
+  'отним|наценк|скидк|дороже|дешевле|плюс|минус|умнож|раздели|подели|коэффициент|вдвое|втрое|' +
+  'вчетверо|пополам|раза|добав|ндс|постав',
+  'u',
+);
+/** Ответ одним числом: «на 10», «десять». */
+const BARE_AMOUNT = /^\s*(?:на\s+)?(?:\d+(?:[.,]\d+)?|\p{L}+)(?:\s*руб\p{L}*)?\s*[.!]?\s*$/u;
+/** Число с «%», рублями или множителем: только такое берётся из прошлой реплики. */
+const QUALIFIED = new RegExp(
+  '(?:\\d+(?:[.,]\\d+)?|(?:\\p{L}+ )?\\p{L}+)\\s*(?:%|проц\\p{L}*|руб\\p{L}*|₽|раза?(?!\\p{L}))|' +
+  '(?:умнож\\p{L}*|раздели\\p{L}*|подели\\p{L}*|коэффициент\\p{L}*|×|\\*)\\s*(?:на\\s+)?' +
+  '\\d+(?:[.,]\\d+)?|вдвое|втрое|вчетверо|пополам|на (?:треть|четверть|половину)',
+  'gu',
+);
+/** Число округления в прошлой реплике: при «округл», «до», «кратно». */
+const ROUNDED = /(?:округл\p{L}*|(?<!\p{L})до|кратно)(?:\s+\p{L}+)?\s+(?:\d+(?:[.,]\d+)?|\p{L}+)/gu;
+
+const qualifiedOf = (said: string): number[] =>
+  [...lower(said).matchAll(QUALIFIED)].flatMap(([found]) => amountsOf(found));
+
+const roundedOf = (said: string): number[] => {
+  const text = lower(said);
+  return [...placesOf(text), ...[...text.matchAll(ROUNDED)].flatMap(([found]) => amountsOf(found))];
+};
 
 /** Число действия и равные ему записи: «+70%» и «×1,7» - одно и то же. */
 function writtenAs(label: string): number[] {
@@ -489,29 +535,64 @@ function againstWords(label: string, said: string): boolean {
   return (up && lowers && !raises) || (down && raises && !lowers);
 }
 
+/** Что известно о разговоре для проверки чисел расчёта. */
+export interface Talk {
+  /** Прошлые реплики сотрудника. */
+  earlier: readonly string[];
+  /** Бот перед этой репликой спрашивал. */
+  asked: boolean;
+  /** Действия прошлого хода. */
+  done?: DoneActions | undefined;
+  /** Расчёт из сохранённого вопроса. */
+  saved: readonly FillCall[];
+}
+
 /**
  * Числа расчёта, которых сотрудник не называл: модель подставляла процент на «подними цены».
- * Реплика без чисел берёт их из прошлых реплик `earlier`; на «да» и «так же» проверки нет.
+ * Прошлые реплики и сохранённый расчёт годятся, только когда эта реплика сама не просит менять
+ * цену, а бот спрашивал; «ещё раз» и «так же» - числа последнего выполненного действия.
  * Возвращает вопрос сотруднику или пусто.
  */
 export function unsaidAmount(
-  fills: readonly FillCall[], reply: string, earlier: readonly string[],
+  fills: readonly FillCall[], reply: string, talk: Talk,
 ): string | undefined {
   const said = lower(turnAttachments(reply).text);
-  if (AGREES.test(normalize(said)) || AGAIN.test(said)) return undefined;
-  const silent = !namesAmount(reply);
-  const amounts = silent ? earlier.flatMap((item) => amountsOf(item)) : amountsOf(said);
-  const places = silent ? earlier.flatMap((item) => placesOf(lower(item))) : placesOf(said);
+  const again = AGAIN.test(said);
+  const changes = PRICE_CHANGE.test(said);
+  const answers = talk.asked && !again && !changes && !namesAmount(reply);
+  const done = again ? talk.done : undefined;
+  const doneRounds = [...(done?.rounds ?? [])].map((key) => Number(key.split(':')[0]));
+  const amounts = [
+    ...amountsOf(said),
+    ...[...(done?.steps ?? [])].flatMap((label) => [...numbersOf(label)]),
+    ...(answers ? [
+      ...talk.earlier.flatMap(qualifiedOf),
+      ...talk.saved.flatMap(stepsOf).flatMap((step) => [...numbersOf(step)]),
+    ] : []),
+  ];
+  const places = [
+    ...placesOf(said), ...doneRounds,
+    ...(answers ? [
+      ...talk.earlier.flatMap(roundedOf),
+      ...talk.saved.flatMap(({ round }) => (round === undefined ? [] : [round.to])),
+    ] : []),
+  ];
+  // «На 10» в ответ на вопрос: слово о цене прозвучало в прошлой реплике
+  const meant = changes || again || answers || (talk.asked && BARE_AMOUNT.test(said) &&
+    PRICE_CHANGE.test(lower(talk.earlier.at(-1) ?? '')));
   const named = (values: readonly number[]): boolean =>
     values.some((value) => amounts.some((amount) => Math.abs(amount - value) < SAME));
   for (const fill of fills) {
     for (const text of stepsOf(fill)) {
-      const label = parseVatTarget(text) === null
-        ? parseStep(text)?.label : `${parseVatTarget(text)?.to}% НДС`;
+      const vat = parseVatTarget(text);
+      const label = vat === null ? parseStep(text)?.label : `${vat.to}% НДС`;
       if (label === undefined) continue;
       const [value] = numbersOf(label);
       const identity = /^[×÷]/u.test(label) && value === 1;
-      if (!identity && (!named(writtenAs(label)) || againstWords(label, said))) {
+      // Процент и множитель - только когда реплика говорит о цене: «округли до 10» - не «+10%»
+      const relative = /[%×÷]/u.test(label);
+      if (!identity &&
+        ((relative && !meant) || !named(writtenAs(label)) || againstWords(label, said))) {
         return 'На сколько изменить цены?';
       }
     }
