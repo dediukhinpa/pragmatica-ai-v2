@@ -72,6 +72,7 @@ import {
   dropRecap, noteRecapReply, priceRecapBlock, recapSourceKey,
 } from './price-turn-recap';
 import { pragmatikaRuntime, type PragmatikaRuntime } from './runtime';
+import { noteUploadedName } from './turn-file-buffer';
 import {
   DISCOVERY_FORCE_BLOCK_ID,
   DISCOVERY_FORCE_TEXT,
@@ -687,8 +688,9 @@ async function bytesOf(file: ChatFile, runtime: PragmatikaRuntime): Promise<Uint
  * файлу в него тоже не попадает). Файл идёт дальше обычным путём.
  */
 export const rowQuestionFileHandler: ChatFileHandler = {
-  async handle(_file, context) {
+  async handle(file, context) {
     if (context.agentId !== PRICES_AGENT_ID) return null;
+    noteUploadedName(context.threadId, file.name);
     await dropRowQuestion(pragmatikaRuntime()?.state, context.threadId).catch(() => undefined);
     // Пакет 230: с новым файлом прошлая справка не связана.
     await dropRecap(pragmatikaRuntime()?.state, context.threadId).catch(() => undefined);

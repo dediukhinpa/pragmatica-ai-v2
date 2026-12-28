@@ -10,7 +10,7 @@ import type {
 import { z } from 'zod';
 import { PRICES_AGENT_ID } from './agents/prices/deps';
 import { DISK_SYNC_THREAD_PREFIX } from './agents/prices/price-disk-sync';
-import { kindOf } from './price-sheet-question';
+import { kindOf, loadQuestion, type RowQuestion } from './price-sheet-question';
 import { LAST_FILE, PRICE_SHEET_TOOL } from './price-sheet-tool';
 import {
   currentTurnFiles, isTurnFileBufferEnabled, lastTurnFileOf, type TurnFileStore,
@@ -28,7 +28,9 @@ export const PRICE_RECAP_NAMESPACE = 'prices:turn-recap';
 /** Идентификатор блока хода. */
 export const PRICE_RECAP_BLOCK_ID = 'prices_turn_recap';
 /** Предел текста блока, знаков. */
-export const PRICE_RECAP_MAX_CHARS = 700;
+export const PRICE_RECAP_MAX_CHARS = 1000;
+/** Предел вступления и вызовов: остальное - под строку об открытом вопросе. */
+const RECAP_CALLS_CHARS = 700;
 /** Сколько последних вызовов хода помним. */
 export const PRICE_RECAP_MAX_CALLS = 6;
 
@@ -83,6 +85,8 @@ const callSchema = z.object({
     source: z.string(), target: z.string(), written: count, priceRows: count,
     /** Действия этого столбца: по строке на каждый разный набор, повторы внутри не склеены. */
     how: z.array(z.string()),
+    /** Округление этого расчёта: «шаг:вид». */
+    round: z.string().optional(),
   })).optional(),
   moreFills: count.optional(),
   /** Файл ещё не ушёл (`pending`) или не дошёл (`lost`); нет - ушёл или его не было. */
@@ -91,7 +95,7 @@ const callSchema = z.object({
   ref: z.string().optional(),
   rows: z.object({ removed: count, added: count, left: count }).optional(),
   choices: z.array(z.object({
-    kind: z.enum(['name', 'column', 'section', 'all', 'other']), count,
+    kind: z.enum(['name', 'column', 'section', 'all', 'other', 'confirm']), count,
   })).optional(),
 });
 export type RecapCall = z.infer<typeof callSchema>;
@@ -118,6 +122,7 @@ const sheetSchema = z.object({
   fills: z.array(z.object({
     source: z.string(), target: z.string(), written: count, priceRows: count,
     samples: z.array(z.object({ how: z.string() })),
+    round: z.string().optional(),
   })).catch([]),
   rows: z.object({ removedCount: count, addedCount: count, left: count })
     .optional().catch(undefined),
@@ -145,8 +150,11 @@ function sheetFacts(output: unknown): Partial<RecapCall> {
     ({ source, target }) => COLUMN_LETTERS.test(source) && COLUMN_LETTERS.test(target));
   return {
     ...(fills.length === 0 ? {} : {
-      fills: fills.slice(0, MAX_FILLS).map(({ source, target, written, priceRows, samples }) =>
-        ({ source, target, written, priceRows, how: actionsOf(samples) })),
+      fills: fills.slice(0, MAX_FILLS).map(
+        ({ source, target, written, priceRows, samples, round }) => ({
+          source, target, written, priceRows, how: actionsOf(samples),
+          ...(round === undefined ? {} : { round }),
+        })),
     }),
     ...(fills.length > MAX_FILLS ? { moreFills: fills.length - MAX_FILLS } : {}),
     ...(rows === undefined ? {} : {
@@ -156,6 +164,18 @@ function sheetFacts(output: unknown): Partial<RecapCall> {
       choices: choices.slice(0, MAX_CHOICES).map((choice) =>
         ({ kind: kindOf(choice), count: choice.count })),
     }),
+  };
+}
+
+/** Действия и округления прошлого хода, показанного на этой реплике. */
+export async function previousActions(
+  state: WorkflowStateStore, threadId: string,
+): Promise<{ steps: Set<string>; rounds: Set<string> }> {
+  const fills = (await load(state, threadId))?.shown?.calls
+    .flatMap((call) => call.fills ?? []).filter(({ written }) => written > 0) ?? [];
+  return {
+    steps: new Set(fills.flatMap(({ how }) => how.flatMap((item) => item.split(', ')))),
+    rounds: new Set(fills.flatMap(({ round }) => (round === undefined ? [] : [round]))),
   };
 }
 
@@ -375,6 +395,7 @@ const KINDS: Record<NonNullable<RecapCall['choices']>[number]['kind'], string> =
   section: 'по разделу',
   all: 'все',
   other: 'другой вариант',
+  confirm: 'подтверждение удаления',
 };
 
 const FILE_STATES: Record<NonNullable<RecapCall['file']>, string> = {
@@ -427,15 +448,48 @@ function clip(line: string, max: number): string {
 }
 
 /**
+ * Что делать с ответом на открытый вопрос о строках. Названий, цен и имён файлов здесь нет: без
+ * этой строки модель повторяла названия по памяти и выдумывала их (бой 28.12).
+ */
+export function questionNote(record: RowQuestion): string | undefined {
+  const kind = record.reply?.kind;
+  if (kind !== 'answer' && kind !== 'unclear') return undefined;
+  if (!record.deleting) return 'Вопрос о месте новой позиции: передай section по ответу.';
+  if (record.asks === undefined) return undefined;
+  const call = (match: string): string =>
+    `Сделай один вызов ${PRICE_SHEET_TOOL} с path того же файла и deleteRows:` +
+    `[{"match":${JSON.stringify(match)}}]. Условие код возьмёт сам, названия не перечисляй.`;
+  // Вариант по столбцу отбор узнаёт по слову «вес»: заголовок бывает длиннее всей справки
+  const matchOf = (option: RowQuestion['options'][number]): string =>
+    option.kind === 'column' ? 'вес' : option.match ?? 'all';
+  if (kind === 'answer') {
+    const option = record.options[record.reply?.index ?? -1];
+    return option === undefined ? undefined
+      : `Сотрудник ответил на вопрос о строках: выбран вариант «${KINDS[option.kind]}» ` +
+        `(строк: ${option.count}). ${call(matchOf(option))}`;
+  }
+  const options = record.options.slice(0, MAX_CHOICES).map((option) =>
+    `${KINDS[option.kind]} - ${option.count} (match "${matchOf(option)}")`);
+  return `Вопрос о строках ещё открыт, варианты: ${options.join(', ')}. ` +
+    `Если по реплике выбран вариант: ${call('...')}`;
+}
+
+/**
  * Текст блока: при нехватке места отбрасываются самые ранние вызовы. `hasLastFile` - есть ли ещё
  * что отдать по path="last": без этого и при недошедшем файле подсказки нет.
  */
-export function recapText(calls: readonly RecapCall[], hasLastFile: boolean): string {
+export function recapText(
+  calls: readonly RecapCall[], hasLastFile: boolean, note?: string,
+): string {
   const lines: string[] = [];
+  const tail = note === undefined ? [] : [note];
   const sent = hasLastFile && calls.every(({ file }) => file === undefined) &&
     calls.some(({ tool, delivered }) => tool === PRICE_SHEET_TOOL && delivered === true);
   const intro = sent ? [HEADER, LAST_FILE_NOTE] : [HEADER];
-  let left = PRICE_RECAP_MAX_CHARS - intro.join('\n').length;
+  // Строка о вопросе входит в общий предел вместе с переводом строки перед ней
+  const reserved = note === undefined ? 0 : note.length + 1;
+  let left = Math.min(RECAP_CALLS_CHARS, PRICE_RECAP_MAX_CHARS - reserved) -
+    intro.join('\n').length;
   for (const call of [...calls].reverse()) {
     const line = lineOf(call);
     // Последний вызов важнее всего: не помещается целиком - обрезается, а не пропадает
@@ -444,7 +498,7 @@ export function recapText(calls: readonly RecapCall[], hasLastFile: boolean): st
     lines.unshift(fits);
     left -= fits.length + 1;
   }
-  return [...intro, ...lines].join('\n');
+  return [...intro, ...lines, ...tail].join('\n').slice(0, PRICE_RECAP_MAX_CHARS);
 }
 
 /** Блок состояния этой реплики; чтение ничего не меняет, поэтому повтор хода даёт то же. */
@@ -453,8 +507,10 @@ export async function priceRecapBlock(
 ): Promise<SystemContextBlock | null> {
   try {
     const shown = live((await load(state, threadId))?.shown, now);
-    if (shown === undefined) return null;
-    const text = recapText(shown.calls, lastTurnFileOf(threadId) !== undefined);
+    const question = await loadQuestion(state, threadId, now);
+    const note = question === null ? undefined : questionNote(question);
+    if (shown === undefined && note === undefined) return null;
+    const text = recapText(shown?.calls ?? [], lastTurnFileOf(threadId) !== undefined, note);
     return { id: PRICE_RECAP_BLOCK_ID, text };
   } catch {
     return null;

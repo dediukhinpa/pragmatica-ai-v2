@@ -425,8 +425,10 @@ describe('названия в записи не хранятся', () => {
     const file = await put();
     await turn('удали мармелад и зефир', () =>
       run({ path: file, deleteRows: [{ items: ['Мармелад', 'Зефир'] }] }));
-    const saved = JSON.stringify(await record());
-    expect(saved).not.toMatch(/мармелад|зефир/iu);
+    // Названия лежат только в спросившем условии (бой 28.12), в вариантах их нет
+    const { asks, ...saved } = (await record()) as { asks: unknown[] };
+    expect(asks).toEqual([{ items: ['Мармелад', 'Зефир'] }]);
+    expect(JSON.stringify(saved)).not.toMatch(/мармелад|зефир/iu);
   });
 });
 

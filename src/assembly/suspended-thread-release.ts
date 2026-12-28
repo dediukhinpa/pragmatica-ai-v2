@@ -3,6 +3,7 @@ import { DomainError, SessionSummarizer, toRunSpec } from '@business-ai/core';
 import { isRepeatGuardQuestion } from './repeat-call-guard';
 import { forgetEmployeeText } from '../request-intake-grounding';
 import { pragmatikaRuntime } from '../runtime';
+import { dropSheetMode } from '../price-sheet-mode';
 import { dropRowQuestion } from '../price-sheet-question';
 import { dropRecap } from '../price-turn-recap';
 import type {
@@ -306,6 +307,7 @@ function installNewDialog(): void {
       await forgetEmployeeText(pragmatikaRuntime()?.state, threadId).catch(() => undefined);
       // .84i: и вопрос о строках прайса: переписки с ним больше нет.
       await dropRowQuestion(pragmatikaRuntime()?.state, threadId).catch(() => undefined);
+      await dropSheetMode(pragmatikaRuntime()?.state, threadId).catch(() => undefined);
       // Пакет 230: и справку о прошлом ходе.
       if (current.otherBot?.(threadId) !== true) {
         await dropRecap(pragmatikaRuntime()?.state, threadId).catch(() => undefined);

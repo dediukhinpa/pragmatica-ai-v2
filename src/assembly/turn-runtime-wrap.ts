@@ -7,6 +7,9 @@ import type {
   AgentRunSpec,
   AgentRuntime,
 } from '@business-ai/core';
+import { scrubPriceWords } from '../price-reply-words';
+import { noteBotReply, noteEmployeeSaid } from '../price-sheet-guards';
+import { requiresToolCall, type SheetModeChooser } from '../price-sheet-mode';
 import { dropForeignParagraphs } from '../reply-language';
 import { cleanReasoning } from '../reply-internal-codes';
 import { cleanFalseClaims } from '../reply-false-claims';
@@ -79,6 +82,11 @@ export interface TurnRuntimeWrapOptions {
   allAgents?: boolean | undefined;
   /** Журнал службы; нет - события не пишутся. */
   log?: WrapLog | undefined;
+  /**
+   * Узкий режим правки прайса (`PRICE_SHEET_MODE_ENABLED`): на ход сотрудника агенту прайсов в
+   * `run` и `stream` подменяет spec. Нет - spec прежний.
+   */
+  sheetMode?: SheetModeChooser | undefined;
 }
 
 /** Методы рантайма, которые оборачиваются. */
@@ -96,6 +104,7 @@ const current: TurnRuntimeWrapOptions = {
   foreignGuard: false,
   allAgents: false,
   log: undefined,
+  sheetMode: undefined,
 };
 
 /** Ход сотрудника (то же правило, что у защиты от пустого ответа). */
@@ -116,6 +125,25 @@ function separatesSteps(spec: AgentRunSpec, options: AgentRunOptions | undefined
   return current.allAgents === true || spec.id === current.pricesAgentId;
 }
 
+/** Событие журнала: обязательный вызов нужен, а хранилища хода нет. */
+export const TOOL_CHOICE_NO_STORE_EVENT = 'price_sheet_tool_choice_no_store';
+
+/** Реплика сотрудника агенту прайсов - в хранилище хода: по ней сверяются вызовы правки. */
+function noteSaid(
+  spec: AgentRunSpec, threadId: string, input: string, options: AgentRunOptions | undefined,
+): void {
+  if (spec.id !== current.pricesAgentId || !isEmployeeTurn(options)) return;
+  const store = currentTurnFiles();
+  if (store === undefined || store.closed) {
+    // Без хранилища хода признак до шлюза не донести: вызов остаётся на усмотрение модели
+    if (requiresToolCall(spec)) emit(TOOL_CHOICE_NO_STORE_EVENT);
+    return;
+  }
+  store.said = input;
+  store.requireTool = requiresToolCall(spec);
+  noteEmployeeSaid(threadId, input);
+}
+
 /** Возобновление хода сотрудника: агента не знаем, поэтому только при `allAgents`. */
 function resumeSeparatesSteps(options: AgentRunOptions | undefined): boolean {
   return isEmployeeTurn(options) && current.stepTextEnabled && current.allAgents === true;
@@ -133,7 +161,9 @@ async function resultOfStream(events: AsyncIterable<AgentEvent>): Promise<AgentR
  * Итог хода сотрудника без абзацев рассуждений на латинице (patch-147) и без рассуждений с
  * служебными кодами (.74). Ход, закрытый инструментом, и приостановка не трогаются.
  */
-function withoutForeignReasoning(result: AgentRunResult, input: string): AgentRunResult {
+function withoutForeignReasoning(
+  result: AgentRunResult, input: string, agentId: string | undefined,
+): AgentRunResult {
   if (current.foreignGuard !== true) return result;
   if (result.status !== 'completed' || result.turnEndedByTool === true) return result;
   // patch-172: и без имён инструментов (точные имена из объявлений агентов).
@@ -145,7 +175,9 @@ function withoutForeignReasoning(result: AgentRunResult, input: string): AgentRu
   const text = cut.found && cut.empty ? REASONING_FALLBACK_TEXT : cut.text;
   // Жалобы 9г и 12 (18.12): выдуманная «1С» и «файлы не читаются, пришлите файл».
   const claimsFree = cleanFalseClaims(text, input, current.log);
-  const output = scrubInternalIds(scrubToolNames(claimsFree));
+  // .84l: агенту прайсов - ещё и служебные слова его инструмента (до замены имён инструментов)
+  const plain = agentId === current.pricesAgentId ? scrubPriceWords(claimsFree) : claimsFree;
+  const output = scrubInternalIds(scrubToolNames(plain));
   return output === result.output ? result : { ...result, output };
 }
 
@@ -265,7 +297,13 @@ interface StreamTurn {
   separateSteps: boolean;
   /** Вход хода (реплика сотрудника): просьба о тексте на другом языке снимает страховку. */
   input: string;
+  /** Чей ход: при возобновлении берётся из цепочки контекста. */
+  agentId: string | undefined;
 }
+
+/** Агент возобновляемого хода. */
+const resumedAgent = (options: AgentRunOptions | undefined): string | undefined =>
+  options?.context?.chain?.at(-1);
 
 /** Поток хода сотрудника: контекст файлов на каждом шаге, flush перед `done`. */
 async function* turnStream(turn: StreamTurn): AsyncGenerator<AgentEvent> {
@@ -292,6 +330,7 @@ async function* turnStream(turn: StreamTurn): AsyncGenerator<AgentEvent> {
         const result = withoutForeignReasoning(
           turn.separateSteps ? lastSegmentOf(event.result, tracker) : event.result,
           turn.input,
+          turn.agentId,
         );
         flushed = true;
         if (store !== undefined) await flushTurnFiles(store, 'ok');
@@ -348,10 +387,11 @@ function install(): void {
   const guardedRun = async (
     options: AgentRunOptions | undefined,
     input: string,
+    agentId: string | undefined,
     work: () => Promise<AgentRunResult>,
   ): Promise<AgentRunResult> => {
     const result = await runTurn(options, work);
-    return isEmployeeTurn(options) ? withoutForeignReasoning(result, input) : result;
+    return isEmployeeTurn(options) ? withoutForeignReasoning(result, input, agentId) : result;
   };
 
   proto.run = function turnRun(
@@ -383,21 +423,27 @@ function install(): void {
     options?: AgentRunOptions,
   ): Promise<AgentRunResult> {
     const viaStream = current.stepTextOnRun === true || current.allAgents === true;
+    const open = <T>(work: () => T): T => {
+      noteSaid(spec, threadId, input, options);
+      return work();
+    };
     if (viaStream && separatesSteps(spec, options)) {
       // Без черновика или для всех агентов (patch-147): тот же поток с файлами хода и
       // отделением текста шагов.
       return resultOfStream(
         turnStream({
-          open: () => stream.call(this, spec, threadId, input, options),
+          open: () => open(() => stream.call(this, spec, threadId, input, options)),
           separateSteps: true,
           input,
+          agentId: spec.id,
         }),
       );
     }
     return guardedRun(
       options,
       input,
-      () => run.call(this, spec, threadId, input, options),
+      spec.id,
+      () => open(() => run.call(this, spec, threadId, input, options)),
     );
   }
   proto.resume = function turnResume(
@@ -413,12 +459,14 @@ function install(): void {
           open: () => streamResume.call(this, threadId, input, options),
           separateSteps: true,
           input,
+          agentId: resumedAgent(options),
         }),
       );
     }
     return guardedRun(
       options,
       input,
+      resumedAgent(options),
       () => resume.call(this, threadId, input, options),
     );
   };
@@ -460,9 +508,13 @@ function install(): void {
       return stream.call(this, spec, threadId, input, options);
     }
     return turnStream({
-      open: () => stream.call(this, spec, threadId, input, options),
+      open: () => {
+        noteSaid(spec, threadId, input, options);
+        return stream.call(this, spec, threadId, input, options);
+      },
       separateSteps,
       input,
+      agentId: spec.id,
     });
   }
   proto.streamResume = function turnStreamResume(
@@ -481,7 +533,64 @@ function install(): void {
       open: () => streamResume.call(this, threadId, input, options),
       separateSteps,
       input,
+      agentId: resumedAgent(options),
     });
+  };
+  const siteRun = proto.run;
+  const siteStream = proto.stream;
+  /** Выбор spec для хода; нет - ход не тот или режим выключен. */
+  const chooserFor = (
+    spec: AgentRunSpec, options: AgentRunOptions | undefined,
+  ): SheetModeChooser | undefined =>
+    spec.id === current.pricesAgentId && isEmployeeTurn(options) ? current.sheetMode : undefined;
+  proto.run = function sheetRun(
+    this: AgentRuntime,
+    spec: AgentRunSpec,
+    threadId: string,
+    input: string,
+    options?: AgentRunOptions,
+  ): Promise<AgentRunResult> {
+    const choose = chooserFor(spec, options);
+    // Спрашивал ли бот: от этого зависит, годятся ли числа прошлых реплик
+    const noted = (result: AgentRunResult): AgentRunResult => {
+      if (spec.id === current.pricesAgentId && isEmployeeTurn(options)) {
+        noteBotReply(threadId, result.output);
+      }
+      return result;
+    };
+    if (choose === undefined) {
+      return siteRun.call(this, spec, threadId, input, options).then(noted);
+    }
+    return choose(spec, threadId, input).then(async (choice) => {
+      const result = await siteRun.call(this, choice.spec, threadId, input, options);
+      await choice.done(result.output);
+      return noted(result);
+    });
+  };
+  proto.stream = function sheetStream(
+    this: AgentRuntime,
+    spec: AgentRunSpec,
+    threadId: string,
+    input: string,
+    options?: AgentRunOptions,
+  ): AsyncIterable<AgentEvent> {
+    const choose = chooserFor(spec, options);
+    const self = this;
+    const watched = spec.id === current.pricesAgentId && isEmployeeTurn(options);
+    if (choose === undefined && !watched) {
+      return siteStream.call(this, spec, threadId, input, options);
+    }
+    return (async function* sheetEvents(): AsyncGenerator<AgentEvent> {
+      const choice = choose === undefined
+        ? { spec, done: async () => undefined } : await choose(spec, threadId, input);
+      for await (const event of siteStream.call(self, choice.spec, threadId, input, options)) {
+        if (event.type === 'done') {
+          await choice.done(event.result.output);
+          noteBotReply(threadId, event.result.output);
+        }
+        yield event;
+      }
+    })();
   };
   proto[INSTALLED] = true;
 }
@@ -498,9 +607,13 @@ export function configureTurnRuntimeWrap(options: TurnRuntimeWrapOptions): void 
   current.foreignGuard = options.foreignGuard === true;
   current.allAgents = options.allAgents === true;
   current.log = options.log;
+  current.sheetMode = options.sheetMode;
   configureTurnFileBuffer({ enabled: options.enabled, log: options.log });
   // Файлы без задания в боте сайта (.70): обёртка нужна, даже когда прочие выключены.
-  if (options.enabled || options.stepTextEnabled || current.foreignGuard) install();
+  if (options.enabled || options.stepTextEnabled || current.foreignGuard ||
+    current.sheetMode !== undefined) {
+    install();
+  }
 }
 
 /** Установить обёртки рантайма для перехвата файлов сайта (вызывает сборка агентов). */
