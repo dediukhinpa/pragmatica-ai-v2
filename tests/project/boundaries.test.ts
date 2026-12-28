@@ -88,6 +88,7 @@ const OWNED_ROOT_FILES = [
   'price-sheet-tool.ts',
   // Пакет 230: справка боту прайсов о прошлом ходе.
   'price-turn-recap.ts',
+  'price-reply-words.ts',
   'xls-convert-client.ts',
   'price-column-client.ts',
   'price-edit-db-write.ts',
