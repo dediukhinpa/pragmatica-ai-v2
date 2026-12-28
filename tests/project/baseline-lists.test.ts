@@ -144,6 +144,7 @@ const PROJECT_ENV_DEFAULTS: ReadonlyArray<readonly [string, unknown]> = [
   ['STEP_TEXT_ALL_AGENTS_ENABLED', 'true'],
   // patch-147: страховка итога от рассуждений модели на латинице; включено по умолчанию.
   ['REPLY_REASONING_GUARD_ENABLED', 'true'],
+  ['PRICE_SHEET_MODE_ENABLED', 'true'],
   // Этап 9v: сканы читаются и обрабатываются; включено по умолчанию (false - выключатель).
   ['PRICES_SCAN_FLOW_ENABLED', 'true'],
   // Этап 9s: архив файлов чатов ботов; хранение включено по умолчанию (false - выключатель).

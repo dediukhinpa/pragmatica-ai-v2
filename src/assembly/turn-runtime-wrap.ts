@@ -8,6 +8,7 @@ import type {
   AgentRuntime,
 } from '@business-ai/core';
 import { scrubPriceWords } from '../price-reply-words';
+import type { SheetModeChooser } from '../price-sheet-mode';
 import { dropForeignParagraphs } from '../reply-language';
 import { cleanReasoning } from '../reply-internal-codes';
 import { cleanFalseClaims } from '../reply-false-claims';
@@ -80,6 +81,11 @@ export interface TurnRuntimeWrapOptions {
   allAgents?: boolean | undefined;
   /** Журнал службы; нет - события не пишутся. */
   log?: WrapLog | undefined;
+  /**
+   * Узкий режим правки прайса (`PRICE_SHEET_MODE_ENABLED`): на ход сотрудника агенту прайсов в
+   * `run` и `stream` подменяет spec. Нет - spec прежний.
+   */
+  sheetMode?: SheetModeChooser | undefined;
 }
 
 /** Методы рантайма, которые оборачиваются. */
@@ -97,6 +103,7 @@ const current: TurnRuntimeWrapOptions = {
   foreignGuard: false,
   allAgents: false,
   log: undefined,
+  sheetMode: undefined,
 };
 
 /** Ход сотрудника (то же правило, что у защиты от пустого ответа). */
@@ -502,6 +509,46 @@ function install(): void {
       agentId: resumedAgent(options),
     });
   };
+  const siteRun = proto.run;
+  const siteStream = proto.stream;
+  /** Выбор spec для хода; нет - ход не тот или режим выключен. */
+  const chooserFor = (
+    spec: AgentRunSpec, options: AgentRunOptions | undefined,
+  ): SheetModeChooser | undefined =>
+    spec.id === current.pricesAgentId && isEmployeeTurn(options) ? current.sheetMode : undefined;
+  proto.run = function sheetRun(
+    this: AgentRuntime,
+    spec: AgentRunSpec,
+    threadId: string,
+    input: string,
+    options?: AgentRunOptions,
+  ): Promise<AgentRunResult> {
+    const choose = chooserFor(spec, options);
+    if (choose === undefined) return siteRun.call(this, spec, threadId, input, options);
+    return choose(spec, threadId, input).then(async (choice) => {
+      const result = await siteRun.call(this, choice.spec, threadId, input, options);
+      await choice.done(result.output);
+      return result;
+    });
+  };
+  proto.stream = function sheetStream(
+    this: AgentRuntime,
+    spec: AgentRunSpec,
+    threadId: string,
+    input: string,
+    options?: AgentRunOptions,
+  ): AsyncIterable<AgentEvent> {
+    const choose = chooserFor(spec, options);
+    if (choose === undefined) return siteStream.call(this, spec, threadId, input, options);
+    const self = this;
+    return (async function* sheetEvents(): AsyncGenerator<AgentEvent> {
+      const choice = await choose(spec, threadId, input);
+      for await (const event of siteStream.call(self, choice.spec, threadId, input, options)) {
+        if (event.type === 'done') await choice.done(event.result.output);
+        yield event;
+      }
+    })();
+  };
   proto[INSTALLED] = true;
 }
 
@@ -517,9 +564,13 @@ export function configureTurnRuntimeWrap(options: TurnRuntimeWrapOptions): void 
   current.foreignGuard = options.foreignGuard === true;
   current.allAgents = options.allAgents === true;
   current.log = options.log;
+  current.sheetMode = options.sheetMode;
   configureTurnFileBuffer({ enabled: options.enabled, log: options.log });
   // Файлы без задания в боте сайта (.70): обёртка нужна, даже когда прочие выключены.
-  if (options.enabled || options.stepTextEnabled || current.foreignGuard) install();
+  if (options.enabled || options.stepTextEnabled || current.foreignGuard ||
+    current.sheetMode !== undefined) {
+    install();
+  }
 }
 
 /** Установить обёртки рантайма для перехвата файлов сайта (вызывает сборка агентов). */

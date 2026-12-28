@@ -14,6 +14,8 @@ import { pragmatikaRuntime } from './runtime';
 export const FILE_NOTICE_QUERY = 'Сотрудник прислал файл';
 /** Начало служебной строки о файле в запросе хода: прямой приём и файл портала. */
 const FILE_NOTICE_LINE = /^Сотрудник прислал (?:в чат )?файл «/mu;
+/** Та же строка с именем файла. */
+const FILE_NAME_LINE = /^Сотрудник прислал (?:в чат )?файл «(.*)», /gmu;
 /** Окно поиска реплик с файлом, часов: дальше подпись не нужна сверке. */
 const SEARCH_WINDOW_HOURS = 24;
 const MS_PER_HOUR = 3_600_000;
@@ -39,6 +41,12 @@ export function employeeLineOf(turnText: string): string | undefined {
   if (!FILE_NOTICE_LINE.test(turnText)) return turnText;
   const caption = captionOf(turnText);
   return caption === '' ? undefined : caption;
+}
+
+/** Имена вложений из служебных строк запроса и слова самого сотрудника без этих строк. */
+export function turnAttachments(turnText: string): { files: string[]; text: string } {
+  const files = [...turnText.matchAll(FILE_NAME_LINE)].map(([, name = '']) => name);
+  return { files, text: files.length === 0 ? turnText : captionOf(turnText) };
 }
 
 /** Что нужно сверке, чтобы дописать подписи: поиск по истории и часы. */

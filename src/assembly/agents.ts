@@ -97,6 +97,7 @@ import { HttpDocumentFormsClient } from '../document-forms-client';
 import { configureEmptyReplyGuard } from './empty-reply-guard';
 import { configureSuspendedRelease } from './suspended-thread-release';
 import { installVoiceIncoming } from './voice-incoming';
+import { createSheetModeChooser } from '../price-sheet-mode';
 import { withPriceRecap } from '../price-turn-recap';
 import { watchChatFailures } from '../chat-failure-watch';
 import { configureFillReportGuard } from './fill-report-guard';
@@ -393,6 +394,11 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     allAgents: project.STEP_TEXT_ALL_AGENTS_ENABLED === 'true',
     pricesAgentId: PRICES_AGENT_ID,
     log: services.log,
+    // .84l: узкий режим правки xlsx; выключен - spec агента прежний.
+    sheetMode: project.PRICE_SHEET_MODE_ENABLED === 'true' &&
+      project.PRICE_EDIT_FIRST_ENABLED === 'true'
+      ? createSheetModeChooser({ state: services.state, clock: services.clock, log: services.log })
+      : undefined,
   });
   // Список «заполнено / осталось» (п.11): в конце хода код проверяет, что он дошёл.
   configureFillReportGuard({
