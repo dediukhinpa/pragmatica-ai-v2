@@ -114,6 +114,7 @@ const REMOVE_WORD = whole(
   'удали|удалить|удалите|удаляй|удаляйте|удаляем|убери|уберите|убрать|убирай|убирайте|' +
   'убираем|исключи|исключите|исключить|выкинь|выкиньте|вычеркни|вычеркните',
 );
+const KEEP_VERB = whole('остав(?:ь|ьте|ить)');
 const KEEP_WORD = whole('остав(?:ь|ьте|ить)|только');
 /** Выбор варианта из вопроса: «все подходящие», «только по названию». */
 const VARIANT_WORD = whole(
@@ -210,7 +211,8 @@ function unexplained(
       (found) => (numbers.has(numberOf(found)) ? ' ' : found));
   const explained = (word: string): boolean =>
     WRAPPER.test(word) || (keep ? KEEP_WORD : removes ? REMOVE_WORD : NOTHING).test(word) ||
-    (chosen && VARIANT_WORD.test(word)) || (only.length > 0 && word === 'только') ||
+    (chosen && VARIANT_WORD.test(word)) ||
+    (only.length > 0 && /^(?:только|остальн\p{L}{0,3})$/u.test(word)) ||
     (rowsAsked.size > 0 && /^(?:ю|ую|я|й|ые)$/u.test(word)) ||
     condition.some((asked) => sameWord(word, asked)) ||
     (fills.length > 0 && (PRICE_WORD.test(word) || spokenNumbers(word).size > 0 ||
@@ -244,8 +246,13 @@ export function saidDelete(
 ): boolean {
   if (requests.length === 0) return true;
   const said = lower(reply);
+  const words = normalize(said).split(' ');
+  // Без глагола строки не уходят: «зефир плюс 10%» и просто «зефир» - не просьба удалить
+  const ordered = requests.every(({ keep }) =>
+    words.some((word) => (keep === true ? KEEP_VERB : REMOVE_WORD).test(word)));
   // «Убрать зефир?» - вопрос сотрудника, а не просьба
-  return !said.includes('?') && requests.every((request) => namesCondition(request, said)) &&
+  return ordered && !said.includes('?') &&
+    requests.every((request) => namesCondition(request, said)) &&
     unexplained(call, said, count).length === 0;
 }
 
@@ -422,6 +429,32 @@ export function unclearFill(call: Call, reply: string, titles: readonly string[]
   const lines = [...rowNumbersOf(said)].filter((row) => !rows.has(row))
     .map((row) => `строка ${row}`);
   return [...new Set([...unexplained(call, said, 0, titles), ...lines, ...unsaid])];
+}
+
+/** «Ещё», «потом»: второе действие поверх первого, а не вместо него. */
+const STACKED = whole('еще|дополнительно|сверху|потом|затем');
+const PREPOSITIONS: ReadonlySet<string> = new Set(['на', 'у', 'по', 'для']);
+
+/**
+ * Сказано ли прямо, что расчёт идёт по всему столбцу, когда рядом есть расчёт части строк. Слова
+ * отбора part этого не доказывают: «всем зефирам» - о зефире.
+ */
+export function saysWholeColumn(reply: string, only: readonly DeleteRequest[]): boolean {
+  const words = normalize(lower(turnAttachments(reply).text).replace(HARMLESS, ' ')).split(' ');
+  if (words.some((word) => STACKED.test(word))) return false;
+  const part = wordsOf(only.flatMap(({ items = [], text, weight }) => [...items, text, weight]));
+  const after = (at: number): boolean => {
+    const next = words.slice(at).find((word) => !PREPOSITIONS.has(word));
+    return next !== undefined && part.some((own) => sameWord(next, own));
+  };
+  return words.some((word, at) => {
+    const next = words[at + 1] ?? '';
+    if (/^остальн/u.test(word)) return true;
+    if (word === 'всем') return !after(at + 1);
+    const phrase = (/^все[х]?$/u.test(word) && /^цен/u.test(next)) ||
+      (/^(?:весь|всего|всему)$/u.test(word) && /^(?:столб|прайс|ассортимент)/u.test(next));
+    return phrase && !after(at + 2);
+  });
 }
 
 const MAX_QUESTION_NAMES = 5;

@@ -15,7 +15,8 @@ import { openPriceSource } from './agents/prices/price-sources';
 import { parsePriceCell } from './agents/prices/table-rows';
 import { XLSX_MIME } from './adapters/xlsx-core';
 import {
-  fillSheet, priceColumnLetters, titlesOf, type FillOutcome, type FillSpec,
+  fillSheet, findColumns, gridOf, normalize, priceColumnLetters, titlesOf,
+  type FillOutcome, type FillSpec,
 } from './price-sheet/fill';
 import { parseStep, parseVatTarget, type PriceStep } from './price-sheet/steps';
 import { headerLines, insertHeader, type PriceHeader } from './price-sheet/header';
@@ -32,7 +33,8 @@ import {
 import { withEmployeeReason } from './employee-reason';
 import {
   confirmQuestion, employeeSaid, noteEmployeeSaid, repeatedAction, restNote,
-  roundKey, saidChoice, saidDelete, saidNumber, saidSection, unclearFill, unsaidColumns,
+  roundKey, saidChoice, saidDelete, saidNumber, saidSection, saysWholeColumn, unclearFill,
+  unsaidColumns,
 } from './price-sheet-guards';
 import { previousActions } from './price-turn-recap';
 import { turnAttachments } from './turn-captions';
@@ -448,6 +450,7 @@ function runFill(
   book: PriceWorkbook,
   fill: SheetInput['fills'][number],
   picked?: ReadonlyArray<{ sheet: string; row: number }>,
+  skip: ReadonlyArray<{ sheet: string; row: number }> = [],
 ): { done: FillOutcome[]; skipped: string[] } {
   const spec = specOf(fill);
   if (picked !== undefined) {
@@ -459,12 +462,16 @@ function runFill(
       skipped: [],
     };
   }
+  const on = (sheet: string): FillSpec => ({
+    ...spec,
+    skip: new Set(skip.filter((item) => item.sheet === sheet).map(({ row }) => row)),
+  });
   if (fill.sheet !== undefined) {
-    return { done: [fillSheet(book, fill.sheet, spec)], skipped: [] };
+    return { done: [fillSheet(book, fill.sheet, on(fill.sheet))], skipped: [] };
   }
   const outcomes: FillOutcome[] = [];
   for (const sheet of book.sheets) {
-    const outcome = fillSheet(book, sheet, spec);
+    const outcome = fillSheet(book, sheet, on(sheet));
     outcomes.push(outcome);
     if (outcome.byLetter && outcome.status === 'filled') break;
   }
@@ -957,6 +964,51 @@ function pickPriceRows(
   };
 }
 
+/** Столбцы, в которые пишет расчёт: по листам, подпись и буква одного столбца совпадают. */
+function targetColumns(book: PriceWorkbook, fill: SheetInput['fills'][number]): string[] {
+  return (fill.sheet === undefined ? book.sheets : [fill.sheet]).map((sheet) => {
+    const [col] = findColumns(gridOf(book, sheet), fill.target).cols;
+    return `${sheet}!${col ?? normalize(fill.target)}`;
+  });
+}
+
+const sameColumn = (
+  book: PriceWorkbook, one: SheetInput['fills'][number], other: SheetInput['fills'][number],
+): boolean => {
+  const columns = new Set(targetColumns(book, one));
+  return targetColumns(book, other).some((column) => columns.has(column));
+};
+
+/** Отборы расчётов, делящих столбец с расчётом по всему столбцу. */
+function mixedParts(book: PriceWorkbook, fills: SheetInput['fills']): DeleteRequest[] {
+  const whole = fills.filter((fill) => fill.only === undefined);
+  return fills.flatMap((fill) => (fill.only !== undefined &&
+    whole.some((other) => sameColumn(book, fill, other)) ? [fill.only] : []));
+}
+
+const ONE_FILL =
+  'Файл не отправлен: в одном вызове расчёт всего столбца и расчёт части строк того же ' +
+  'столбца, а реплика не говорит о всём столбце прямо. Передай один расчёт; если нужны оба, ' +
+  'спроси сотрудника: весь столбец или часть строк?';
+
+type Picks = Map<SheetInput['fills'][number], Extract<RowPick, { status: 'ok' }>['rows']>;
+
+/** Что в отборах расчётов дало бы неверную цену: строка считалась бы дважды или по-разному. */
+function clashOf(book: PriceWorkbook, picks: Picks, fills: SheetInput['fills']): string {
+  const parts = [...picks];
+  for (const [at, [fill, rows]] of parts.entries()) {
+    const taken = new Set(rows.map(({ sheet, row }) => `${sheet}!${row}`));
+    const twice = parts.slice(at + 1).some(([other, more]) => sameColumn(book, fill, other) &&
+      more.some(({ sheet, row }) => taken.has(`${sheet}!${row}`)));
+    if (twice) return 'отборы only пересекаются: одни и те же строки посчитались бы дважды';
+    const rounded = fills.some((other) => other.only === undefined &&
+      sameColumn(book, fill, other) &&
+      stableHash(other.round ?? 0) !== stableHash(fill.round ?? 0));
+    if (rounded) return 'округление у всего столбца и у части строк разное: передай одинаковое';
+  }
+  return '';
+}
+
 /** Книга для правки: xlsx как есть, старый xls переводит сервис документов. */
 type OpenedBook =
   | { book: PriceWorkbook; name: string; note: string }
@@ -1390,6 +1442,11 @@ async function updateSheet(
       fills: [...(earlier?.edits.fills ?? []), ...call.fills],
       header: call.header ?? earlier?.edits.header,
     }, said, columnTitles(book));
+    const parts = mixedParts(
+      book, expandAll(book, [...(earlier?.edits.fills ?? []), ...call.fills]));
+    if (parts.length > 0 && !saysWholeColumn(said, parts)) {
+      return { ...EMPTY, status: 'refused', message: ONE_FILL };
+    }
     if (unclear.length > 0) {
       return {
         ...EMPTY,
@@ -1453,14 +1510,23 @@ async function updateSheet(
   }
   const fills: FillLine[] = [];
   const skippedSheets = new Set<string>();
+  // Отбор всех частей до расчётов: их строки расчёт всего столбца обходит
+  const picks: Picks = new Map();
   for (const fill of planned) {
-    let picked: Extract<RowPick, { status: 'ok' }>['rows'] | undefined;
-    if (fill.only !== undefined) {
-      const pick = pickPriceRows(book, fill, fill.only, withRows, known);
-      if (pick.status !== 'ok') return pick.output;
-      picked = pick.rows;
-    }
-    const { done: ran, skipped } = runFill(book, fill, picked);
+    if (fill.only === undefined) continue;
+    const pick = pickPriceRows(book, fill, fill.only, withRows, known);
+    if (pick.status !== 'ok') return pick.output;
+    picks.set(fill, pick.rows);
+  }
+  const clash = clashOf(book, picks, planned);
+  if (clash !== '') {
+    return { ...EMPTY, status: 'refused', message: `Файл не отправлен: ${clash}.` };
+  }
+  for (const fill of planned) {
+    const picked = picks.get(fill);
+    const own = picked !== undefined ? [] : [...picks]
+      .filter(([other]) => sameColumn(book, fill, other)).flatMap(([, rows]) => rows);
+    const { done: ran, skipped } = runFill(book, fill, picked, own);
     const outcomes: FillLine[] = ran.map((item) => (picked === undefined ? item : {
       ...item,
       names: picked.filter(({ sheet, row }) =>

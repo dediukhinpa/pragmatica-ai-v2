@@ -32,6 +32,8 @@ export interface FillSpec {
   round: PriceRound;
   /** Считать только эти строки; не задано - все. */
   rows?: ReadonlySet<number> | undefined;
+  /** Эти строки не считать: у них свой расчёт того же столбца. */
+  skip?: ReadonlySet<number> | undefined;
 }
 
 /** Столбец листа для ответа модели: настоящая буква Excel и подпись. */
@@ -474,6 +476,7 @@ export function fillSheet(book: PriceWorkbook, sheet: string, spec: FillSpec): F
   const totals: number[] = [];
   for (const row of grid.rows) {
     if (row <= grid.headerEnd || spec.rows?.has(row) === false) continue;
+    if (spec.skip?.has(row) === true) continue;
     const cells = grid.byRow.get(row) ?? new Map<number, SheetCell>();
     const priceCell = cells.get(source);
     // Цену «=N» отобранной строке ставим и там, где прежней цены числом нет
