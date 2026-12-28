@@ -33,8 +33,8 @@ import {
 import { withEmployeeReason } from './employee-reason';
 import {
   confirmQuestion, employeeSaid, noteEmployeeSaid, repeatedAction, restNote,
-  roundKey, saidChoice, saidDelete, saidNumber, sameWord, saidSection, saysWholeColumn,
-  unclearFill, unsaidColumns, wordsOf,
+  roundKey, saidChoice, saidDelete, saidNumber, namesAmount, sameWord, saidSection, saysWholeColumn,
+  unclearFill, unsaidAmount, unsaidColumns, wordsOf,
 } from './price-sheet-guards';
 import { previousActions } from './price-turn-recap';
 import { turnAttachments } from './turn-captions';
@@ -896,7 +896,22 @@ function rowsReport(rows: NonNullable<SheetOutput['rows']>): string {
 const MAX_CHANGED_NAMES = 5;
 
 /** Расчёт по отобранным строкам: сколько, какие и пример «было -> стало». */
-function changedReport({ sheet, target, written, samples, names = [] }: FillLine): string {
+const ROUND_WORDS: Readonly<Record<string, string>> = { up: ' вверх', down: ' вниз' };
+
+/** Что сделано с ценой словами: «+10%», «округлено до 50 вверх». */
+function actionOf({ samples, round }: FillLine): string {
+  const steps = [...new Set(samples.map(({ how }) => how).filter((how) => how !== ''))];
+  const [to, mode = ''] = round?.split(':') ?? [];
+  const parts = [
+    ...steps,
+    ...(to === undefined
+      ? [] : [`округлено до ${to.replace('.', ',')}${ROUND_WORDS[mode] ?? ''}`]),
+  ];
+  return parts.length === 0 ? '' : ` (${parts.join('; ')})`;
+}
+
+function changedReport(outcome: FillLine): string {
+  const { sheet, target, written, samples, names = [] } = outcome;
   const [sample] = samples;
   const shown = names.slice(0, MAX_CHANGED_NAMES).join('; ');
   return (
@@ -904,7 +919,7 @@ function changedReport({ sheet, target, written, samples, names = [] }: FillLine
     (written > MAX_CHANGED_NAMES ? '; …' : '') +
     (sample === undefined
       ? '' : `, например ${sample.price === 0 ? 'пусто' : sample.price} -> ${sample.result}`) +
-    ', остальные не менялись'
+    `, остальные не менялись${actionOf(outcome)}`
   );
 }
 
@@ -912,6 +927,10 @@ type FillLine = FillOutcome & { round?: string; names?: string[] | undefined };
 
 function fillReport(outcome: FillLine): string {
   if (outcome.names !== undefined) return changedReport(outcome);
+  return `${plainReport(outcome)}${actionOf(outcome)}`;
+}
+
+function plainReport(outcome: FillLine): string {
   const { sheet, source, target, written, priceRows, targetIsNew, replacedFormulas } = outcome;
   return (
     `лист «${sheet}»: столбец ${target}${targetIsNew ? ' (новый)' : ''} рассчитан от столбца ` +
@@ -1292,6 +1311,20 @@ async function guardRows(
   };
 }
 
+/** Вопрос о числе расчёта, которого сотрудник не называл. Сохранённый расчёт уже проверен. */
+function askAmount(
+  context: ToolContext, call: SheetInput, said: string, open: OpenQuestion | null,
+): string | undefined {
+  const saved = restSchema.safeParse(open?.record.rest).data?.fills;
+  if (call.fills.length === 0 || stableHash(call.fills) === stableHash(saved ?? [])) {
+    return undefined;
+  }
+  const { text } = turnAttachments(said);
+  const before = employeeSaid(context.threadId).filter((item) => item !== text);
+  noteEmployeeSaid(context.threadId, said);
+  return unsaidAmount(call.fills, said, before);
+}
+
 /** Один вызов `updatePriceSheet`: строки, расчёт, шапка и отправка файла. */
 async function updateSheet(
   input: SheetInput,
@@ -1420,6 +1453,21 @@ async function updateSheet(
   const answers = (heard === 'answer' || heard === 'unclear') &&
     (own !== undefined || sameQuestion(open?.record, call));
   if (said !== undefined && !answers) call = fromThisReply(call, said);
+  const amountQuestion = said === undefined ? undefined : askAmount(context, call, said, open);
+  const unsaidNumbers: SheetOutput | undefined = amountQuestion === undefined ? undefined : {
+    ...EMPTY,
+    status: 'refused',
+    question: amountQuestion,
+    message:
+      'Файл не отправлен: числа для расчёта сотрудник не называл, сам их не выбирай. Задай ему ' +
+      'вопрос из поля question и закончи ход.',
+  };
+  // Без единого числа или вместе с удалением отказ сразу: «да» на вопрос об удалении выполнило
+  // бы и выдуманный процент. Иначе сначала охраны ниже: они называют, что именно непонятно
+  if (unsaidNumbers !== undefined &&
+    (call.deleteRows.length > 0 || !namesAmount(said ?? ''))) {
+    return unsaidNumbers;
+  }
   // Выполнению ответа вопрос этого хода не мешает, остальным строкам вызова - мешает
   const answered = open?.record.reply?.kind === 'answer' ? own : undefined;
   const pending = stillAsking({
@@ -1461,6 +1509,7 @@ async function updateSheet(
       return {
         ...EMPTY,
         status: 'refused',
+        ...(amountQuestion === undefined ? {} : { question: amountQuestion }),
         message:
           `Файл не отправлен: в реплике названо: ${unclear.join(', ')}. Если цена нужна не всему ` +
           'столбцу, передай в fills only (items, text, weight или rows словами сотрудника); если ' +
@@ -1469,6 +1518,7 @@ async function updateSheet(
       };
     }
   }
+  if (unsaidNumbers !== undefined) return unsaidNumbers;
   const edits = mergeEdits(earlier?.edits, call);
   const old = extensionOf(source.name) === XLS_EXTENSION;
   const withRows = edits.deleteRows.length > 0 || edits.addRows.length > 0;

@@ -3,6 +3,7 @@ import type { AgentRunSpec, Clock, WorkflowStateStore } from '@business-ai/core'
 import { z } from 'zod';
 import { loadQuestion } from './price-sheet-question';
 import { normalize } from './price-sheet/fill';
+import { namesAmount } from './price-sheet-guards';
 import { REPLY_LANGUAGE_PROMPT_RULE } from './reply-language';
 import { turnAttachments } from './turn-captions';
 import { lastTurnFileOf } from './turn-file-buffer';
@@ -192,6 +193,10 @@ export interface SheetModeDeps {
   log(event: string, fields?: Record<string, string>): void;
 }
 
+/** Просьба о расчёте цены и просьба о строках. */
+const PRICE_ASK =
+  /подним|подня|повыс|сниз|сниж|увелич|уменьш|округл|пересч|посчит|рассчит|ндс|наценк|скидк|накин/u;
+const ROW_ASK = /удал|убер|убра|убир|остав|исключ|выкин|вычерк|позиц|строк|шапк/u;
 /** «Спасибо», «нет, не надо», «ок»: просьбы в реплике нет, вызывать нечего. */
 const THANKS = /спасибо|благодар/u;
 const REFUSAL = /^(?:нет|не надо|не нужно|отмена|отбой)(?!\p{L})/u;
@@ -208,6 +213,8 @@ function mustCall(input: string, reply: string | undefined): boolean {
   const said = normalize(text);
   const asks = SHEET_WORD.test(text.replaceAll('ё', 'е'));
   if (REFUSAL.test(said) || ACK_ONLY.test(said) || (THANKS.test(said) && !asks)) return false;
+  // Просьба о цене без числа: пусть спросит текстом, а не выдумывает его в вызове
+  if (PRICE_ASK.test(said) && !ROW_ASK.test(said) && !namesAmount(input)) return false;
   return reply === 'unclear' || files.length > 0 || asks;
 }
 

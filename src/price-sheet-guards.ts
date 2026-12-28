@@ -30,6 +30,9 @@ export function noteEmployeeSaid(threadId: string, input: string, now = Date.now
   if (saidByThread.size > SAID_MAX_THREADS && oldest !== undefined) saidByThread.delete(oldest);
 }
 
+/** Тесты: забыть реплики всех тредов. */
+export const forgetEmployeeSaidForTests = (): void => saidByThread.clear();
+
 /** Реплики треда за срок памяти. */
 export const employeeSaid = (threadId: string, now = Date.now()): string[] =>
   (saidByThread.get(threadId) ?? [])
@@ -128,6 +131,7 @@ const PRICE_WORD = whole(
   'опт|розн|ставк|ассортимент)\\p{L}*|постав(?:ь|ьте|ить)?|сот(?:ен|ни|ых|ые)|' +
   'цел(?:ых|ого|иком)|руб(?:ль|ля|лей|лю|ли|лям|лях)?|добав\\p{L}{0,3}|кажд\\p{L}{0,3}|' +
   'наш\\p{L}{0,2}|' +
+  'пополам|половин\\p{L}{0,2}|вполовину|трет(?:ь|и)|четверт(?:ь|и)|коэффициент\\p{L}{0,2}|' +
   'нов(?:ый|ую|ая|ое|ом|ой)|весь|всем|всему|всех|всей|вся|всю|да|а|на|до|от|к|у|за|для|при|' +
   'если|случае|вверх|вниз|кратно|плюс|минус|раз|раза|будет|равна|равно|выше|ниже|дороже|' +
   'дешевле|лучше|одной|можешь|можно|нужно|надо|ндс|ррц|р|%|' +
@@ -142,6 +146,9 @@ const HEADER_WORDS = whole('добав\\p{L}{1,4}|шапк\\p{L}|описани\
 /** Отрицание из названия позиции условием реплику не объясняет. */
 const NEGATIONS: ReadonlySet<string> = new Set(['не', 'ни', 'без', 'нет']);
 const MIN_CONDITION_WORD = 3;
+const THOUSANDTHS = 1000;
+/** Без хвоста двоичной дроби: (1,7 - 1) * 100 - ровно 70. */
+const tidy = (value: number): number => Math.round(value * THOUSANDTHS) / THOUSANDTHS;
 const NOTHING = /(?!)/u;
 
 interface Call {
@@ -197,6 +204,11 @@ function unexplained(
     ...numbersOf([
       ...steps, ...equals, ...fills.map(({ round }) => round?.to), ...values, ...condition,
     ].join('\n')),
+    // «+70%» и «коэффициент 1,7» - одно действие
+    ...steps.flatMap((step) => {
+      const label = parseStep(step)?.label;
+      return label === undefined ? [] : writtenAs(label).map(tidy);
+    }),
   ]);
   const keep = deleteRows.some((request) => request.keep === true);
   const chosen = conditions.some((request) => request.match !== undefined);
@@ -411,6 +423,118 @@ export function unsaidColumns(
     .map(({ column }) => column)))];
 }
 
+/** Доли словами: числа, которыми их записывает вызов. */
+const FRACTIONS: ReadonlyArray<readonly [RegExp, readonly number[]]> = [
+  [/пополам|половин|вполовину/u, [2, 50, 0.5]],
+  [/(?<!\p{L})трет(?:ь|и)(?!\p{L})/u, [3, 33, 33.3, 33.33]],
+  [/четверт(?:ь|и)(?!\p{L})/u, [4, 25, 0.25]],
+];
+/** До чего округлить, словами: разряд после «до» или «округли». */
+const PLACES: ReadonlyArray<readonly [string, number]> = [
+  ['рубл|цел', 1], ['десят(?:ков|ки|ок|и)', 10], ['сот(?:ен|ни|ня|ню)|ста(?!\\p{L})', 100],
+  ['тысяч', 1000], ['копе', 0.01],
+];
+const WEIGHTS = /\d+(?:[.,]\d+)?\s*(?:кг|грамм\p{L}*|гр?|мл|л)(?!\p{L})/gu;
+const PERCENT_BASE = 100;
+const SAME = 0.005;
+const KOPECKS = 0.01;
+
+/** Разряды округления, названные словами; «без копеек» - до рубля. */
+function placesOf(said: string): number[] {
+  const out = PLACES
+    .filter(([forms]) => new RegExp(`(?:до|округл\\p{L}*)[^.]*?(?<!\\p{L})(?:${forms})`, 'u')
+      .test(said))
+    .map(([, to]) => to);
+  return /без копе/u.test(said) ? [...out, 1] : out;
+}
+
+/** Числа реплики, которыми можно менять цену: цифрами и словами, веса не в счёт. */
+function amountsOf(said: string): number[] {
+  const text = lower(said).replace(WEIGHTS, ' ');
+  return [
+    ...numbersOf(text), ...spokenNumbers(text),
+    ...FRACTIONS.filter(([form]) => form.test(text)).flatMap(([, values]) => values),
+  ];
+}
+
+/** Названо ли в реплике хоть какое-то число для расчёта или округления. */
+export const namesAmount = (reply: string): boolean => {
+  const said = lower(turnAttachments(reply).text);
+  return amountsOf(said).length > 0 || placesOf(said).length > 0;
+};
+
+const LOWERS = /снизь|сниж|сниз|скидк|уменьш|убав|минус|дешевле/u;
+const RAISES = /подним|подня|повыс|увелич|наценк|накин|прибав|плюс|дороже/u;
+/** «Да», «так же», «ещё раз»: число уже прозвучало в разговоре. */
+const AGREES =
+  /^(?:(?:да|ага|угу|ок|окей|хорошо|давай|давайте|верно|согласен|согласна|все)(?: |$))+$/u;
+
+/** Число действия и равные ему записи: «+70%» и «×1,7» - одно и то же. */
+function writtenAs(label: string): number[] {
+  const [value = 0] = numbersOf(label);
+  if (label.includes('НДС') || label.includes('руб') || label.startsWith('=')) return [value];
+  if (label.includes('%')) {
+    return [value, 1 + value / PERCENT_BASE, 1 - value / PERCENT_BASE];
+  }
+  return [value, (value - 1) * PERCENT_BASE, (1 - value) * PERCENT_BASE, 1 / value];
+}
+
+/** Действие идёт против слов сотрудника: «снизь» с плюсом, «наценка» с минусом. */
+function againstWords(label: string, said: string): boolean {
+  const step = parseStep(label.replace('×', '*').replace('÷', '/'));
+  if (step === null || label.includes('НДС') || label.startsWith('=')) return false;
+  const up = step.factor > 1 || step.add > 0;
+  const down = step.factor < 1 || step.add < 0;
+  const [lowers, raises] = [LOWERS.test(said), RAISES.test(said)];
+  return (up && lowers && !raises) || (down && raises && !lowers);
+}
+
+/**
+ * Числа расчёта, которых сотрудник не называл: модель подставляла процент на «подними цены».
+ * Реплика без чисел берёт их из прошлых реплик `earlier`; на «да» и «так же» проверки нет.
+ * Возвращает вопрос сотруднику или пусто.
+ */
+export function unsaidAmount(
+  fills: readonly FillCall[], reply: string, earlier: readonly string[],
+): string | undefined {
+  const said = lower(turnAttachments(reply).text);
+  if (AGREES.test(normalize(said)) || AGAIN.test(said)) return undefined;
+  const silent = !namesAmount(reply);
+  const amounts = silent ? earlier.flatMap((item) => amountsOf(item)) : amountsOf(said);
+  const places = silent ? earlier.flatMap((item) => placesOf(lower(item))) : placesOf(said);
+  const named = (values: readonly number[]): boolean =>
+    values.some((value) => amounts.some((amount) => Math.abs(amount - value) < SAME));
+  for (const fill of fills) {
+    for (const text of stepsOf(fill)) {
+      const label = parseVatTarget(text) === null
+        ? parseStep(text)?.label : `${parseVatTarget(text)?.to}% НДС`;
+      if (label === undefined) continue;
+      const [value] = numbersOf(label);
+      const identity = /^[×÷]/u.test(label) && value === 1;
+      if (!identity && (!named(writtenAs(label)) || againstWords(label, said))) {
+        return 'На сколько изменить цены?';
+      }
+    }
+    const to = fill.round?.to;
+    // До копеек код считает и без просьбы
+    if (to !== undefined && to !== KOPECKS && !named([to]) && !places.includes(to)) {
+      return 'До какого числа округлить?';
+    }
+  }
+  return undefined;
+}
+
+const AROUND_PRICE =
+  new RegExp(
+    '(?:(?:по|от|за) (?:\\p{L}+|\\d+)(?: руб\\p{L}*)?(?: и)?|\\d+(?: руб\\p{L}*)? (?:и|или)) ' +
+    '(?:дороже|дешевле|выше|ниже)', 'u',
+  );
+/** «По сто рублей и дороже»: число стоит перед сравнением. */
+const statesPriceFirst = (said: string): boolean => {
+  const found = AROUND_PRICE.exec(normalize(said))?.[0];
+  return found !== undefined && amountsOf(found).length > 0;
+};
+
 const COMPARISON =
   /(?<!\p{L})(дешевле|дороже|выше|ниже|от|до)[\s,]+(\p{L}+|\d+(?:[.,]\d+)?)(\s*%)?/gu;
 const LARGE_NUMERAL = /^(?:сот|тысяч|полтыс)/u;
@@ -422,7 +546,11 @@ const LARGE_NUMERAL = /^(?:сот|тысяч|полтыс)/u;
 function hasPriceCondition(said: string, rounds: ReadonlySet<number>): boolean {
   return [...said.matchAll(COMPARISON)].some(([, word = '', next = '', percent]) => {
     const amount = numberOf(next);
-    if (percent !== undefined || (word === 'до' && rounds.has(amount))) return false;
+    // «Округли до ста», «до сотен»: это разряд округления, а не порог цены
+    const place = [amount, ...spokenNumbers(next), ...placesOf(`до ${next}`)];
+    if (percent !== undefined || (word === 'до' && place.some((value) => rounds.has(value)))) {
+      return false;
+    }
     return !Number.isNaN(amount) || next === 'чем' || LARGE_NUMERAL.test(next) ||
       spokenNumbers(next).size > 0;
   });
@@ -446,7 +574,7 @@ export function unclearFill(call: Call, reply: string, titles: readonly string[]
   const rounds = new Set(
     call.fills.flatMap(({ round }) => (round === undefined ? [] : [round.to])));
   if (call.fills.some(({ only, byColumn }) => only === undefined && byColumn === undefined) &&
-    hasPriceCondition(said, rounds)) {
+    (hasPriceCondition(said, rounds) || statesPriceFirst(said))) {
     unsaid.push('условие по цене');
   }
   const rows = new Set([...call.deleteRows, ...call.fills.map(({ only }) => only)]
