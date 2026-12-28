@@ -350,6 +350,7 @@ export const KIND_MEASURE_FILES: readonly string[] = [
   'src/price-turn-recap.ts',
   'src/price-reply-words.ts',
   'src/price-sheet-mode.ts',
+  'src/price-sheet-guards.ts',
   'src/employee-reason.ts',
   'src/price-sheet/steps.ts',
   'src/turn-file-buffer.ts',

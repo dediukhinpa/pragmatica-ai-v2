@@ -90,6 +90,7 @@ const OWNED_ROOT_FILES = [
   'price-turn-recap.ts',
   'price-reply-words.ts',
   'price-sheet-mode.ts',
+  'price-sheet-guards.ts',
   'xls-convert-client.ts',
   'price-column-client.ts',
   'price-edit-db-write.ts',

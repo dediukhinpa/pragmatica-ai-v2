@@ -1,0 +1,166 @@
+import { parseStep, parseVatTarget } from './price-sheet/steps';
+import { normalize } from './price-sheet/fill';
+import { likenessOf, weightsOf, type AddRequest, type DeleteRequest }
+  from './price-sheet/select-rows';
+import { turnAttachments } from './turn-captions';
+
+/**
+ * Охраны правки прайса (бой 28.12): модель удаляла строки по номерам из readPriceFile, повторяла
+ * сделанный процент, выдумывала вес и значения новой строки. Здесь код сверяет вызов с тем, что
+ * сотрудник написал в этой реплике. Реплики нет - охраны молчат.
+ */
+
+const MS_PER_HOUR = 3_600_000;
+/** Сколько реплик сотрудника помним и сколько часов. */
+const SAID_MAX_TURNS = 6;
+const SAID_TTL_MS = 12 * MS_PER_HOUR;
+const SAID_MAX_THREADS = 500;
+
+/** Реплики сотрудника по тредам: только память процесса. */
+const saidByThread = new Map<string, Array<{ text: string; at: number }>>();
+
+/** Запомнить слова реплики (без служебных строк о файлах). */
+export function noteEmployeeSaid(threadId: string, input: string, now = Date.now()): void {
+  const text = turnAttachments(input).text;
+  const known = saidByThread.get(threadId) ?? [];
+  const others = known.filter((item) => item.text !== text);
+  saidByThread.delete(threadId);
+  saidByThread.set(threadId, [...others, { text, at: now }].slice(-SAID_MAX_TURNS));
+  const [oldest] = saidByThread.keys();
+  if (saidByThread.size > SAID_MAX_THREADS && oldest !== undefined) saidByThread.delete(oldest);
+}
+
+/** Реплики треда за срок памяти. */
+export const employeeSaid = (threadId: string, now = Date.now()): string[] =>
+  (saidByThread.get(threadId) ?? [])
+    .filter(({ at }) => now - at < SAID_TTL_MS).map(({ text }) => text);
+
+const lower = (text: string): string => text.toLowerCase().replaceAll('ё', 'е');
+
+/** Число записи: «1 200» и «90,50» - те же, что 1200 и 90.5. */
+const numberOf = (text: string): number =>
+  Number(text.replace(/[ \u00a0]/gu, '').replace(',', '.'));
+const NUMBER = /\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?/gu;
+const RANGE = /(\d+)\s*(?:-|–|—|по)\s*(\d+)/gu;
+/** Шире диапазон номеров не разворачивается. */
+const MAX_RANGE = 5000;
+
+/** Числа реплики; разделитель тысяч читается и слитно, и по частям. */
+function numbersOf(text: string): Set<number> {
+  const whole = [...text.matchAll(NUMBER)].map(([found]) => numberOf(found));
+  const parts = (text.match(/\d+(?:[.,]\d+)?/gu) ?? []).map(numberOf);
+  return new Set([...whole, ...parts]);
+}
+
+/** Номера строк реплики вместе с диапазонами «4-16», «с 4 по 16». */
+function rowNumbersOf(text: string): Set<number> {
+  const out = numbersOf(text);
+  for (const [, from = '', to = ''] of text.matchAll(RANGE)) {
+    const [first, last] = [Number(from), Number(to)];
+    if (last - first > MAX_RANGE) continue;
+    for (let row = first; row <= last; row += 1) out.add(row);
+  }
+  return out;
+}
+
+/** Слова запроса есть в тексте, с учётом окончаний. */
+const mentions = (text: string, wanted: string): boolean =>
+  likenessOf(text, wanted) !== 'none';
+
+/** Есть ли в реплике то, чем условие задаёт строки. */
+export function saidDelete(request: DeleteRequest, said: string): boolean {
+  const { rows, items, text, weight } = request;
+  if (rows !== undefined) {
+    const named = rowNumbersOf(said);
+    if (!rows.every((row) => named.has(row))) return false;
+  }
+  if (items !== undefined && !items.every((item) => mentions(said, item))) return false;
+  if (text !== undefined && !mentions(said, text)) return false;
+  if (weight === undefined) return true;
+  const [wanted] = weightsOf(weight);
+  return wanted === undefined ? mentions(said, weight) : weightsOf(said).includes(wanted);
+}
+
+/** «Ещё раз», «так же»: сотрудник сам просит повторить действие. */
+const AGAIN = /еще раз|повтор|стольк|так ?же|то ?же|аналогичн|снова|опять/u;
+/** Число словами: какое именно действие названо, кодом не проверить. */
+const NUMBER_WORD = new RegExp(
+  '(?<!\\p{L})(?:один|одну|два|две|двух|три|трех|четыр|пять|пяти|шесть|шести|семь|семи|восемь|' +
+  'восьми|девять|девяти|десять|десяти|\\p{L}+надцат\\p{L}{1,2}|двадцат[ьи]|тридцат[ьи]|сорок|' +
+  '\\p{L}+десят|девяност[оа]|сто|ста|вдвое|втрое|вчетверо|полтора|половин\\p{L}*)(?!\\p{L})',
+  'u',
+);
+/** Реплика сама говорит об округлении: повтор округления - это новая просьба. */
+const ROUNDING = /округл|десят|сот[еняи]|цел|тысяч|копе/u;
+
+/** Действия прошлого хода: записи `label` и округление `шаг:вид`. */
+export interface DoneActions {
+  steps: ReadonlySet<string>;
+  rounds: ReadonlySet<string>;
+}
+
+interface FillCall {
+  steps: readonly string[];
+  byColumn?: { rules: ReadonlyArray<{ steps: readonly string[] }> } | undefined;
+  round?: { to: number; mode: string } | undefined;
+}
+
+export const roundKey = ({ to, mode }: { to: number; mode: string }): string => `${to}:${mode}`;
+
+/** Есть ли в вызове уже сделанное действие, числа которого в реплике нет. */
+export function repeatedAction(
+  fills: readonly FillCall[], done: DoneActions, input: string,
+): boolean {
+  const { files, text } = turnAttachments(input);
+  const said = lower(text);
+  if (files.length > 0 || AGAIN.test(said)) return false;
+  const numbers = numbersOf(said);
+  const inWords = NUMBER_WORD.test(said);
+  return fills.some(({ steps, byColumn, round }) => {
+    const all = [...steps, ...(byColumn?.rules.flatMap((rule) => rule.steps) ?? [])];
+    const step = !inWords && all.some((item) => {
+      const label = parseVatTarget(item) === null ? parseStep(item)?.label : undefined;
+      return label !== undefined && done.steps.has(label) &&
+        ![...numbersOf(label)].some((value) => numbers.has(value));
+    });
+    return step || (round !== undefined && done.rounds.has(roundKey(round)) &&
+      !numbers.has(round.to) && !ROUNDING.test(said));
+  });
+}
+
+/** «Такую же», «по аналогии»: значения берутся из файла, а не из слов сотрудника. */
+const LIKE_OTHER = /так(?:ую|ой|ие|ое) ?же|как у|по аналогии|аналогичн/u;
+
+/** Есть ли значение в словах сотрудника. */
+function saidValue(value: string | number, said: string): boolean {
+  const text = String(value).trim();
+  if (text === '') return true;
+  if (!Number.isNaN(numberOf(text))) return numbersOf(said).has(numberOf(text));
+  const weights = weightsOf(text);
+  if (weights.length > 0 && weights.every((item) => weightsOf(said).includes(item))) return true;
+  return mentions(said, text);
+}
+
+/** Столбцы новых строк со значениями, которых сотрудник не называл. */
+export function unsaidColumns(
+  adds: readonly AddRequest[], said: readonly string[],
+): string[] {
+  const all = lower(said.join('\n'));
+  if (LIKE_OTHER.test(lower(said.at(-1) ?? ''))) return [];
+  return [...new Set(adds.flatMap(({ section, values }) => values
+    .filter(({ value }) => !saidValue(value, all) &&
+      normalize(String(value)) !== normalize(section ?? ''))
+    .map(({ column }) => column)))];
+}
+
+const MAX_QUESTION_NAMES = 5;
+
+/** Вопрос перед удалением того, чего сотрудник не называл: названия и полное число строк. */
+export function confirmQuestion(
+  names: readonly string[], count: number, left: number, keep: boolean,
+): string {
+  const shown = names.slice(0, MAX_QUESTION_NAMES).join('; ');
+  const more = count > MAX_QUESTION_NAMES ? '; …' : '';
+  return `Удалить ${count} позиций: ${shown}${more}?` +
+    (keep ? ` Останется: ${left}.` : '') + ' Ответьте «да» или «нет».';
+}

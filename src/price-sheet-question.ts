@@ -39,7 +39,8 @@ const PRINT_CHARS = 16;
 const askedTurnEnds = new Map<string, number>();
 
 const optionSchema = z.object({
-  kind: z.enum(['name', 'column', 'section', 'all', 'other']),
+  /** `confirm` - «да» на удаление того, чего сотрудник не называл. */
+  kind: z.enum(['name', 'column', 'section', 'all', 'other', 'confirm']),
   count: z.number().int(),
   /** Заголовок столбца: по нему узнаётся «по столбцу Вес». */
   title: z.string().optional(),
@@ -94,6 +95,8 @@ const questionSchema = z.object({
   options: z.array(optionSchema),
   /** Спросившее условие, когда оно было в вызове одно; в старой записи поля нет. */
   asks: z.array(z.union([addAskSchema, deleteAskSchema])).optional(),
+  /** Спрошено подтверждение всего списка `asks`. */
+  confirm: z.boolean().optional(),
   reply: replySchema.optional(),
 });
 export type RowQuestion = z.infer<typeof questionSchema>;
@@ -320,10 +323,23 @@ function looksAnswered(words: readonly string[], options: Options): boolean {
   return all || counted || named || both || BY_WHAT.test(words.join(' '));
 }
 
+const AFFIRM: ReadonlySet<string> = new Set(
+  ('да ага ок окей хорошо давай давайте верно конечно точно подтверждаю все удаляй удаляйте ' +
+  'удаляем удали удалите убери уберите убирай').split(' '),
+);
+const FILLER: ReadonlySet<string> = new Set('ну так их эти это пожалуйста спасибо плиз'.split(' '));
+
+/** «Да», «удаляй», «все 13»; другое число или любое другое слово - не согласие. */
+function confirmed(words: readonly string[], count: number): boolean {
+  const rest = words.filter((word) => !FILLER.has(word) && !UNITS.has(word));
+  return rest.some((word) => AFFIRM.has(word) || word === String(count)) &&
+    rest.every((word) => AFFIRM.has(word) || word === String(count));
+}
+
 /** Что ответил сотрудник на вопрос. */
 export function classifyReply(
   text: string,
-  question: Pick<RowQuestion, 'options' | 'deleting' | 'keep' | 'prints'>,
+  question: Pick<RowQuestion, 'options' | 'deleting' | 'keep' | 'prints' | 'confirm'>,
 ): Pick<RowReply, 'kind' | 'index' | 'count'> {
   const said = normalize(text);
   const words = said.split(' ');
@@ -331,6 +347,11 @@ export function classifyReply(
   // Знак вопроса смотрится до нормализации: «все 13?» - не согласие, а «удали все?» решает модель
   if (text.includes('?')) return { kind: removing ? 'unclear' : 'wait' };
   if (CANCEL.test(said)) return { kind: 'cancel' };
+  if (question.confirm === true) {
+    const count = question.options[0]?.count ?? 0;
+    if (confirmed(words, count)) return { kind: 'answer', index: 0, count };
+    return { kind: otherTask(words) && !removing ? 'other' : 'unclear' };
+  }
   if (question.prints.length === 1 &&
     !(question.deleting && isVagueAll(text, words, question.keep))) {
     const index = question.deleting
@@ -450,6 +471,8 @@ export interface Gate<D extends DeleteRequest, A extends AddRequest> {
 export interface FreshChoices {
   remove(request: DeleteRequest): readonly RowChoice[];
   add(request: AddRequest): readonly RowChoice[];
+  /** Сколько строк удалит весь список условий. */
+  count(requests: readonly DeleteRequest[]): number;
 }
 
 /** Сотрудник отказался или просит другое. */
@@ -481,6 +504,15 @@ export function applyReply<D extends DeleteRequest, A extends AddRequest>(
     record.prints.includes(deletePrint(request));
   if (reply.kind === 'wait') return { ...plain, waiting: deleteRows.find(asked) };
   if (turn - reply.turn > ANSWER_TURN_LAG) return plain;
+  if (record.confirm === true) {
+    const saved = (record.asks ?? []) as D[];
+    if (reply.kind === 'unclear') {
+      // Согласия нет: вызов из одного match заменяется условием, и код спросит снова
+      return deleteRows.some(bareMatch) ? { ...plain, deleteRows: saved } : plain;
+    }
+    const same = fresh.count(saved) === reply.count;
+    return { ...plain, deleteRows: saved, ...(same ? { own: 'delete' as const } : {}) };
+  }
   const [ask] = record.asks ?? [];
   const savedDelete = ask === undefined || 'values' in ask ? undefined : ask as D;
   const savedAdd = ask !== undefined && 'values' in ask ? ask as A : undefined;
@@ -584,6 +616,8 @@ export interface AskedRows {
   addRows: readonly AddRequest[];
   /** Спросившее условие было в вызове единственным своего вида. */
   sole: boolean;
+  /** Спрошено подтверждение всех `deleteRows` разом. */
+  confirm?: boolean | undefined;
 }
 
 /** Условие для записи: только то, что задаёт строки. */
@@ -621,7 +655,10 @@ export async function saveQuestion(
     const deleting = remove !== undefined;
     const now = deps.clock.now();
     const sheet = remove?.sheet;
-    const prints = [...asked.deleteRows.map(deletePrint), ...asked.addRows.map(addPrint)];
+    const each = [...asked.deleteRows.map(deletePrint), ...asked.addRows.map(addPrint)];
+    // Подтверждение одно на весь список
+    const prints = asked.confirm === true
+      ? [stableHash(each).slice(0, PRINT_CHARS)] : each;
     const asks = deleting
       ? asked.deleteRows.map(deleteAsk)
       : asked.addRows.map(({ sheet: on, values }) => ({ sheet: on, values: [...values] }));
@@ -633,10 +670,13 @@ export async function saveQuestion(
       prints,
       // Два условия разом кодом не выполняются: второе потерялось бы
       ...(asked.sole && prints.length === 1 ? { asks } : {}),
+      ...(asked.confirm === true ? { asks, confirm: true } : {}),
       deleting,
       keep: remove?.keep === true,
       ...(sheet === undefined ? {} : { sheet }),
-      options: asked.choices.map((choice) => storedOption(choice, deleting)),
+      options: asked.choices.map((choice) => (asked.confirm === true
+        ? { kind: 'confirm' as const, count: choice.count, match: 'да' }
+        : storedOption(choice, deleting))),
     });
     rememberTurnEnd(deps, thread);
   } catch {

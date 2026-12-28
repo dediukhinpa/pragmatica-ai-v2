@@ -8,6 +8,7 @@ import type {
   AgentRuntime,
 } from '@business-ai/core';
 import { scrubPriceWords } from '../price-reply-words';
+import { noteEmployeeSaid } from '../price-sheet-guards';
 import type { SheetModeChooser } from '../price-sheet-mode';
 import { dropForeignParagraphs } from '../reply-language';
 import { cleanReasoning } from '../reply-internal-codes';
@@ -122,6 +123,17 @@ function isEmployeeTurn(options: AgentRunOptions | undefined): boolean {
 function separatesSteps(spec: AgentRunSpec, options: AgentRunOptions | undefined): boolean {
   if (!isEmployeeTurn(options) || !current.stepTextEnabled) return false;
   return current.allAgents === true || spec.id === current.pricesAgentId;
+}
+
+/** Реплика сотрудника агенту прайсов - в хранилище хода: по ней сверяются вызовы правки. */
+function noteSaid(
+  spec: AgentRunSpec, threadId: string, input: string, options: AgentRunOptions | undefined,
+): void {
+  if (spec.id !== current.pricesAgentId || !isEmployeeTurn(options)) return;
+  const store = currentTurnFiles();
+  if (store === undefined || store.closed) return;
+  store.said = input;
+  noteEmployeeSaid(threadId, input);
 }
 
 /** Возобновление хода сотрудника: агента не знаем, поэтому только при `allAgents`. */
@@ -403,12 +415,16 @@ function install(): void {
     options?: AgentRunOptions,
   ): Promise<AgentRunResult> {
     const viaStream = current.stepTextOnRun === true || current.allAgents === true;
+    const open = <T>(work: () => T): T => {
+      noteSaid(spec, threadId, input, options);
+      return work();
+    };
     if (viaStream && separatesSteps(spec, options)) {
       // Без черновика или для всех агентов (patch-147): тот же поток с файлами хода и
       // отделением текста шагов.
       return resultOfStream(
         turnStream({
-          open: () => stream.call(this, spec, threadId, input, options),
+          open: () => open(() => stream.call(this, spec, threadId, input, options)),
           separateSteps: true,
           input,
           agentId: spec.id,
@@ -419,7 +435,7 @@ function install(): void {
       options,
       input,
       spec.id,
-      () => run.call(this, spec, threadId, input, options),
+      () => open(() => run.call(this, spec, threadId, input, options)),
     );
   }
   proto.resume = function turnResume(
@@ -484,7 +500,10 @@ function install(): void {
       return stream.call(this, spec, threadId, input, options);
     }
     return turnStream({
-      open: () => stream.call(this, spec, threadId, input, options),
+      open: () => {
+        noteSaid(spec, threadId, input, options);
+        return stream.call(this, spec, threadId, input, options);
+      },
       separateSteps,
       input,
       agentId: spec.id,

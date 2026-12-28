@@ -24,10 +24,17 @@ import {
 } from './price-sheet/select-rows';
 import { PriceWorkbook } from './price-sheet/workbook';
 import {
-  applyReply, bareMatch, carriesCondition, closeQuestion, dropRowQuestion, needsHint, openQuestion,
+  applyReply, bareMatch, carriesCondition, closeQuestion, deletePrint, dropRowQuestion,
+  needsHint, openQuestion,
   questionOf, saveQuestion, type OpenQuestion,
 } from './price-sheet-question';
 import { withEmployeeReason } from './employee-reason';
+import {
+  confirmQuestion, employeeSaid, noteEmployeeSaid, repeatedAction, roundKey, saidDelete,
+  unsaidColumns,
+} from './price-sheet-guards';
+import { previousActions } from './price-turn-recap';
+import { turnAttachments } from './turn-captions';
 import { currentTurnFiles, lastTurnFileOf, type TurnFileStore } from './turn-file-buffer';
 import type { XlsConverter } from './xls-convert-client';
 
@@ -155,12 +162,17 @@ const fillSchema = z.object({
   // Лишнее поле не отбрасывается молча: файл ушёл бы без части просьбы
 }).strict(`Лишнее поле в fills. Действия над ценой передавай в steps: ${STEP_FORMS}; ${RATES}.`);
 
+/** Какие номера годятся в rows: чтение файла считает строки иначе, чем Excel. */
+const ROW_NUMBERS =
+  'rows - номера строк Excel, названные сотрудником; номера из readPriceFile не годятся';
+
 const deleteSchema = z.object({
   sheet: z.string().min(1).optional(),
   items: z.array(z.string().trim().min(1).max(MAX_LINE_CHARS)).min(1).max(MAX_ITEMS).optional(),
   text: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
   weight: z.string().trim().min(1).max(MAX_NAME_CHARS).optional(),
-  rows: z.array(z.number().int().positive()).min(1).max(MAX_ROW_NUMBERS).optional(),
+  rows: z.array(z.number().int().positive()).min(1).max(MAX_ROW_NUMBERS).optional()
+    .describe(ROW_NUMBERS),
   match: z.string().trim().max(MAX_NAME_CHARS).optional()
     .describe('Ответ сотрудника на need_choice: match выбранного варианта из choices'),
   expected: z.number().int().positive().optional()
@@ -217,6 +229,8 @@ const sheetOutput = z.object({
       row: z.number().int(), price: z.number(), how: z.string(), result: z.number(),
     })),
     problem: z.string(),
+    /** Округление «шаг:вид»: по нему узнаётся повтор в следующей реплике. */
+    round: z.string().optional(),
   })),
   columns: z.array(z.object({
     sheet: z.string(), letter: z.string(), title: z.string(), prices: z.number().int(),
@@ -539,7 +553,7 @@ function checkRows({ deleteRows, addRows }: SheetInput): void {
     if (given.length !== 1) {
       throw invalidArgs(
         'В каждом элементе deleteRows ровно одно из: items, text, weight, rows. Возьми то, что ' +
-          'назвал сотрудник, остальное убери.',
+          `назвал сотрудник, остальное убери. ${ROW_NUMBERS}.`,
         WHICH_ROWS,
       );
     }
@@ -892,7 +906,7 @@ export const createUpdatePriceSheet = (
     'fileRef) либо ' +
     `"${LAST_FILE}" - последний отправленный тобой файл. deleteRows: в элементе одно из ` +
     'items (названия или артикулы, каждое - одна строка), text (слово в названии или разделе), ' +
-    'weight («1 кг»), rows (номера строк); keep=true - «оставь только»; match - ответ на ' +
+    `weight («1 кг»), rows; ${ROW_NUMBERS}; keep=true - «оставь только»; match - ответ на ` +
     'need_choice; expected - число строк, названное сотрудником. addRows: values [{column, ' +
     'value}] и место after/before (название или номер строки) либо section. fills: ' +
     'source - столбец цены, target - куда писать (имеющийся столбец, тот же самый или название ' +
@@ -916,6 +930,93 @@ export const createUpdatePriceSheet = (
   },
 });
 
+const MAX_QUOTED_CHARS = 200;
+/** Слова сотрудника для отказа модели. */
+const quoted = (said: string): string =>
+  turnAttachments(said).text.trim().slice(0, MAX_QUOTED_CHARS);
+
+/** Просьба вернуться к исходному файлу. */
+const FROM_SOURCE = /исходн|первонач|оригинал|заново|сначала/iu;
+const MOVED_NOTE =
+  ' Правки внесены в последний отправленный файл, прежние изменения в нём сохранены.';
+
+/** Назван путь исходника того же файла, что уже отправлен, а вложения и такой просьбы нет. */
+async function sentInstead(
+  deps: PricesDeps, context: ToolContext, path: string, name: string, said: string | undefined,
+): Promise<boolean> {
+  if (said === undefined || path === LAST_FILE || sheetsOfTurn()?.last !== undefined) {
+    return false;
+  }
+  const { files, text } = turnAttachments(said);
+  if (files.length > 0 || FROM_SOURCE.test(text)) return false;
+  const last = lastTurnFileOf(await chatOf(deps, context));
+  return last !== undefined && last.outdated !== true && fileKey(last.name) === fileKey(name);
+}
+
+/** Охраны строк: значения новых позиций и удаление того, чего сотрудник не называл. */
+async function guardRows(
+  deps: PricesDeps,
+  context: ToolContext,
+  checked: {
+    book: PriceWorkbook; name: string; known: ReadonlySet<number>; call: SheetInput;
+    own: 'delete' | 'add' | undefined; said: string; earlier: SheetEdits | undefined;
+    open: OpenQuestion['record'] | undefined;
+  },
+): Promise<SheetOutput | undefined> {
+  const { book, name, known, call, own, said, earlier, open } = checked;
+  if (own !== 'add' && call.addRows.length > 0) {
+    noteEmployeeSaid(context.threadId, said);
+    const columns = unsaidColumns(call.addRows, employeeSaid(context.threadId));
+    if (columns.length > 0) {
+      return {
+        ...EMPTY,
+        status: 'refused',
+        message:
+          `Файл не отправлен, строки не менялись: значения столбцов ${columns.join(', ')} ` +
+          'сотрудник не называл, убери их из values; название передай дословно.',
+      };
+    }
+  }
+  if (own === 'delete') return undefined;
+  const { text } = turnAttachments(said);
+  const reply = open?.confirm === true ? undefined : open?.reply?.kind;
+  // Повтор спрошенного условия после ответа - это ответ на вопрос кода
+  const answering = (request: DeleteRequest): boolean =>
+    (reply === 'answer' || reply === 'unclear') &&
+    open?.prints.includes(deletePrint(request)) === true;
+  const passed = new Set(earlier?.deleteRows.map((item) => stableHash(item)) ?? []);
+  const unsaid = call.deleteRows.some((request) => !passed.has(stableHash(request)) &&
+    !answering(request) && !saidDelete(request, text));
+  if (!unsaid) return undefined;
+  const plan = planRows(book, call.deleteRows, [], known);
+  // Отбор и так спросит или откажет
+  if (plan.status !== 'ok' || plan.removed.length === 0) return undefined;
+  const names = plan.removed.slice(0, MAX_NAMES).map((row) => row.name);
+  const keep = call.deleteRows.some((item) => item.keep === true);
+  const choices = [{
+    sheet: [...new Set(plan.removed.map((row) => row.sheet))].join(', '),
+    label: 'подтвердить удаление',
+    match: 'да',
+    count: plan.removed.length,
+    names,
+  }];
+  const question = confirmQuestion(names, plan.removed.length, plan.left, keep);
+  sheetsOfTurn()?.asked.set(fileKey(name), { choices, question });
+  await saveQuestion(deps, context, {
+    file: fileKey(name), turn: context.turnNumber, choices, deleteRows: call.deleteRows,
+    addRows: [], sole: false, confirm: true,
+  });
+  return {
+    ...EMPTY,
+    status: 'need_choice',
+    choices,
+    question,
+    message:
+      'Файл не отправлен, строки не менялись: этих строк сотрудник не называл. Задай ему вопрос ' +
+      `из поля question и закончи ход; после «да» передай match "да". ${ROW_NUMBERS}.`,
+  };
+}
+
 /** Один вызов `updatePriceSheet`: строки, расчёт, шапка и отправка файла. */
 async function updateSheet(
   input: SheetInput,
@@ -924,12 +1025,33 @@ async function updateSheet(
   converter: XlsConverter | undefined,
 ): Promise<SheetOutput> {
   checkFills(input);
+  // Реплики хода нет (прочие пути) - охраны молчат
+  const said = currentTurnFiles()?.said;
+  const done = said === undefined || input.fills.length === 0 || deps.state === undefined
+    ? undefined : await previousActions(deps.state, await chatOf(deps, context));
+  if (said !== undefined && done !== undefined && repeatedAction(input.fills, done, said)) {
+    return {
+      ...EMPTY,
+      status: 'refused',
+      message:
+        'Файл не отправлен, строки не менялись: это действие уже сделано в прошлом ходе, убери ' +
+        `его из steps и round; в реплике только: «${quoted(said)}».`,
+    };
+  }
   // Ответ на вопрос выполняется по его условию: тогда поля вызова проверяются после подстановки
   const standing = sheetsOfTurn()?.answered ?? (await openQuestion(deps, context));
   if (!carriesCondition(standing)) checkRows(input);
-  const key = turnKey(input.path);
-  const earlier = sheetsOfTurn()?.byPath.get(key);
-  const source = earlier?.source ?? (await readSource(deps, input.path, context));
+  let key = turnKey(input.path);
+  let earlier = sheetsOfTurn()?.byPath.get(key);
+  let source = earlier?.source ?? (await readSource(deps, input.path, context));
+  // Путь исходного вместо отправленного: прошлые правки пропали бы
+  const moved = earlier === undefined && source !== null &&
+    (await sentInstead(deps, context, input.path, source.name, said));
+  if (moved) {
+    key = turnKey(LAST_FILE);
+    earlier = sheetsOfTurn()?.byPath.get(key);
+    source = await readSource(deps, LAST_FILE, context);
+  }
   if (source === null) {
     return {
       ...EMPTY,
@@ -970,6 +1092,10 @@ async function updateSheet(
       add: (request: AddRequest) => choicesOf(planRows(
         book, [], [{ ...request, section: undefined, after: undefined, before: undefined }],
         known)),
+      count: (requests: readonly DeleteRequest[]) => {
+        const plan = planRows(book, requests, [], known);
+        return plan.status === 'ok' ? plan.removed.length : -1;
+      },
     };
     const gate = applyReply(
       open.record, input.deleteRows, input.addRows, context.turnNumber, fresh);
@@ -1001,11 +1127,19 @@ async function updateSheet(
     ...(answered === 'add' ? { addRows: [] } : {}),
   }, source.name);
   if (pending !== undefined) return pending;
-  if (own !== 'delete' && call.deleteRows.length > 0 &&
+  // С репликой хода названное проходит, а остальное спрашивает охрана ниже
+  if (said === undefined && own !== 'delete' && call.deleteRows.length > 0 &&
     sheetsOfTurn()?.absent.has(fileKey(source.name)) === true) {
     return { ...EMPTY, status: 'no_rows', message: ABSENT_PENDING };
   }
   checkRows(call);
+  if (said !== undefined) {
+    const guarded = await guardRows(deps, context, {
+      book, name: source.name, known, call, own, said, earlier: earlier?.edits,
+      open: open?.record,
+    });
+    if (guarded !== undefined) return guarded;
+  }
   const edits = mergeEdits(earlier?.edits, call);
   const old = extensionOf(source.name) === XLS_EXTENSION;
   const withRows = edits.deleteRows.length > 0 || edits.addRows.length > 0;
@@ -1053,12 +1187,14 @@ async function updateSheet(
       message: 'Файл не отправлен: столбцов с ценой в подписи нет, спроси, какие считать.',
     };
   }
-  const fills: FillOutcome[] = [];
+  const fills: Array<FillOutcome & { round?: string }> = [];
   const skippedSheets = new Set<string>();
   for (const fill of planned) {
     const { done: outcomes, skipped } = runFill(book, fill);
     for (const sheet of skipped) skippedSheets.add(sheet);
-    fills.push(...outcomes);
+    const { round } = fill;
+    fills.push(...(round === undefined
+      ? outcomes : outcomes.map((item) => ({ ...item, round: roundKey(round) }))));
     if (outcomes.some(({ status }) => status === 'filled')) continue;
     return {
       ...EMPTY,
@@ -1130,7 +1266,8 @@ async function updateSheet(
     choices: [],
     message:
       `Файл «${opened.name}» уйдёт сотруднику${report.length > 0 ? ': ' : ''}` +
-      `${report.join('; ')}. ${sheetsNote}${untouched}Фото и оформление сохранены.${opened.note}`,
+      `${report.join('; ')}. ${sheetsNote}${untouched}Фото и оформление сохранены.${opened.note}` +
+      `${moved ? MOVED_NOTE : ''}`,
   };
 }
 

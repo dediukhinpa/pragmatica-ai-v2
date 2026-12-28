@@ -85,6 +85,8 @@ const callSchema = z.object({
     source: z.string(), target: z.string(), written: count, priceRows: count,
     /** Действия этого столбца: по строке на каждый разный набор, повторы внутри не склеены. */
     how: z.array(z.string()),
+    /** Округление этого расчёта: «шаг:вид». */
+    round: z.string().optional(),
   })).optional(),
   moreFills: count.optional(),
   /** Файл ещё не ушёл (`pending`) или не дошёл (`lost`); нет - ушёл или его не было. */
@@ -93,7 +95,7 @@ const callSchema = z.object({
   ref: z.string().optional(),
   rows: z.object({ removed: count, added: count, left: count }).optional(),
   choices: z.array(z.object({
-    kind: z.enum(['name', 'column', 'section', 'all', 'other']), count,
+    kind: z.enum(['name', 'column', 'section', 'all', 'other', 'confirm']), count,
   })).optional(),
 });
 export type RecapCall = z.infer<typeof callSchema>;
@@ -120,6 +122,7 @@ const sheetSchema = z.object({
   fills: z.array(z.object({
     source: z.string(), target: z.string(), written: count, priceRows: count,
     samples: z.array(z.object({ how: z.string() })),
+    round: z.string().optional(),
   })).catch([]),
   rows: z.object({ removedCount: count, addedCount: count, left: count })
     .optional().catch(undefined),
@@ -147,8 +150,11 @@ function sheetFacts(output: unknown): Partial<RecapCall> {
     ({ source, target }) => COLUMN_LETTERS.test(source) && COLUMN_LETTERS.test(target));
   return {
     ...(fills.length === 0 ? {} : {
-      fills: fills.slice(0, MAX_FILLS).map(({ source, target, written, priceRows, samples }) =>
-        ({ source, target, written, priceRows, how: actionsOf(samples) })),
+      fills: fills.slice(0, MAX_FILLS).map(
+        ({ source, target, written, priceRows, samples, round }) => ({
+          source, target, written, priceRows, how: actionsOf(samples),
+          ...(round === undefined ? {} : { round }),
+        })),
     }),
     ...(fills.length > MAX_FILLS ? { moreFills: fills.length - MAX_FILLS } : {}),
     ...(rows === undefined ? {} : {
@@ -158,6 +164,18 @@ function sheetFacts(output: unknown): Partial<RecapCall> {
       choices: choices.slice(0, MAX_CHOICES).map((choice) =>
         ({ kind: kindOf(choice), count: choice.count })),
     }),
+  };
+}
+
+/** Действия и округления прошлого хода, показанного на этой реплике. */
+export async function previousActions(
+  state: WorkflowStateStore, threadId: string,
+): Promise<{ steps: Set<string>; rounds: Set<string> }> {
+  const fills = (await load(state, threadId))?.shown?.calls
+    .flatMap((call) => call.fills ?? []).filter(({ written }) => written > 0) ?? [];
+  return {
+    steps: new Set(fills.flatMap(({ how }) => how.flatMap((item) => item.split(', ')))),
+    rounds: new Set(fills.flatMap(({ round }) => (round === undefined ? [] : [round]))),
   };
 }
 
@@ -377,6 +395,7 @@ const KINDS: Record<NonNullable<RecapCall['choices']>[number]['kind'], string> =
   section: 'по разделу',
   all: 'все',
   other: 'другой вариант',
+  confirm: 'подтверждение удаления',
 };
 
 const FILE_STATES: Record<NonNullable<RecapCall['file']>, string> = {
