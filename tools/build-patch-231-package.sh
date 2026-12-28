@@ -141,7 +141,7 @@ RUNBOOK_WORDS=(printenv env-before-patch231 --rollback CHAT_DRAFT_STREAMING
 # в описании окружения боя оно уже есть).
 # .84b: YANDEX_SEARCH_GROUPS (src/wide-web-search.ts, умолч. 100) - тоже только описание:
 # compose app его не передаёт, откат 100 -> 10 на бою - pragmatika-deploy rollback 231.
-ENV_EXAMPLE_DOC_ONLY=(SITE_FILES_FIRST_ENABLED YANDEX_SEARCH_GROUPS)
+ENV_EXAMPLE_DOC_ONLY=(SITE_FILES_FIRST_ENABLED YANDEX_SEARCH_GROUPS PRICE_SHEET_MODE_ENABLED)
 # Строки .env, которые пишет patch.sh, и списки переменных app compose.project.yml пакета.
 # ДОЛЖНЫ совпадать с одноимёнными списками patch.sh (сравниваются построчно, с комментариями).
 # У .84 строк .env и новых переменных app нет (флаги .83 и info@ только проверяются).
