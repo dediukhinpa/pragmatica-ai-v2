@@ -50,24 +50,36 @@ function numbersOf(text: string): Set<number> {
 
 /** Шире диапазон номеров не разворачивается. */
 const MAX_RANGE = 5000;
-/** Число, за которым не стоит единица: «строки с 2 кг» - не номер. */
-const ROW = '\\d+(?![\\d.,]|\\s*(?:кг|гр?(?!\\p{L})|%|руб|₽|мл|л(?!\\p{L})|шт))';
-/** «строка 6», «строки с 5 по 7», «№ 3, 4 и 8». */
-const ROW_LIST = new RegExp(
-  `(?:строк\\p{L}*|№)\\s*((?:с\\s+)?${ROW}(?:\\s*(?:-|–|—|,|(?:по|и)\\s)\\s*${ROW})*)`, 'gu',
+/** Перечень и диапазоны: «5», «5-7», «с 5 по 7», «5 и 6», «3, 4». */
+const LIST = '\\d+(?:\\s*(?:-|–|—|,\\s|(?:по|и)\\s)\\s*\\d+)*';
+const AFTER_WORD = new RegExp(`(?:строк\\p{L}*|№)\\s*(?:с\\s+)?(${LIST})`, 'gu');
+const BEFORE_WORD = new RegExp(
+  `((?<!(?:все|эти)\\s)(?:с\\s+)?${LIST})\\s*(-?(?:ю|ую|я|й|ые)\\s+)?(строк\\p{L}*)`, 'gu',
 );
-const ROW_ORDINAL = /(\d+)\s*-?(?:ю|ую|я) строк/gu;
+/** После числа стоит мера или количество: это не номер строки. */
+const MEASURED =
+  /^(?:[.,]\d|\s*(?:кило|грамм|литр|короб|штук|кг|гр?(?!\p{L})|л(?!\p{L})|мл|шт|%|руб|₽))/u;
 const ROW_PART = /(\d+)(?:\s*(?:-|–|—|по\s)\s*(\d+))?/gu;
 
 /** Номера строк, названные именно как номера строк. */
 function rowNumbersOf(text: string): Set<number> {
-  const out = new Set([...text.matchAll(ROW_ORDINAL)].map(([, row]) => Number(row)));
-  for (const [, list = ''] of text.matchAll(ROW_LIST)) {
+  const out = new Set<number>();
+  const take = (list: string, rest: string): void => {
+    if (MEASURED.test(rest)) return;
     for (const [, from = '', to = from] of list.matchAll(ROW_PART)) {
       const [first, last] = [Number(from), Number(to || from)];
       if (last - first > MAX_RANGE) continue;
       for (let row = first; row <= last; row += 1) out.add(row);
     }
+  };
+  for (const found of text.matchAll(AFTER_WORD)) {
+    take(found[1] ?? '', text.slice(found.index + found[0].length));
+  }
+  for (const [, list = '', ordinal, word = ''] of text.matchAll(BEFORE_WORD)) {
+    // «2 строки», «5 строк» - сколько, а не какие; «6 строку», «5 и 6 строки» - какие
+    const which = ordinal !== undefined || /\D/u.test(list.trim()) ||
+      (word === 'строку' && list !== '1');
+    if (which && word !== 'строк') take(list, '');
   }
   return out;
 }
@@ -76,70 +88,67 @@ function rowNumbersOf(text: string): Set<number> {
 const mentions = (text: string, wanted: string): boolean =>
   likenessOf(text, wanted) !== 'none';
 
-/** Куда относятся слова части реплики: убрать, сохранить или неясно. */
-type Polarity = 'delete' | 'keep' | 'doubt';
+/** Хвост о ценах, оформлении и фото: удаляемых строк он не касается. */
+const HARMLESS = new RegExp(
+  '(?:не (?:трога|меня|измен)\\p{L}* (?:цен|фото|оформлени|формул)\\p{L}*|' +
+  'сохран\\p{L}* (?:цен|фото|оформлени|формул)\\p{L}*|' +
+  'остальн\\p{L}* (?:не (?:трога|меня|измен)\\p{L}*|оставь\\p{L}* как есть))',
+  'gu',
+);
+/** Исключение или отрицание: такую фразу код не разбирает, а спрашивает. */
+const COMPLEX = new RegExp(
+  '(?<!\\p{L})(?:кроме|помимо|исключая|исключени\\p{L}*|не|ни|без|но|а|пусть|только|' +
+  'остав\\p{L}*|сохран\\p{L}*|нужн\\p{L}*)(?!\\p{L})',
+  'u',
+);
+const VARIANT_ONLY = /(?<!\p{L})только (?=(?:по|в) (?:названи|наименовани|вес|столбц|колонк))/gu;
+const KEEP_ASKED = /(?<!\p{L})остав(?:ь|ьте|ить)(?!\p{L})/u;
+const KEEP_WORDS = /(?<!\p{L})(?:остав(?:ь|ьте|ить)|только)(?!\p{L})/gu;
+const REMOVE_VERB = /(?<!\p{L})(?:удал|убер|убир|убра|выкин|вычерк)/u;
 
-const NOT_REMOVE = /(?<!\p{L})не (?:надо |нужно )?(?:удал|убир|убер|убра|трога|выкид)/u;
-const NOT_KEEP = /(?<!\p{L})не (?:надо |нужно )?остав/u;
-const KEEP_VERB = /(?<!\p{L})остав/u;
-const REMOVE_VERB = /(?<!\p{L})(?:удал|убер|убир|убра|исключ|выкин|вычерк)/u;
-const EXCEPT = /(?<!\p{L})кроме(?!\p{L})/u;
-const ONLY = /(?<!\p{L})только(?!\p{L})/u;
-
-/** Смысл части без «кроме»; нет своих слов - как у предыдущей. */
-function polarityOf(part: string, before: Polarity): Polarity {
-  if (NOT_KEEP.test(part)) return 'doubt';
-  if (NOT_REMOVE.test(part)) return 'keep';
-  const removes = REMOVE_VERB.test(part);
-  if (KEEP_VERB.test(part)) return removes ? 'doubt' : 'keep';
-  if (removes) return 'delete';
-  return ONLY.test(part) ? 'keep' : before;
+/** Простая ли реплика: «убери X» или чистое «оставь только X». */
+function plainReply(said: string, keep: boolean): boolean {
+  // «Только по названию» - выбор варианта, а не оговорка
+  const text = said.replace(HARMLESS, ' ').replace(VARIANT_ONLY, ' ');
+  if (!keep) return !COMPLEX.test(text);
+  return KEEP_ASKED.test(text) && !REMOVE_VERB.test(text) &&
+    !COMPLEX.test(text.replace(KEEP_WORDS, ' '));
 }
 
-/** Реплика по частям: что из них велит убрать, а что сохранить. */
-function sidesOf(said: string): Record<Polarity, string> {
-  const sides: Record<Polarity, string[]> = { delete: [], keep: [], doubt: [] };
-  let before: Polarity = 'delete';
-  for (const clause of said.split(/[,;!?\n]|\.(?!\d)| а | но /u)) {
-    const [main = '', ...rest] = clause.split(EXCEPT);
-    if (main.trim() !== '') {
-      before = polarityOf(main, before);
-      sides[before].push(main);
-    }
-    // После «кроме» - обратное тому, что сказано до него
-    for (const part of rest) sides[before === 'keep' ? 'delete' : 'keep'].push(part);
-  }
-  return {
-    delete: sides.delete.join('\n'), keep: sides.keep.join('\n'), doubt: sides.doubt.join('\n'),
-  };
-}
-
-/**
- * Есть ли в реплике то, чем условие задаёт строки, и в ту же ли сторону: «убери всё кроме
- * зефира» не разрешает удалить зефир, а «убери зефир» - оставить только его.
- */
-export function saidDelete(request: DeleteRequest, said: string): boolean {
+/** Названо ли то, чем условие задаёт строки, простой фразой. */
+export function saidDelete(request: DeleteRequest, reply: string): boolean {
   const { rows, items, text, weight, keep } = request;
+  const said = lower(reply);
+  if (!plainReply(said, keep === true)) return false;
   if (rows !== undefined) {
-    const named = rowNumbersOf(lower(said));
+    const named = rowNumbersOf(said);
     if (!rows.every((row) => named.has(row))) return false;
   }
-  const sides = sidesOf(lower(said));
-  const [wanted, other] = keep === true ? [sides.keep, sides.delete] : [sides.delete, sides.keep];
-  // При «оставь» другие части велят убрать прочее: там названное не мешает
-  const named = (found: (part: string) => boolean): boolean =>
-    found(wanted) && !found(sides.doubt) && (keep === true || !found(other));
-  if (keep === true && sides.keep === '') return false;
-  if (rows !== undefined && keep !== true && sides.keep !== '') return false;
-  if (items !== undefined && !items.every((item) => named((part) => mentions(part, item)))) {
-    return false;
-  }
-  if (text !== undefined && !named((part) => mentions(part, text))) return false;
+  if (items !== undefined && !items.every((item) => mentions(said, item))) return false;
+  if (text !== undefined && !mentions(said, text)) return false;
   if (weight === undefined) return true;
   const [grams] = weightsOf(weight);
-  return named((part) => (grams === undefined
-    ? mentions(part, weight) : weightsOf(part).includes(grams)));
+  return grams === undefined ? mentions(said, weight) : weightsOf(said).includes(grams);
 }
+
+/** Раздел назван словами этой реплики. */
+export const saidSection = (section: string, reply: string): boolean =>
+  mentions(lower(reply), section);
+
+/** Назвал ли сотрудник этот вариант выбора в самой реплике. */
+export function saidChoice(match: string, reply: string): boolean {
+  const said = lower(reply);
+  const wanted = normalize(match);
+  if (wanted === 'all') return /(?<!\p{L})все (?:\d+|подходящ)/u.test(said);
+  if (wanted === 'название') return /(?:по|в) (?:названи|наименовани)/u.test(said);
+  if (wanted === 'точно') return /(?<!\p{L})(?:точно|именно)/u.test(said);
+  if (wanted === 'раздел') return /(?:по|в) раздел/u.test(said);
+  // Прочее - заголовок столбца
+  return /(?:по|в) (?:вес|столбц|колонк|графе)/u.test(said);
+}
+
+/** Число названо цифрами в реплике. */
+export const saidNumber = (value: number, reply: string): boolean => numbersOf(reply).has(value);
 
 /** «Ещё раз», «так же»: сотрудник сам просит повторить действие или вернуться к исходному. */
 const AGAIN = new RegExp(
@@ -147,14 +156,48 @@ const AGAIN = new RegExp(
   'аналогичн|снова|опять|исходн|первонач|оригинал|друг\\p{L}* (?:столб|колон)',
   'u',
 );
-/** Число словами: какое именно действие названо, кодом не проверить. */
-const NUMBER_WORD = new RegExp(
-  '(?<!\\p{L})(?:один|одну|два|две|двух|три|трех|четыр|пять|пяти|шесть|шести|семь|семи|восемь|' +
-  'восьми|девять|девяти|десять|десяти|\\p{L}+надцат\\p{L}{1,2}|двадцат[ьи]|тридцат[ьи]|сорок|' +
-  '\\p{L}+десят|девяност[оа]|сто|ста|двест\\p{L}|трист\\p{L}|\\p{L}+сот|тысяч\\p{L}*|вдвое|' +
-  'втрое|вчетверо|полтора|половин\\p{L}*)(?!\\p{L})',
-  'u',
-);
+/** Основы числительных по величине; длинные раньше коротких. */
+const NUMERALS: ReadonlyArray<readonly [RegExp, number]> = ([
+  ['один|одна|одну|одно', 1], ['два|две|двух', 2], ['три|трех', 3], ['четыре|четырех', 4],
+  ['пять|пяти', 5], ['шесть|шести', 6], ['семь|семи', 7], ['восемь|восьми', 8],
+  ['девять|девяти', 9], ['десять|десяти', 10], ['одиннадцат[ьи]', 11], ['двенадцат[ьи]', 12],
+  ['тринадцат[ьи]', 13], ['четырнадцат[ьи]', 14], ['пятнадцат[ьи]', 15],
+  ['шестнадцат[ьи]', 16], ['семнадцат[ьи]', 17], ['восемнадцат[ьи]', 18],
+  ['девятнадцат[ьи]', 19], ['двадцат[ьи]', 20], ['тридцат[ьи]', 30], ['сорок|сорока', 40],
+  ['пятьдесят|пятидесяти', 50], ['шестьдесят|шестидесяти', 60],
+  ['семьдесят|семидесяти', 70], ['восемьдесят|восьмидесяти', 80], ['девяносто', 90],
+  ['сто|ста', 100], ['двести', 200], ['триста', 300], ['четыреста', 400], ['пятьсот', 500],
+  ['шестьсот', 600], ['семьсот', 700], ['восемьсот', 800], ['девятьсот', 900],
+  ['вдвое', 2], ['втрое', 3], ['вчетверо', 4], ['полтора', 1.5],
+] as const).map(([forms, value]) => [new RegExp(`^(?:${forms})$`, 'u'), value] as const);
+const THOUSAND = /^тысяч\p{L}{0,2}$/u;
+const THOUSAND_VALUE = 1000;
+
+/** Числа, названные словами: соседние числительные складываются («сто пятьдесят»). */
+export function spokenNumbers(text: string): Set<number> {
+  const out = new Set<number>();
+  let sum = 0;
+  let open = false;
+  for (const word of [...(lower(text).match(/\p{L}+/gu) ?? []), '']) {
+    const value = NUMERALS.find(([form]) => form.test(word))?.[1];
+    if (value !== undefined) {
+      sum += value;
+      open = true;
+    } else if (THOUSAND.test(word)) {
+      sum = (sum || 1) * THOUSAND_VALUE;
+      open = true;
+    } else if (open) {
+      out.add(sum);
+      [sum, open] = [0, false];
+    }
+  }
+  return out;
+}
+
+/** Глагол повышения или снижения: с ним число без «%» - тоже просьба о проценте. */
+const CHANGE_VERB =
+  /подним|подня|повыс|сниз|сниж|увелич|уменьш|накин|прибав|добав|убав|наценк|скидк/u;
+
 /** Реплика сама говорит об округлении: повтор округления - это новая просьба. */
 const ROUNDING = /округл|десят|сот[еняи]|цел|тысяч|копе/u;
 /** Число округления («до 10», «кратно 5 рублей»): действием над ценой оно не является. */
@@ -186,14 +229,17 @@ export function repeatedAction(
   const own = said.replace(ROUND_NUMBER, ' ');
   const numbers = numbersOf(own);
   const percents = new Set([...own.matchAll(PERCENT_SAID)].map(([, n = '']) => numberOf(n)));
-  const inWords = NUMBER_WORD.test(own);
+  const spoken = spokenNumbers(own);
+  const changes = CHANGE_VERB.test(own);
   return fills.some(({ steps, byColumn, round }) => {
     const all = [...steps, ...(byColumn?.rules.flatMap((rule) => rule.steps) ?? [])];
-    const step = !inWords && all.some((item) => {
+    const step = all.some((item) => {
       const label = parseVatTarget(item) === null ? parseStep(item)?.label : undefined;
-      const named = label?.includes('%') === true ? percents : numbers;
-      return label !== undefined && done.steps.has(label) &&
-        ![...numbersOf(label)].some((value) => named.has(value));
+      // Процент без «%» засчитывается только рядом с глаголом: «округли до 10» - не он
+      const named = (value: number): boolean => (label?.includes('%') !== true
+        ? numbers.has(value) || spoken.has(value)
+        : percents.has(value) || (changes && (numbers.has(value) || spoken.has(value))));
+      return label !== undefined && done.steps.has(label) && ![...numbersOf(label)].some(named);
     });
     return step || (round !== undefined && done.rounds.has(roundKey(round)) &&
       !numbersOf(said).has(round.to) && !ROUNDING.test(said));
@@ -209,8 +255,9 @@ function saidValue(value: string | number, said: string): boolean {
   const text = lower(String(value)).trim();
   if (text === '') return true;
   const amount = numberOf(text.replace(CURRENCY, ''));
-  // Число словами кодом не сверить: значение пропускается
-  if (!Number.isNaN(amount)) return numbersOf(said).has(amount) || NUMBER_WORD.test(said);
+  if (!Number.isNaN(amount)) {
+    return numbersOf(said).has(amount) || spokenNumbers(said).has(amount);
+  }
   const weights = weightsOf(text);
   if (weights.length > 0 && weights.every((item) => weightsOf(said).includes(item))) return true;
   return mentions(said, text);
@@ -228,55 +275,65 @@ export function unsaidColumns(
     .map(({ column }) => column)))];
 }
 
-/** Слова реплики о ценах всего листа: кроме них там может быть только название позиции. */
-const PRICE_TALK = new RegExp(
-  '^(?:цен(?:ы|ах|ам|ами|а|у|е|ой)?|стоимост\\p{L}*|прайс\\p{L}*|позици\\p{L}*|товар\\p{L}*|' +
-  'все|всем|всех|всей|весь|кажд\\p{L}*|подним\\p{L}*|подня\\p{L}*|повыс\\p{L}*|сниз\\p{L}*|' +
-  'сниж\\p{L}*|увелич\\p{L}*|уменьш\\p{L}*|умнож\\p{L}*|раздели\\p{L}*|подели\\p{L}*|' +
-  'округл\\p{L}*|пересчита\\p{L}*|посчита\\p{L}*|рассчита\\p{L}*|считай\\p{L}*|измени\\p{L}*|' +
-  'сделай\\p{L}*|прибав\\p{L}*|накин\\p{L}*|наценк\\p{L}*|скидк\\p{L}*|процент\\p{L}*|' +
-  'руб\\p{L}*|копе\\p{L}*|тысяч\\p{L}*|ндс|ррц|мрц|опт\\p{L}*|розн\\p{L}*|вверх|вниз|' +
-  'больш\\p{L}*|меньш\\p{L}*|сторон\\p{L}*|кратно|цел\\p{L}*|десят\\p{L}*|сот\\p{L}*|теперь|' +
-  'еще|тоже|пожалуйста|давай\\p{L}*|тогда|если|при|для|этом\\p{L}*|это|раза|уже|потом|затем|' +
-  'так|как|вдвое|втрое|полтора)$',
+/** Слова, которые позицией не являются. */
+const GENERIC = new RegExp(
+  '^(?:цен\\p{L}*|стоимост\\p{L}*|все|всё|всем|всех|всю|весь|еще|ещё|тоже|это|теперь|' +
+  'наценк\\p{L}*|скидк\\p{L}*|прайс\\p{L}*|позици\\p{L}*|товар\\p{L}*|столб\\p{L}*|колонк\\p{L}*|' +
+  'итог\\p{L}*|ассортимент\\p{L}*|процент\\p{L}*|ндс|ррц|плюс|минус|будет|равна|пожалуйста|' +
+  'каждой|каждую|кажд\\p{L}*|наш\\p{L}*|текущ\\p{L}*)$',
   'u',
 );
-/** Название столбца после слова «столбец»: «в столбце Закуп», «столбец «Цена 1»». */
-const COLUMN_NAME = /(?:столб\p{L}*|колонк\p{L}*)\s+(?:«[^»]*»|"[^"]*"|\S+)/gu;
-/** Части реплики о строках и шапке: названия в них - не про цену. */
-const ROW_TALK = /(?<!\p{L})(?:удал|убер|убир|убра|остав|добав|исключ|выкин|вычерк)|шапк/u;
-const PRICE_HINT = /цен|стоим|руб|₽|\d|подним|подня|повыс|сниз|сниж|увелич|уменьш/u;
-const MIN_NOUN = 3;
+const VERBS = '(?:подним|подня|повыс|сниз|сниж|увелич|уменьш)\\p{L}*';
+const WORD = '«?(\\p{L}{3,})';
+/** Где в реплике названа отдельная позиция: первая группа - её слово. */
+const ITEM_FORMS: readonly RegExp[] = [
+  new RegExp(`(?<!\\p{L})цен\\p{L}* (?:у|для|на) ${WORD}`, 'gu'),
+  new RegExp(`(?<!\\p{L})цен(?:у|а) ${WORD}`, 'gu'),
+  new RegExp(`(?<!\\p{L})у ${WORD}\\p{L}* (?:\\d+ )?цен`, 'gu'),
+  new RegExp(`(?<!\\p{L})${VERBS} ${WORD}(?: \\d+)? (?:на|до) `, 'gu'),
+  new RegExp(`(?<!\\p{L})${WORD} на \\d+(?: \\d{3})* ?(?:руб|р(?!\\p{L})|₽)`, 'gu'),
+  new RegExp(`(?<!\\p{L})${WORD} теперь \\d`, 'gu'),
+  new RegExp(`(?<!\\p{L})(?:поставь|установи|сделай)\\p{L}* ${WORD}(?: по)? \\d`, 'gu'),
+  // Цена в разделе - часть листа; «добавь в раздел» ценой не является
+  new RegExp(
+    `(?<!\\p{L})(?:цен\\p{L}*|${VERBS})[^,.;]* (?:в|для) раздел\\p{L}* ${WORD}`, 'gu'),
+];
 
-/** Слова части о цене, не относящиеся к листу целиком: похожи на название позиции. */
-export function itemWords(said: string): string[] {
-  return lower(said).replace(COLUMN_NAME, ' ')
-    .split(/[,;!?\n]|\.(?!\d)| и | а /u)
-    .filter((part) => PRICE_HINT.test(part) && !ROW_TALK.test(part))
-    .flatMap((part) => part.match(/\p{L}+/gu) ?? [])
-    .filter((word) => word.length >= MIN_NOUN && !PRICE_TALK.test(word));
+/** Названия отдельных позиций (или раздела), цену которых просят поменять. */
+export function namedItems(said: string): string[] {
+  const text = lower(said);
+  return ITEM_FORMS.flatMap((form) => [...text.matchAll(form)].map(([, word = '']) => word))
+    .filter((word) => !GENERIC.test(word));
 }
-
-/** «Цены», «все», «столбец»: просьба о всём листе, а не об одной позиции. */
-const WHOLE_SHEET = /цен(?:ы|ах|ам|ами)(?!\p{L})|столб|колонк|(?<!\p{L})все(?!\p{L})/u;
 
 /** Расчёт всего столбца на просьбу о цене одной позиции файла. */
 export function pointsAtItem(said: string, names: readonly string[]): boolean {
-  const text = lower(turnAttachments(said).text);
-  if (WHOLE_SHEET.test(text)) return false;
-  return itemWords(text).some((word) => names.some((name) => mentions(name, word)));
+  return namedItems(turnAttachments(said).text)
+    .some((word) => names.some((name) => mentions(name, word)));
 }
 
 const MAX_QUESTION_NAMES = 5;
 
 /** Вопрос перед удалением того, чего сотрудник не называл: названия и полное число строк. */
 export function confirmQuestion(
-  names: readonly string[], count: number, left: number, keep: boolean, rest: boolean,
+  names: readonly string[], count: number, left: number, keep: boolean, rest: string,
 ): string {
   const shown = names.slice(0, MAX_QUESTION_NAMES).join('; ');
   const more = count > MAX_QUESTION_NAMES ? '; …' : '';
   return `Удалить ${count} позиций: ${shown}${more}?` +
     (keep ? ` Останется: ${left}.` : '') +
-    (rest ? ' Остальное из просьбы выполню вместе с удалением.' : '') +
-    ' Ответьте «да» или «нет».';
+    rest + ' Ответьте «да» или «нет».';
+}
+
+/** Что ещё выполнится после ответа: вопрос всегда это называет. */
+export function restNote(
+  rest: { fills?: unknown[] | undefined; addRows?: unknown[] | undefined; header?: unknown }
+    | undefined,
+): string {
+  const parts = [
+    ...(rest?.fills?.length ? ['расчёт цен'] : []),
+    ...(rest?.header === undefined ? [] : ['шапка']),
+    ...(rest?.addRows?.length ? ['добавление позиций'] : []),
+  ];
+  return parts.length === 0 ? '' : ` После ответа выполню и остальное: ${parts.join(', ')}.`;
 }

@@ -2,6 +2,7 @@ import { chatThreadOf, readState, stableHash, writeState } from '@business-ai/co
 import type { ToolContext, WorkflowStateStore } from '@business-ai/core';
 import { z } from 'zod';
 import type { PricesDeps } from './agents/prices/deps';
+import { spokenNumbers } from './price-sheet-guards';
 import { normalize } from './price-sheet/fill';
 import {
   weightsOf, type AddRequest, type DeleteRequest, type RowChoice,
@@ -335,36 +336,34 @@ const AFFIRM: ReadonlySet<string> = new Set(
   ('да ага угу yes ок окей хорошо давай давайте верно правильно конечно точно подтверждаю все ' +
   'удаляй удаляйте удаляем удали удалите убери уберите убирай').split(' '),
 );
-const ONES = ('  один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать ' +
-  'тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать')
-  .split(' ').slice(1);
-const TENS = 'двадцать тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто'
-  .split(' ');
-const TEN = 10;
-const FIRST_TENS = 20;
-
-/** Число словами до ста; больше - только цифрами. */
-function spelled(count: number): string {
-  if (count < FIRST_TENS) return ONES[count] ?? '';
-  const tens = TENS[Math.floor(count / TEN) - 2];
-  return tens === undefined ? '' : [tens, ONES[count % TEN]].filter(Boolean).join(' ');
-}
 const FILLER: ReadonlySet<string> = new Set('ну так их эти это пожалуйста спасибо плиз'.split(' '));
 
-/** «Да», «удаляй», «все 13»; другое число или любое другое слово - не согласие. */
-function confirmed(words: readonly string[], count: number): boolean {
-  const rest = words.filter((word) => !FILLER.has(word) && !UNITS.has(word));
-  const number = rest.filter((word) => !AFFIRM.has(word)).join(' ')
-    .replace(/одна$/u, 'один').replace(/две$/u, 'два');
-  return rest.length > 0 &&
-    (number === '' || number === String(count) || number === spelled(count));
+/** С этих слов начинается согласие на подтверждение. */
+const CONSENT_START = new RegExp(
+  '^(?:(?:ну|так) )?(?:да|ага|угу|yes|ок|окей|верно|ладно|хорошо|давай|давайте|конечно|все|' +
+  'удаляй|удаляйте|подтверждаю)(?: |$)',
+  'u',
+);
+/** Слова, с которыми согласие уже не простое: оговорка или другое дело. */
+const RESERVED = new RegExp(
+  '(?<!\\p{L})(?:кроме|помимо|исключая|исключени|не|ни|без|но|а|пусть|только|остав|сохран|нужн)' +
+  '(?!\\p{L})|баз|диск|поставщик|письм|загруз',
+  'u',
+);
+
+/** «Да», «ладно», «удаляй все тринадцать»; оговорка, другое число или задача - не согласие. */
+function confirmed(said: string, count: number): boolean {
+  if (!CONSENT_START.test(said) && !said.startsWith(String(count))) return false;
+  const numbers = [...spokenNumbers(said), ...(said.match(/\d+/gu) ?? []).map(Number)];
+  return !RESERVED.test(said) && numbers.every((value) => value === count) &&
+    !otherTask(said.split(' '));
 }
 
 /** Согласие без условия: «да», «ок», «все 13» - само по себе не говорит, на что отвечают. */
 const bareConsent = (words: readonly string[]): boolean => {
   const rest = words.filter((word) => !FILLER.has(word) && !UNITS.has(word));
   return rest.length > 0 && rest.every((word) => AFFIRM.has(word) || /^\d+$/u.test(word) ||
-    ONES.includes(word) || TENS.includes(word));
+    spokenNumbers(word).size > 0);
 };
 
 /** Что ответил сотрудник на вопрос. */
@@ -380,8 +379,10 @@ export function classifyReply(
   if (CANCEL.test(said)) return { kind: 'cancel' };
   if (question.confirm === true) {
     const count = question.options[0]?.count ?? 0;
-    if (confirmed(words, count)) return { kind: 'answer', index: 0, count };
-    return { kind: otherTask(words) && !removing ? 'other' : 'unclear' };
+    if (confirmed(said, count)) return { kind: 'answer', index: 0, count };
+    // Согласие с оговоркой удаление не запрещает, а спрашивает заново
+    const other = otherTask(words) && !removing && !CONSENT_START.test(said);
+    return { kind: other ? 'other' : 'unclear' };
   }
   if (question.prints.length === 1 &&
     !(question.deleting && isVagueAll(text, words, question.keep))) {
@@ -456,7 +457,8 @@ export async function noteRowReply(
   }
   const turn = (reply?.turn ?? question.turn) + 1;
   // Прошлая реплика не была ответом, а вопрос с тех пор не повторялся (`rearmQuestion`)
-  const bare = bareConsent(normalize(text).split(' '));
+  const bare = bareConsent(normalize(text).split(' ')) || (question.confirm === true &&
+    confirmed(normalize(text), question.options[0]?.count ?? 0));
   const late = bare && reply !== undefined && reply.early !== true && reply.kind !== 'answer' &&
     reply.bare !== true;
   const next = beforeDelivery(threadId, now)
@@ -502,6 +504,8 @@ export interface Gate<D extends DeleteRequest, A extends AddRequest> {
   own?: 'delete' | 'add' | undefined;
   /** Файл изменился: по этому условию нужен новый вопрос, а не удаление. */
   stale?: D | undefined;
+  /** Согласия нет: спросить заново, что бы ни было названо в реплике. */
+  reask?: boolean | undefined;
 }
 
 /** Варианты свежего плана для условия вопроса. */
@@ -539,6 +543,10 @@ export function applyReply<D extends DeleteRequest, A extends AddRequest>(
   if (forbids(record)) return { ...plain, blocked: deleteRows.length > 0 };
   const asked = (request: DeleteRequest): boolean =>
     record.prints.includes(deletePrint(request));
+  const again = reply.kind === 'wait' || reply.kind === 'unclear';
+  if (record.confirm === true && again && deleteRows.some(bareMatch)) {
+    return { ...plain, deleteRows: (record.asks ?? []) as D[], reask: true };
+  }
   if (reply.kind === 'wait') return { ...plain, waiting: deleteRows.find(asked) };
   if (turn - reply.turn > ANSWER_TURN_LAG) return plain;
   if (reply.late === true && record.confirm !== true && record.deleting) {
@@ -548,12 +556,11 @@ export function applyReply<D extends DeleteRequest, A extends AddRequest>(
   }
   if (record.confirm === true) {
     const saved = (record.asks ?? []) as D[];
-    if (reply.kind === 'unclear') {
-      // Согласия нет: вызов из одного match заменяется условием, и код спросит снова
-      return deleteRows.some(bareMatch) ? { ...plain, deleteRows: saved } : plain;
-    }
-    const same = fresh.count(saved) === reply.count;
-    return { ...plain, deleteRows: saved, ...(same ? { own: 'delete' as const } : {}) };
+    if (reply.kind !== 'answer') return plain;
+    // Число строк стало другим - файл изменился
+    return fresh.count(saved) === reply.count
+      ? { ...plain, deleteRows: saved, own: 'delete' }
+      : { ...plain, deleteRows: saved, reask: true };
   }
   const [ask] = record.asks ?? [];
   const savedDelete = ask === undefined || 'values' in ask ? undefined : ask as D;
@@ -622,7 +629,7 @@ const MAX_EXAMPLES = 3;
  * чат. `adds` - спрашивается место новой позиции.
  */
 export function questionOf(
-  choices: readonly RowChoice[], asks: { adds: boolean; keep: boolean },
+  choices: readonly RowChoice[], asks: { adds: boolean; keep: boolean }, rest = '',
 ): string {
   const what = asks.adds
     ? 'куда добавить позицию' : `какие строки ${asks.keep ? 'оставить' : 'удалить'}`;
@@ -631,7 +638,7 @@ export function questionOf(
     return `- ${label}${count > 0 ? ` - строк: ${count}` : ''}` +
       `${examples === '' ? '' : `, например: ${examples}`}`;
   });
-  return [`Уточните, пожалуйста, ${what}:`, ...lines].join('\n');
+  return [`Уточните, пожалуйста, ${what}:`, ...lines].join('\n') + rest;
 }
 
 /** Можно ли подсказать «ответ уже есть»: ответ не разобран, а модель его не передала. */

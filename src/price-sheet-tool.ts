@@ -24,14 +24,14 @@ import {
 } from './price-sheet/select-rows';
 import { PriceWorkbook } from './price-sheet/workbook';
 import {
-  applyReply, bareMatch, carriesCondition, closeQuestion, deletePrint, dropRowQuestion,
+  addPrint, applyReply, bareMatch, carriesCondition, closeQuestion, deletePrint, dropRowQuestion,
   needsHint, openQuestion,
   questionOf, rearmQuestion, saveQuestion, type OpenQuestion,
 } from './price-sheet-question';
 import { withEmployeeReason } from './employee-reason';
 import {
-  confirmQuestion, employeeSaid, noteEmployeeSaid, pointsAtItem, repeatedAction, roundKey,
-  saidDelete, unsaidColumns,
+  confirmQuestion, employeeSaid, noteEmployeeSaid, pointsAtItem, repeatedAction, restNote,
+  roundKey, saidChoice, saidDelete, saidNumber, saidSection, unsaidColumns,
 } from './price-sheet-guards';
 import { previousActions } from './price-turn-recap';
 import { turnAttachments } from './turn-captions';
@@ -713,11 +713,12 @@ async function rememberQuestion(
   context: ToolContext,
   asked: {
     book: PriceWorkbook; name: string; edits: SheetEdits; known: ReadonlySet<number>;
-    choices: SheetOutput['choices']; question: string;
+    choices: SheetOutput['choices']; keep: boolean; adds: boolean;
+    /** Остальное из прошлого вопроса по тому же условию. */
+    stored?: unknown;
   },
-): Promise<void> {
-  const { book, name, edits, known, choices, question } = asked;
-  sheetsOfTurn()?.asked.set(fileKey(name), { choices, question });
+): Promise<string> {
+  const { book, name, edits, known, choices, keep, adds, stored } = asked;
   const deleteRows = edits.deleteRows.flatMap((item) => {
     const plan = planRows(book, [item], [], known);
     if (plan.status !== 'need_choice') return [];
@@ -728,6 +729,12 @@ async function rememberQuestion(
   const addRows = edits.addRows.filter(
     (item) => planRows(book, [], [item], known).status === 'need_choice');
   const same = deleteRows.length > 0 ? edits.deleteRows : edits.addRows;
+  // Добавление, о месте которого спрашивают, уже входит в само условие
+  const others = deleteRows.length > 0
+    ? edits.addRows : edits.addRows.filter((item) => !addRows.includes(item));
+  const rest = restOf(carried({ ...edits, addRows: others }, stored));
+  const question = questionOf(choices, { adds, keep }, restNote(rest));
+  sheetsOfTurn()?.asked.set(fileKey(name), { choices, question });
   await saveQuestion(deps, context, {
     file: fileKey(name),
     turn: context.turnNumber,
@@ -735,9 +742,9 @@ async function rememberQuestion(
     deleteRows,
     addRows,
     sole: same.length === 1,
-    // Добавление, о месте которого спрашивают, уже входит в само условие
-    rest: deleteRows.length > 0 ? restOf(edits) : undefined,
+    rest,
   });
+  return question;
 }
 
 /**
@@ -750,6 +757,7 @@ async function askAgain(
   asked: {
     book: PriceWorkbook; name: string; known: ReadonlySet<number>;
     condition: SheetEdits['deleteRows'][number]; choices: SheetOutput['choices'];
+    stored: unknown;
   },
 ): Promise<SheetOutput> {
   const { condition, choices, ...rest } = asked;
@@ -762,12 +770,13 @@ async function askAgain(
         'нет. Спроси сотрудника, что удалить.',
     };
   }
-  const question = questionOf(choices, { adds: false, keep: condition.keep === true });
   // Невозможное expected: условие остаётся спрошенным, даже если теперь оно однозначно
   const edits = {
     deleteRows: [{ ...condition, expected: -1 }], addRows: [], fills: [],
   };
-  await rememberQuestion(deps, context, { ...rest, edits, choices, question });
+  const question = await rememberQuestion(deps, context, {
+    ...rest, edits, choices, adds: false, keep: condition.keep === true,
+  });
   return {
     ...EMPTY,
     status: 'need_choice',
@@ -956,6 +965,54 @@ function withRest(call: SheetInput, stored: unknown): SheetInput {
   };
 }
 
+/** Повторный вопрос: новое из вызова, а чего в нём нет - из прежнего вопроса. */
+function carried<T extends SheetEdits>(call: T, stored: unknown): T {
+  const parsed = restSchema.safeParse(stored);
+  if (stored === undefined || !parsed.success) return call;
+  const { addRows = [], fills = [], header, headerSheet } = parsed.data;
+  return {
+    ...call,
+    addRows: call.addRows.length > 0 ? call.addRows : addRows,
+    fills: call.fills.length > 0 ? call.fills : fills,
+    header: call.header ?? header,
+    headerSheet: call.headerSheet ?? headerSheet,
+  };
+}
+
+/** Вызов повторяет то, о чём спрашивали. */
+function sameQuestion(record: OpenQuestion['record'] | undefined, call: SheetInput): boolean {
+  if (record === undefined) return false;
+  const prints = new Set([
+    ...record.prints,
+    ...(record.asks ?? []).map((ask) => ('values' in ask ? addPrint(ask) : deletePrint(ask))),
+  ]);
+  const asks = record.deleting
+    ? call.deleteRows.map(deletePrint) : call.addRows.map(addPrint);
+  return asks.length > 0 && asks.every((print) => prints.has(print));
+}
+
+/**
+ * Без ответа на вопрос кода выбор берётся только из слов реплики: модель подставляла match,
+ * число и раздел из прошлой переписки, и строки удалялись без спроса.
+ */
+function fromThisReply(call: SheetInput, said: string): SheetInput {
+  const { text } = turnAttachments(said);
+  return {
+    ...call,
+    deleteRows: call.deleteRows.map((request) => {
+      if (bareMatch(request)) return request;
+      const { match, expected } = request;
+      return {
+        ...request,
+        match: match !== undefined && saidChoice(match, text) ? match : undefined,
+        expected: expected !== undefined && saidNumber(expected, text) ? expected : undefined,
+      };
+    }),
+    addRows: call.addRows.map((add) => (add.section === undefined ||
+      saidSection(add.section, text) ? add : { ...add, section: undefined })),
+  };
+}
+
 /** Отказ от удаления: остальное из той же просьбы предлагается выполнить. */
 const blockedMessage = (stored: unknown): string =>
   stored === undefined
@@ -993,10 +1050,10 @@ async function guardRows(
   checked: {
     book: PriceWorkbook; name: string; known: ReadonlySet<number>; call: SheetInput;
     own: 'delete' | 'add' | undefined; said: string; earlier: SheetEdits | undefined;
-    open: OpenQuestion['record'] | undefined;
+    open: OpenQuestion['record'] | undefined; reask: boolean;
   },
 ): Promise<SheetOutput | undefined> {
-  const { book, name, known, call, own, said, earlier, open } = checked;
+  const { book, name, known, call, own, said, earlier, open, reask } = checked;
   if (own !== 'add' && call.addRows.length > 0) {
     noteEmployeeSaid(context.threadId, said);
     const columns = unsaidColumns(call.addRows, employeeSaid(context.threadId));
@@ -1018,7 +1075,7 @@ async function guardRows(
     (reply === 'answer' || reply === 'unclear') &&
     open?.prints.includes(deletePrint(request)) === true;
   const passed = new Set(earlier?.deleteRows.map((item) => stableHash(item)) ?? []);
-  const unsaid = call.deleteRows.some((request) => !passed.has(stableHash(request)) &&
+  const unsaid = reask || call.deleteRows.some((request) => !passed.has(stableHash(request)) &&
     !answering(request) && !saidDelete(request, text));
   if (!unsaid) return undefined;
   const plan = planRows(book, call.deleteRows, [], known);
@@ -1033,9 +1090,8 @@ async function guardRows(
     count: plan.removed.length,
     names,
   }];
-  const rest = restOf(call);
-  const question = confirmQuestion(
-    names, plan.removed.length, plan.left, keep, rest !== undefined);
+  const rest = restOf(carried(call, sameQuestion(open, call) ? open?.rest : undefined));
+  const question = confirmQuestion(names, plan.removed.length, plan.left, keep, restNote(rest));
   sheetsOfTurn()?.asked.set(fileKey(name), { choices, question });
   await saveQuestion(deps, context, {
     file: fileKey(name), turn: context.turnNumber, choices, deleteRows: call.deleteRows,
@@ -1129,6 +1185,7 @@ async function updateSheet(
   }
   let call = input;
   let own: 'delete' | 'add' | undefined;
+  let reask = false;
   if (open !== null) {
     const choicesOf = (plan: RowPlan): SheetOutput['choices'] =>
       (plan.status === 'need_choice' ? plan.choices : []);
@@ -1152,7 +1209,7 @@ async function updateSheet(
     if (gate.stale !== undefined) {
       return askAgain(deps, context, {
         book, name: source.name, known, condition: gate.stale,
-        choices: fresh.remove(gate.stale) as SheetOutput['choices'],
+        choices: fresh.remove(gate.stale) as SheetOutput['choices'], stored: open.record.rest,
       });
     }
     if (gate.waiting !== undefined) {
@@ -1162,15 +1219,29 @@ async function updateSheet(
         ...EMPTY,
         status: 'need_choice',
         choices,
-        question: questionOf(choices, { adds: false, keep: gate.waiting.keep === true }),
+        question: questionOf(
+          choices, { adds: false, keep: gate.waiting.keep === true },
+          restNote(restSchema.safeParse(open.record.rest).data)),
         message: NOT_ANSWERED,
       };
     }
     call = { ...input, deleteRows: gate.deleteRows, addRows: gate.addRows };
     own = gate.own;
+    reask = gate.reask === true;
     // Ответ выполняется вместе с тем, что было в спросившем вызове
-    if (own === 'delete') call = withRest(call, open.record.rest);
+    const kind = open.record.reply?.kind;
+    const repeats = (kind === 'answer' || kind === 'unclear') &&
+      open.record.confirm !== true && sameQuestion(open.record, call);
+    if (open.record.deleting && (own === 'delete' || repeats)) {
+      call = withRest(call, open.record.rest);
+    } else if (!open.record.deleting && (own === 'add' || repeats)) {
+      // Само добавление уже в вызове: из записи берётся всё прочее
+      const stored = restSchema.safeParse(open.record.rest).data;
+      call = withRest(call, stored && { ...stored, addRows: [] });
+      call = { ...call, addRows: [...call.addRows, ...(stored?.addRows ?? [])] };
+    }
   }
+  if (said !== undefined && open?.record.reply === undefined) call = fromThisReply(call, said);
   // Выполнению ответа вопрос этого хода не мешает, остальным строкам вызова - мешает
   const answered = open?.record.reply?.kind === 'answer' ? own : undefined;
   const pending = stillAsking({
@@ -1188,7 +1259,7 @@ async function updateSheet(
   if (said !== undefined) {
     const guarded = await guardRows(deps, context, {
       book, name: source.name, known, call, own, said, earlier: earlier?.edits,
-      open: open?.record,
+      open: open?.record, reask,
     });
     if (guarded !== undefined) return guarded;
   }
@@ -1219,10 +1290,11 @@ async function updateSheet(
         turn.hinted = true;
         return { ...rowsRefusal(plan, asks), message: ANSWERED_HINT };
       }
-      await rememberQuestion(deps, context, {
-        book, name: source.name, edits, known, choices: plan.choices,
-        question: questionOf(plan.choices, asks),
+      const question = await rememberQuestion(deps, context, {
+        book, name: source.name, edits, known, choices: plan.choices, ...asks,
+        stored: sameQuestion(open?.record, edits as SheetInput) ? open?.record.rest : undefined,
       });
+      return { ...rowsRefusal(plan, asks), question };
     }
     if (plan.status === 'no_rows' && plan.absent === true) {
       sheetsOfTurn()?.absent.add(fileKey(source.name));

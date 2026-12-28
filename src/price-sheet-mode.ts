@@ -2,7 +2,7 @@ import { readState, stableHash, writeState } from '@business-ai/core';
 import type { AgentRunSpec, Clock, WorkflowStateStore } from '@business-ai/core';
 import { z } from 'zod';
 import { loadQuestion } from './price-sheet-question';
-import { itemWords } from './price-sheet-guards';
+import { namedItems } from './price-sheet-guards';
 import { normalize } from './price-sheet/fill';
 import { REPLY_LANGUAGE_PROMPT_RULE } from './reply-language';
 import { turnAttachments } from './turn-captions';
@@ -88,6 +88,8 @@ const WIDE_WORD = new RegExp(
   '(?<!\\p{L})в (?:систем|каталог|прайсы|1с|1c|црм|crm)',
   'iu',
 );
+/** «Сохрани оформление»: не загрузка на диск, а пожелание к файлу. */
+const KEEP_LOOK = /сохран\p{L}* (?:оформлени|формул|фото|цен)\p{L}*/giu;
 /** «Добавь этот прайс», «занеси это»: загружают сам файл, а не позицию в нём. */
 const LOAD_FILE = new RegExp(
   '(?<!\\p{L})(?:добав|занес|внес)\\p{L}*(?: пожалуйста)? (?:(?:этот|эти|наш|новый) )?' +
@@ -149,9 +151,9 @@ export function routeOf({ input, question, prior, lastFile }: RouteFacts): Route
   if (REJECTED_FILE.test(input)) return wide('rejected_file');
   const [only] = files;
   if (files.length > 1 || (only !== undefined && !SHEET_FILE.test(only))) return wide('files');
-  const said = text.replaceAll('ё', 'е');
+  const said = text.replaceAll('ё', 'е').replace(KEEP_LOOK, ' ');
   if (WIDE_WORD.test(said) || LOAD_FILE.test(said)) return wide('other_task');
-  if (POINT_PRICE.some((form) => form.test(said)) || itemWords(said).length > 0) {
+  if (POINT_PRICE.some((form) => form.test(said)) || namedItems(said).length > 0) {
     return wide('point_price');
   }
   // Одно «добавь» без того, что добавить, - не просьба о листе
