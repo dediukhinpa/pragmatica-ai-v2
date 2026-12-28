@@ -7,6 +7,7 @@ import type {
   AgentRunSpec,
   AgentRuntime,
 } from '@business-ai/core';
+import { scrubPriceWords } from '../price-reply-words';
 import { dropForeignParagraphs } from '../reply-language';
 import { cleanReasoning } from '../reply-internal-codes';
 import { cleanFalseClaims } from '../reply-false-claims';
@@ -133,7 +134,9 @@ async function resultOfStream(events: AsyncIterable<AgentEvent>): Promise<AgentR
  * Итог хода сотрудника без абзацев рассуждений на латинице (patch-147) и без рассуждений с
  * служебными кодами (.74). Ход, закрытый инструментом, и приостановка не трогаются.
  */
-function withoutForeignReasoning(result: AgentRunResult, input: string): AgentRunResult {
+function withoutForeignReasoning(
+  result: AgentRunResult, input: string, agentId: string | undefined,
+): AgentRunResult {
   if (current.foreignGuard !== true) return result;
   if (result.status !== 'completed' || result.turnEndedByTool === true) return result;
   // patch-172: и без имён инструментов (точные имена из объявлений агентов).
@@ -145,7 +148,9 @@ function withoutForeignReasoning(result: AgentRunResult, input: string): AgentRu
   const text = cut.found && cut.empty ? REASONING_FALLBACK_TEXT : cut.text;
   // Жалобы 9г и 12 (18.12): выдуманная «1С» и «файлы не читаются, пришлите файл».
   const claimsFree = cleanFalseClaims(text, input, current.log);
-  const output = scrubInternalIds(scrubToolNames(claimsFree));
+  // .84l: агенту прайсов - ещё и служебные слова его инструмента (до замены имён инструментов)
+  const plain = agentId === current.pricesAgentId ? scrubPriceWords(claimsFree) : claimsFree;
+  const output = scrubInternalIds(scrubToolNames(plain));
   return output === result.output ? result : { ...result, output };
 }
 
@@ -265,7 +270,13 @@ interface StreamTurn {
   separateSteps: boolean;
   /** Вход хода (реплика сотрудника): просьба о тексте на другом языке снимает страховку. */
   input: string;
+  /** Чей ход: при возобновлении берётся из цепочки контекста. */
+  agentId: string | undefined;
 }
+
+/** Агент возобновляемого хода. */
+const resumedAgent = (options: AgentRunOptions | undefined): string | undefined =>
+  options?.context?.chain?.at(-1);
 
 /** Поток хода сотрудника: контекст файлов на каждом шаге, flush перед `done`. */
 async function* turnStream(turn: StreamTurn): AsyncGenerator<AgentEvent> {
@@ -292,6 +303,7 @@ async function* turnStream(turn: StreamTurn): AsyncGenerator<AgentEvent> {
         const result = withoutForeignReasoning(
           turn.separateSteps ? lastSegmentOf(event.result, tracker) : event.result,
           turn.input,
+          turn.agentId,
         );
         flushed = true;
         if (store !== undefined) await flushTurnFiles(store, 'ok');
@@ -348,10 +360,11 @@ function install(): void {
   const guardedRun = async (
     options: AgentRunOptions | undefined,
     input: string,
+    agentId: string | undefined,
     work: () => Promise<AgentRunResult>,
   ): Promise<AgentRunResult> => {
     const result = await runTurn(options, work);
-    return isEmployeeTurn(options) ? withoutForeignReasoning(result, input) : result;
+    return isEmployeeTurn(options) ? withoutForeignReasoning(result, input, agentId) : result;
   };
 
   proto.run = function turnRun(
@@ -391,12 +404,14 @@ function install(): void {
           open: () => stream.call(this, spec, threadId, input, options),
           separateSteps: true,
           input,
+          agentId: spec.id,
         }),
       );
     }
     return guardedRun(
       options,
       input,
+      spec.id,
       () => run.call(this, spec, threadId, input, options),
     );
   }
@@ -413,12 +428,14 @@ function install(): void {
           open: () => streamResume.call(this, threadId, input, options),
           separateSteps: true,
           input,
+          agentId: resumedAgent(options),
         }),
       );
     }
     return guardedRun(
       options,
       input,
+      resumedAgent(options),
       () => resume.call(this, threadId, input, options),
     );
   };
@@ -463,6 +480,7 @@ function install(): void {
       open: () => stream.call(this, spec, threadId, input, options),
       separateSteps,
       input,
+      agentId: spec.id,
     });
   }
   proto.streamResume = function turnStreamResume(
@@ -481,6 +499,7 @@ function install(): void {
       open: () => streamResume.call(this, threadId, input, options),
       separateSteps,
       input,
+      agentId: resumedAgent(options),
     });
   };
   proto[INSTALLED] = true;
