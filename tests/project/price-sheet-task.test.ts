@@ -160,7 +160,7 @@ describe('просьба снимается', () => {
       expect((await say(file())).narrow).toBe(false);
     });
 
-  test('«нет» на вопрос: ни файл, ни «да» просьбу не запускают, уточнение - запускает', async () => {
+  test('«нет» на вопрос: файл и «да» просьбу не запускают, уточнение - да', async () => {
     const { say } = chat();
     await say(`${ASK}\n\n${file()}`, { reply: 'Для всех 103?' });
     await say('нет', { reply: 'Каким позициям?' });
@@ -300,6 +300,45 @@ describe('ревью 2', () => {
     await say('а в каком формате?', { reply: 'xlsx, пришлите его сюда.' });
     expect((await say(file())).heard).toBe(`${ASK}\n\n${file()}`);
   });
+});
+
+describe('ревью 3', () => {
+  test.each([
+    'Да. Сделать заказ для всех позиций?', 'Да. Собрать его для всех 4 позиций?',
+    'Для всех 4 позиций?', 'Могу. Дописать для всех?',
+  ])('Б1: «да» на «%s» после «а заказ сделаешь?»', async (reply) => {
+    const { say } = chat();
+    await say(`${ASK}\n\n${file()}`, { reply: 'Для всех 4?' });
+    await say('а заказ по нему сделаешь?', { reply });
+    expect((await say('да')).input).toBe('да');
+  });
+
+  test.each([
+    'сейчас пришлю новый файл', 'сейчас пришлю excel', 'хорошо сейчас пришлю свежий прайс',
+    'скину после обеда', 'скину через полчаса', 'сейчас, секунду, открою компьютер', 'спасибо',
+    'в каком формате',
+  ])('Б2: «%s» просьбу сохраняет', async (text) => {
+    const { say } = chat();
+    await say(ASK, { reply: 'Пришлите файл.' });
+    await say(text, { reply: 'Жду. Чем ещё помочь?' });
+    expect((await say(file())).heard).toBe(`${ASK}\n\n${file()}`);
+  });
+
+  test.each(['отставить', 'не буду', 'не сейчас', 'давай не будем', 'пришлю заказ'])(
+    '«%s» просьбу останавливает', async (text) => {
+      const { say } = chat();
+      await say(ASK, { reply: 'Пришлите файл.' });
+      await say(text);
+      expect((await say(file())).narrow).toBe(false);
+    });
+
+  test.each(['Подтвердите: все 4 позиции?', 'Меняем все?', 'Выполнять?'])(
+    'переспрос «%s» после «почему»', async (reply) => {
+      const { say } = chat();
+      await say(`${ASK}\n\n${file()}`, { reply: 'Для всех 4?' });
+      await say('а почему спрашиваешь?', { reply: `Уточняю. ${reply}` });
+      expect((await say('да')).settled).toBe(true);
+    });
 });
 
 describe('слова согласия и отказа', () => {
