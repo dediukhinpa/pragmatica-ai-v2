@@ -87,6 +87,7 @@ const OWNED_ROOT_FILES = [
   'price-disk-run.ts', 'price-disk-settle.ts',
   // Пакет 225: расчёт столбца и шапка на месте, перевод старого xls.
   'price-sheet-question.ts',
+  'price-sheet-task.ts',
   'price-sheet-tool.ts',
   // Пакет 230: справка боту прайсов о прошлом ходе.
   'price-turn-recap.ts',

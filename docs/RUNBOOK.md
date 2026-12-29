@@ -2529,6 +2529,7 @@ measure() {
     -v "$SRC/src/price-sheet-mode.ts:/app/project/src/price-sheet-mode.ts:ro" \
     -v "$SRC/src/price-sheet-guards.ts:/app/project/src/price-sheet-guards.ts:ro" \
     -v "$SRC/src/price-sheet-question.ts:/app/project/src/price-sheet-question.ts:ro" \
+    -v "$SRC/src/price-sheet-task.ts:/app/project/src/price-sheet-task.ts:ro" \
     -v "$SRC/src/turn-file-buffer.ts:/app/project/src/turn-file-buffer.ts:ro" \
     -v "$SRC/src/create-file-price-guard.ts:/app/project/src/create-file-price-guard.ts:ro" \
     -v "$SRC/src/price-sheet/fill.ts:/app/project/src/price-sheet/fill.ts:ro" \
@@ -3177,6 +3178,7 @@ measure() {
     -v "$SRC/src/price-sheet-mode.ts:/app/project/src/price-sheet-mode.ts:ro" \
     -v "$SRC/src/price-sheet-guards.ts:/app/project/src/price-sheet-guards.ts:ro" \
     -v "$SRC/src/price-sheet-question.ts:/app/project/src/price-sheet-question.ts:ro" \
+    -v "$SRC/src/price-sheet-task.ts:/app/project/src/price-sheet-task.ts:ro" \
     -v "$SRC/src/turn-file-buffer.ts:/app/project/src/turn-file-buffer.ts:ro" \
     -v "$SRC/src/create-file-price-guard.ts:/app/project/src/create-file-price-guard.ts:ro" \
     -v "$SRC/src/price-sheet/fill.ts:/app/project/src/price-sheet/fill.ts:ro" \
@@ -3738,6 +3740,7 @@ MOUNTS=(
   -v "$SRC/src/price-sheet-guards.ts:/app/project/src/price-sheet-guards.ts:ro"
   -v "$SRC/src/employee-reason.ts:/app/project/src/employee-reason.ts:ro"
   -v "$SRC/src/price-sheet-question.ts:/app/project/src/price-sheet-question.ts:ro"
+  -v "$SRC/src/price-sheet-task.ts:/app/project/src/price-sheet-task.ts:ro"
   -v "$SRC/src/turn-file-buffer.ts:/app/project/src/turn-file-buffer.ts:ro"
   -v "$SRC/src/price-sheet/fill.ts:/app/project/src/price-sheet/fill.ts:ro"
   -v "$SRC/src/price-sheet/steps.ts:/app/project/src/price-sheet/steps.ts:ro"
