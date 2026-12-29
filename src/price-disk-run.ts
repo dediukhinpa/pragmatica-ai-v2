@@ -263,17 +263,21 @@ async function fail(
   await notifyFailed(deps, threadId, failed);
 }
 
-/** Поставщик без модели: ответ сотрудника или однозначное совпадение кодом. */
-async function supplierWithoutModel(
+/**
+ * Поставщик для повтора треда без записи: ответ сотрудника или то, что определил код; при
+ * неточном имени файла - один вызов сверки моделью, как в проходе (`judgeBudgetOf`).
+ */
+async function supplierForRetry(
   deps: PricesDeps,
   state: WorkflowStateStore,
   file: FileEntry,
 ): Promise<string | undefined> {
   const answer = await readSupplierAnswer(state, file.hash);
   if (answer !== null) return answer.supplierId;
+  const judge = deps.supplierNameJudge === undefined ? undefined : { max: 1, calls: 0 };
   try {
     const suppliers = await listAllSuppliers(deps.suppliers);
-    const found = await resolveDiskFileSupplier(deps, suppliers, file);
+    const found = await resolveDiskFileSupplier(deps, suppliers, file, judge);
     return found.kind === 'found' ? found.supplierId : undefined;
   } catch (error) {
     deps.log?.(PRICE_DISK_RUN_ERROR_EVENT, { error: failureName(error) });
@@ -303,7 +307,7 @@ async function settleUnrecorded(
     await markDiskRun(deps, threadId, 'reported', 'supplier_ask');
     return;
   }
-  const supplierId = await supplierWithoutModel(deps, state, file);
+  const supplierId = await supplierForRetry(deps, state, file);
   await retry(deps, scheduler, threadId, file, supplierId);
 }
 

@@ -16,6 +16,7 @@ import {
   defineTool,
   lifecycleOf,
   readState,
+  recordWorkOwner,
   scheduledWaitSchema,
   toRunSpec,
   writeState,
@@ -48,6 +49,7 @@ import { reportToManager } from '../../src/agents/prices/report-to-manager';
 import { runDataScript } from '../../src/agents/prices/run-data-script';
 import { savePriceImport } from '../../src/agents/prices/save-price-import';
 import { commitPriceImport } from '../../src/agents/prices/commit-price-import';
+import { workSubject } from '../../src/agents/shared/work-owner.owned';
 import { RepeatCallGuard } from '../../src/assembly/repeat-call-guard';
 import { configureSuspendedRelease } from '../../src/assembly/suspended-thread-release';
 import { PROJECT_EVENT_SEVERITY } from '../../src/event-severity';
@@ -410,6 +412,96 @@ describe('R5: отчёт и первичный импорт', () => {
     });
     expect(await scheduler.claimDue(FAR_FUTURE)).toHaveLength(0);
     expect(messages(deps)).toHaveLength(0);
+  });
+});
+
+describe('import_done без записи в базу файл не закрывает', () => {
+  async function report(prepare: (deps: FullPricesDeps) => Promise<void>) {
+    const deps = await baseDeps();
+    const scheduler = new MemoryScheduler(new SequentialIdGenerator());
+    const hash = await fileHash(deps);
+    await startDiskRun(deps.state, { path: PATH, hash }, deps.clock.now().toISOString());
+    await prepare(deps);
+    const ids = { threadId: THREAD, agentId: PRICES_AGENT_ID, operationId: '1' };
+    await reportToManager.execute(
+      {
+        kind: 'import_done',
+        path: fileRefOf(PATH, deps.fileRefSecret),
+        fileHash: hash,
+        updated: 2,
+        needsReview: 0,
+        issueCodes: [],
+      },
+      deps,
+      createToolContext(ids),
+    );
+    expect(await readDiskRun(deps.state, THREAD)).toMatchObject({ status: 'queued' });
+    return { deps, scheduler };
+  }
+
+  const expectRetry = async ({ deps, scheduler }: Awaited<ReturnType<typeof report>>) => {
+    await settleDiskRun(deps, scheduler, THREAD, 'x', { attempt: 1 });
+    expect(await readDiskRun(deps.state, THREAD)).toMatchObject({ attempt: 2 });
+    expect(await scheduler.claimDue(FAR_FUTURE)).toHaveLength(1);
+  };
+
+  test('плановый ход без сотрудника: автоповтор', async () => {
+    await expectRetry(await report(async () => undefined));
+  });
+
+  test('отчёт уходит сотруднику-владельцу: автоповтор', async () => {
+    const s = await report(async (deps) => {
+      const ids = { threadId: 'bot/u-1', agentId: PRICES_AGENT_ID, operationId: '0' };
+      const context = {
+        ...createToolContext(ids),
+        initiator: { kind: 'user' as const, userId: 'u' },
+      };
+      await recordWorkOwner(deps.state, workSubject.import(await fileHash(deps)), context);
+    });
+    expect(messages(s.deps)).toHaveLength(1);
+    await expectRetry(s);
+  });
+
+  test('первичный импорт: сам отчёт итог не ставит', async () => {
+    await report((deps) =>
+      queueDiskSyncOutcome(deps.state, THREAD, 'run', PATH, deps.clock.now().toISOString()),
+    );
+  });
+});
+
+describe('тред без записи: поставщик по неточному имени файла', () => {
+  const NAMED = 'Северный прайс.csv';
+  const NORTH = 's-north';
+
+  async function retryPayload(judge: boolean) {
+    const deps = await baseDeps();
+    const scheduler = new MemoryScheduler(new SequentialIdGenerator());
+    await deps.suppliers.upsert({ id: NORTH, name: 'Северный Ветер' });
+    putFile(deps, NAMED, priceCsv([['Болт', 3]]));
+    let calls = 0;
+    if (judge) {
+      deps.supplierNameJudge = {
+        choose: async () => {
+          calls += 1;
+          return '1';
+        },
+      };
+    }
+    await settleDiskRun(deps, scheduler, diskSyncThreadId(NAMED), 'x');
+    const [task] = await scheduler.claimDue(FAR_FUTURE);
+    if (task === undefined) throw new Error('нет повтора');
+    return { payload: task.payload, calls };
+  }
+
+  test('сверка ответила match: в поручении повтора есть supplierId', async () => {
+    const out = await retryPayload(true);
+    expect(out.calls).toBe(1);
+    expect(out.payload).toContain(`supplierId=${NORTH}`);
+  });
+
+  test('сверки нет: поручение без id', async () => {
+    const out = await retryPayload(false);
+    expect(out.payload).not.toContain('supplierId=');
   });
 });
 
