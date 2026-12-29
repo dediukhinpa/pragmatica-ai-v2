@@ -377,4 +377,23 @@ describe('оговорка к расчёту всего столбца', () => {
       run({ path, fills: [{ ...RAISE, round: { to: 1, mode: 'nearest' } }] }));
     expect(out.question).toBeDefined();
   });
+
+  test.each([
+    'подними на 10% только зефир, остальное не трогай',
+    'зефир на 10% дороже, остальное без изменений',
+    'подними зефир на 10%, остальные цены оставь как есть',
+    'подними зефир на 10%, не трогай остальное',
+  ])('«%s»: наоборот не считается, верный вызов проходит', async (said) => {
+    await turn(attached(said), async () => {
+      expect((await both()).status).toBe('refused');
+      expect((await run({ path, fills: [calc({ steps: ['+10%'], only: ZEFIR })] })).status)
+        .toBe('sent');
+    });
+    expect(sent).toHaveLength(1);
+    const file = new PriceWorkbook(sent[0] ?? new Uint8Array());
+    const price = (row: number) => Number(file.cells(file.sheets[0] ?? '')
+      .find((cell) => cell.col === 3 && cell.row === row)?.value);
+    expect(price(2)).toBe(100);
+    expect(price(HEAD + 2)).toBeCloseTo(220, 2);
+  });
 });
