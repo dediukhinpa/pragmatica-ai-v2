@@ -124,10 +124,18 @@ const ASKS_WHOLE = new RegExp(
   '^(?:(?:подтвердите|уточните)[\\p{L} ]*[,:]? *(?:что )?)?(?:для всех|все|весь|во вс[её]м столб|' +
   'меня(?:ем|ю|ть)|выполня(?:ем|ю|ть)|верно|правильно)(?!\\p{L})', 'iu',
 );
+/** Сотрудник переспрашивает о самом вопросе бота: повтор вопроса относится к просьбе. */
+const ABOUT_QUESTION =
+  /почему|зачем|не понял|непонятн|не понятн|в смысле|о чем|что именно|какой вопрос|что (?:надо|нужно)/u;
 /** Обещание прислать файл: другие слова рядом («новый», «после обеда») его не отменяют. */
 const SENDING = new RegExp(
-  '(?<!\\p{L})(?:пришлю|скину|кину|отправлю|приложу|прикреплю|вышлю|найду|поищу|открою)(?!\\p{L})',
-  'gu',
+  '(?<!\\p{L})(?:пр[ие]шлю|присылаю|скину|скидываю|кину|кидаю|отправлю|отправляю|приложу|' +
+  'прикреплю|прикрепляю|вышлю|высылаю|загружу|загружаю|найду|поищу|открою)(?!\\p{L})', 'u',
+);
+/** С обещанием названа другая задача или новая правка. */
+const SENDING_FOR = new RegExp(
+  '(?<!\\p{L})(?:заказ|шорт|кп|счет|письм|описани|баз|диск|поставщик|pdf|картин|фото|объедин|' +
+  'удали|убери|добавь|округли|подними|повысь|снизь|уменьши|увеличь|замени|поставь|сделай)', 'u',
 );
 const THANKS = /^(?:спасибо|благодарю|понятно|понял|поняла|хорошо|ладно|ок)(?: (?:большое|вам))?$/u;
 /** Сотрудник уточняет, каким прислать файл: приглашение прислать его относится к просьбе. */
@@ -161,9 +169,8 @@ function isDetail(text: string): boolean {
 function isWaiting(text: string): boolean {
   const said = normalize(text);
   if (isLater(text) || THANKS.test(said)) return true;
-  const rest = plainOf(said).replace(SENDING, ' ');
-  return rest !== plainOf(said) && isRefusal(text) === undefined && !namesAmount(text) &&
-    !TASK_VERB.test(rest) && !ASKS_OTHER.test(rest) && wordsOf(text).length <= MAX_DETAIL_WORDS;
+  return SENDING.test(said) && !SENDING_FOR.test(said) && isRefusal(text) === undefined &&
+    !namesAmount(text) && wordsOf(text).length <= MAX_DETAIL_WORDS;
 }
 
 /** Просьба с уточнением; «нет, на 15%» заменяет процент, прочее - прибавляется целиком. */
@@ -239,7 +246,7 @@ export function readTurn(
     }
     const settled = request.asked && isAssent(text) && request.denied !== true;
     const nudged = isNudge(text) && request.denied !== true;
-    if (!settled && !nudged && !asksSheet(text) && isWaiting(text)) {
+    if (!settled && !nudged && isWaiting(text)) {
       return { task: same, turn: asIs };
     }
     const more = ADDS_MORE.test(normalize(text)) && (asksSheet(text) || namesAmount(text));
@@ -278,10 +285,12 @@ function afterReply(
 ): NonNullable<SheetTask['request']> {
   const question = lastQuestion(output);
   const about = heard === request.text;
+  // Обещание или «спасибо» без нового вопроса заданный вопрос не снимают
+  if (question === '' && isWaiting(heard)) return request;
   const other = ASKS_OTHER.test(output);
   const asked = question !== '' && !other &&
     (about || ASKS_CHANGE.test(question) ||
-      (ASKS_WHOLE.test(question) && !TASK_VERB.test(plainOf(heard))) ||
+      (ASKS_WHOLE.test(question) && ABOUT_QUESTION.test(plainOf(heard))) ||
       isRefusal(heard) !== undefined ||
       (request.denied === true && isAssent(heard)));
   const parked = question !== '' && !asked && !about && !isWaiting(heard) &&
