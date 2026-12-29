@@ -371,6 +371,49 @@ describe('ревью 4', () => {
   });
 });
 
+describe('ревью 5 и живой прогон', () => {
+  test.each([
+    ['сейчас скину, только зефир не трогай', 'только зефир не трогай'],
+    ['сейчас пришлю, кроме зефира', 'кроме зефира'],
+    ['скину, зефир оставь как есть', 'зефир оставь как есть'],
+  ])('Б1: оговорка «%s» не теряется', async (text, kept) => {
+    const { say } = chat();
+    await say(ASK, { reply: 'Пришлите файл.' });
+    await say(text, { reply: 'Жду.' });
+    const { heard } = await say(file());
+    expect(heard).toContain(ASK);
+    expect(heard).toContain(kept);
+  });
+
+  test.each([
+    ['а это с копейками будет?', 'С копейками. Выполнять?'],
+    ['это сколько позиций?', 'Четыре. Для всех 4?'],
+    ['а старый файл сохранится?', 'Да. Меняем все?'],
+  ])('Б2: «%s», «%s», «да» - согласие', async (text, reply) => {
+    const { say } = chat();
+    await say(`${ASK}\n\n${file()}`, { reply: 'Для всех 4?' });
+    await say(text, { reply });
+    expect((await say('да')).settled).toBe(true);
+  });
+
+  test('Б2: отложенная просьба возвращается прямым вопросом о цене', async () => {
+    const { say } = chat();
+    await say(`${ASK}\n\n${file()}`, { reply: 'Для всех 4?' });
+    await say('а описания допишешь?', { reply: 'Да. Дописать?' });
+    await say('позже', { reply: 'Поднять цены на 10% для всех 4?' });
+    expect((await say('да')).settled).toBe(true);
+  });
+
+  test('«да, все 115» прямо говорит модели, что менять весь столбец', async () => {
+    const { say } = chat();
+    await say(`подними цены на 10% новинки\n\n${file()}`, { reply: 'Какие позиции новинки?' });
+    expect((await say('да, все 115')).input).toContain('все строки столбца');
+    const other = chat();
+    await other.say(`${ASK}\n\n${file()}`, { reply: 'Поднять цены?' });
+    expect((await other.say('да')).input).not.toContain('все строки столбца');
+  });
+});
+
 describe('слова согласия и отказа', () => {
   test.each(['10', 'на 10%', 'спасибо', 'хорошо, спасибо', 'все?', 'да, на 10%', 'только зефир',
     'всё, спасибо', 'да, удали зефир', ''])('не согласие: «%s»', (text) => {
