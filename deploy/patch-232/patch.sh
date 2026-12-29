@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Патч 232, пакет .84 (загрузка прайса с диска всегда заканчивается исходом) -
-# образ app 1.3.3-pragmatika.84m поверх patch-231 (.84l). КРАСНАЯ ЗОНА:
+# образ app 1.3.3-pragmatika.84m поверх patch-233 (.84n). КРАСНАЯ ЗОНА:
 # запускает только владелец на боевом хосте. Платформа не меняется (копия 1.3.4 от patch-146). В
 # lock меняется только образ app (основа app-base 1.3.4 та же); пересоздаётся ОДИН сервис - app;
 # documents (образ patch-200), pseudonymizer (от patch-146), mask и прочие образы остаются из lock
@@ -22,8 +22,8 @@
 # лимиты и причина списка) патч не задаёт и не меняет: у нового app те же значения (сверка по
 # хэшам и `compose exec app printenv`). Прочие файлы compose, строки .env и секреты патч не
 # меняет. Миграций нет, база не меняется.
-# Прежнее состояние боя - ТОЛЬКО после patch-231 (lock 1.3.3-pragmatika.84l, сумма
-# закреплена); иначе отказ «сначала patch-231». Шлюз не меняется. Откат - только пока поверх
+# Прежнее состояние боя - ТОЛЬКО после patch-233 (lock 1.3.3-pragmatika.84n, сумма
+# закреплена); иначе отказ «сначала patch-233». Шлюз не меняется. Откат - только пока поверх
 # .84 ничего не ставили.
 #
 # Использование:
@@ -40,8 +40,8 @@
 # Что делает (бой = compose-проект `pragmatika`, дерево /opt/pragmatika-v2):
 #   0. Предусловия, бой не меняется: целостность пакета, подписи всех образов lock, в пакете нет
 #      каталогов deploy/, migration/ и db/; патч ещё не применён; images.lock боя по ключам
-#      BAI_* - ровно lock patch-231 (сумма KNOWN_LOCK_SUM_231), иначе отказ «сначала
-#      patch-231»; платформа боя 1.3.4; app и documents запущены на образах этого lock; канал
+#      BAI_* - ровно lock patch-233 (сумма KNOWN_LOCK_SUM_233), иначе отказ «сначала
+#      patch-233»; платформа боя 1.3.4; app и documents запущены на образах этого lock; канал
 #      MAX выключен; переменные прошлых патчей у app на месте (PATCH135_APP_KEYS от patch-135,
 #      PATCH141_APP_KEYS от patch-141, PATCH144_APP_KEYS от patch-144, PATCH145_APP_KEYS от
 #      patch-145, PATCH147_APP_KEYS от patch-147, PATCH182 и 183 - от patch-182 и 183); ключи
@@ -107,7 +107,7 @@ else
   IDLE_GATE_LIB="${PATCH232_IDLE_GATE_LIB:-$PKG/deploy/lib/bots-idle-gate.sh}"
   IDLE_CHECK="${PATCH232_IDLE_CHECK:-$PKG/tools/check-bots-idle.sh}"
 fi
-# Эталоны прежнего состояния (после patch-231) и его lock: reference/<версия>/.
+# Эталоны прежнего состояния (после patch-233) и его lock: reference/<версия>/.
 PKG_REFERENCE=""
 PREV_LOCK=""
 # shellcheck source=../cutover/lib.sh
@@ -119,19 +119,20 @@ PLATFORM_VERSION_FILE="platform/PLATFORM-VERSION"
 PLATFORM_VERSION_KEY="PLATFORM_PACKAGES_VERSION"
 # Платформа не меняется: копия 1.3.4 (её поставил patch-146) до и после патча.
 PLATFORM_VERSION="1.3.4"
-# Версии lock: прежнее состояние - только бой после patch-231 (lock пакета 231, .84l), пакет
+# Версии lock: прежнее состояние - только бой после patch-233 (lock пакета 233, .84n), пакет
 # - .84m.
-LOCK_VERSION_FROM="1.3.3-pragmatika.84l"
+LOCK_VERSION_FROM="1.3.3-pragmatika.84n"
 LOCK_VERSION_TO="1.3.3-pragmatika.84m"
-# Известный lock боя после patch-231: sha256 строк BAI_* (LC_ALL=C sort, по строке на ключ;
-# порядок и комментарии не в счёт). Тот же lock, что в пакете 231 (images.lock); ДОЛЖНА
+# Известный lock боя после patch-233: sha256 строк BAI_* (LC_ALL=C sort, по строке на ключ;
+# порядок и комментарии не в счёт). Тот же lock, что в пакете 233 (images.lock); ДОЛЖНА
 # совпадать с KNOWN_LOCK_SUMS в tools/build-patch-232-package.sh (~/reports/pragmatika-p139/
-# lock-231.lock, бой .84l после выкатки 231).
-KNOWN_LOCK_SUM_231="4edb8f7ab431b252f7f0541daabfacf27ed04a4d9027b3d2ee68bf19a87cd255"
-STATE_HINT="сначала patch-231: патч 232 ставится только поверх боя после patch-231 (lock"
+# lock-233.lock, бой .84n после выкатки 233).
+KNOWN_LOCK_SUM_233="0000000000000000000000000000000000000000000000000000000000000000"
+STATE_HINT="сначала patch-233: патч 232 ставится только поверх боя после patch-233 (lock"
 STATE_HINT+=" ${LOCK_VERSION_FROM}, платформа ${PLATFORM_VERSION})"
-# Прежние версии lock боя, которые называются в отказе (бой до patch-231).
-declare -A OLD_STATE_NAME=([1.3.3-pragmatika.84k]="бой после patch-230"
+# Прежние версии lock боя, которые называются в отказе (бой до patch-233).
+declare -A OLD_STATE_NAME=([1.3.3-pragmatika.84l]="бой после patch-231"
+  [1.3.3-pragmatika.84k]="бой после patch-230"
   [1.3.3-pragmatika.84j]="бой после patch-229"
   [1.3.3-pragmatika.84i]="бой после patch-228"
   [1.3.3-pragmatika.84h]="бой после patch-227"
@@ -200,12 +201,12 @@ declare -A OLD_STATE_NAME=([1.3.3-pragmatika.84k]="бой после patch-230"
 REFERENCE_FILES=(compose.yml compat.env compose.project.yml platform/compose.base.yml
   platform/PLATFORM-VERSION)
 # Переменные app, которые добавил patch-135 (compose.project.yml): у app они есть (пусть пустые:
-# умолчания кода), после замены - те же значения. Нет у app - бой не после patch-231.
+# умолчания кода), после замены - те же значения. Нет у app - бой не после patch-233.
 PATCH135_APP_KEYS=(PRICE_DISK_SYNC_AT PRICE_DISK_SUPPLIER_MODEL_ENABLED
   PRICE_DISK_SUPPLIER_MODEL_MAX_CALLS)
 # Переменные app, которые задал patch-141 (строки .env и умолчание схемы сводки сайта): у app
 # они есть, патч 232 их не задаёт и не меняет - после замены те же значения (хэши и printenv).
-# Нет у app - бой не после patch-231. ENV_LINES их содержать не вправе (отказ), кроме ключей
+# Нет у app - бой не после patch-233. ENV_LINES их содержать не вправе (отказ), кроме ключей
 # ENV_LINES_PAST_ALLOWED.
 PATCH141_APP_KEYS=(SESSION_SUMMARY_WAIT_MS PRICE_RELEVANCE_MAX_NAMES WEB_FETCH_MAX_PER_TURN
   WEB_SEARCH_MAX_PER_TURN WEB_SEARCH_USER_MAX_PER_WINDOW SUPPLIER_CONTACTS_AUTOSAVE_ENABLED
@@ -213,27 +214,27 @@ PATCH141_APP_KEYS=(SESSION_SUMMARY_WAIT_MS PRICE_RELEVANCE_MAX_NAMES WEB_FETCH_M
 # Переменные app, которые задал patch-144 (compose.project.yml и строки .env проверки строк
 # прайса; на бою после .9: температура 0, прямой маршрут true, повтор отсеянных false): у app
 # они есть, патч 232 их не задаёт и не меняет - после замены те же значения (хэши и printenv).
-# Нет у app - бой не после patch-231. ENV_LINES их содержать не вправе (отказ).
+# Нет у app - бой не после patch-233. ENV_LINES их содержать не вправе (отказ).
 PATCH144_APP_KEYS=(PRICE_RELEVANCE_TEMPERATURE PRICE_RELEVANCE_DIRECT_ROUTE
   PRICE_RELEVANCE_RECHECK_DROPPED)
 # Переменные app, которые задал patch-145 (строки .env владельца .9 и строки compose.project.yml:
 # подбор по виду, прямой путь тредов - список через запятые, свой тред псевдонимизатора на
 # вызов): у app они есть, патч 232 их не задаёт и не меняет - после замены те же значения (хэши
-# и printenv). Нет у app - бой не после patch-231. ENV_LINES их содержать не вправе (отказ).
+# и printenv). Нет у app - бой не после patch-233. ENV_LINES их содержать не вправе (отказ).
 PATCH145_APP_KEYS=(CONTRACT_OFFER_KIND_MATCH MODEL_DIRECT_ROUTE_THREADS
   PSEUDONYMIZER_THREAD_PER_CALL)
 # Переменные app, которые задал patch-147 (строки .env .10 и новые строки compose.project.yml):
 # у app они есть, патч 232 их не задаёт и не меняет - после замены те же значения (хэши и
-# printenv). Нет у app - бой не после patch-231. ENV_LINES их содержать не вправе (отказ).
+# printenv). Нет у app - бой не после patch-233. ENV_LINES их содержать не вправе (отказ).
 PATCH147_APP_KEYS=(DOCUMENTS_FILL_REPORT_MODE SUPPLIER_DIGEST_AGENTIC SUPPLIER_DIGEST_SHORTLIST
   REPLY_REASONING_GUARD_ENABLED STEP_TEXT_ALL_AGENTS_ENABLED CHAT_DRAFT_STREAMING)
 # Переменные app, которые задал patch-182 (строка .env суточного предела Яндекса и новая строка
 # compose.project.yml - поиски сотрудника за окно): у app они есть, патч 232 их не задаёт и не
-# меняет - после замены те же значения. Нет у app - бой не после patch-231.
+# меняет - после замены те же значения. Нет у app - бой не после patch-233.
 PATCH182_APP_KEYS=(YANDEX_SEARCH_DAILY_MAX WEB_SEARCH_PROJECT_USER_MAX_PER_WINDOW)
 # Переменная app, которую задал patch-183 (строка .env и строка compose.project.yml: «Почему в
 # списке» моделью): у app она есть, патч 232 её не задаёт и не меняет. Нет у app - бой не после
-# patch-231.
+# patch-233.
 PATCH183_APP_KEYS=(SHORTLIST_REASON_MODEL_ENABLED)
 PAST_APP_KEYS=("${PATCH141_APP_KEYS[@]}" "${PATCH144_APP_KEYS[@]}" "${PATCH145_APP_KEYS[@]}"
   "${PATCH147_APP_KEYS[@]}" "${PATCH182_APP_KEYS[@]}" "${PATCH183_APP_KEYS[@]}")
@@ -316,7 +317,7 @@ BUILD_ARG_APP_BASE="BAI_APP_BASE"
 APPLY_ORDER=(app)
 ROLLBACK_ORDER=(app)
 declare -A SERVICE_LOCK_KEY=([app]=BAI_IMAGE_APP)
-# Сервисы, которые патч не трогает, но которые обязаны работать на образах lock patch-231.
+# Сервисы, которые патч не трогает, но которые обязаны работать на образах lock patch-233.
 declare -A STAY_LOCK_KEY=([documents]=BAI_IMAGE_DOCUMENTS)
 STAY_ORDER=(documents)
 # Канал MAX (платформа 1.3.0+): проект его не включает.
@@ -920,7 +921,7 @@ check_sources() {
   check "состав пакета" ok "lock ${LOCK_VERSION_TO}, платформа $PLATFORM_VERSION (не меняется)," \
     "из файлов дерева images.lock ($(project_note)) и строки .env:" \
     "${ENV_LINES[*]:-нет} - миграций нет; контроль паузы ботов в пакете есть;" \
-    "прежнее состояние: $LOCK_VERSION_FROM (patch-231)"
+    "прежнее состояние: $LOCK_VERSION_FROM (patch-233)"
 }
 
 # check_dir_files <каталог> <название> <разрешённые...>: в каталоге пакета нет других файлов.
@@ -934,26 +935,26 @@ check_dir_files() {
   done < <(cd "$dir" && find . -mindepth 1 ! -type d | sed 's|^\./||' | sort)
 }
 
-# Эталон прежнего состояния: ровно reference/1.3.3-pragmatika.84l/ с lock patch-231 (сумма
+# Эталон прежнего состояния: ровно reference/1.3.3-pragmatika.84n/ с lock patch-233 (сумма
 # закреплена) и эталонами файлов compose и копии платформы боя; lock пакета от lock эталона
 # отличается только ключами патча.
 check_reference_package() {
   local dir="$REFERENCE_ROOT/$LOCK_VERSION_FROM" bad rel changed key
   # Сумма не 64 hex (испорчена при правке): отказ с причиной, а не «не тот lock».
-  [[ "$KNOWN_LOCK_SUM_231" =~ ^[0-9a-f]{64}$ ]] \
-    || refuse "в патче не внесена сумма lock боя после patch-231 (KNOWN_LOCK_SUM_231)"
+  [[ "$KNOWN_LOCK_SUM_233" =~ ^[0-9a-f]{64}$ ]] \
+    || refuse "в патче не внесена сумма lock боя после patch-233 (KNOWN_LOCK_SUM_233)"
   [[ -d "$REFERENCE_ROOT" ]] || refuse "в пакете нет эталона прежнего состояния (reference/)"
   bad="$(cd "$REFERENCE_ROOT" && find . -mindepth 1 -maxdepth 1 | sed 's|^\./||' \
     | grep -vxF "$LOCK_VERSION_FROM" || true)"
   [[ -z "$bad" ]] || refuse "в пакете в reference/ лишнее: $(tr '\n' ' ' <<<"$bad")(допустим" \
-    "только $LOCK_VERSION_FROM - бой после patch-231)"
+    "только $LOCK_VERSION_FROM - бой после patch-233)"
   [[ -d "$dir" ]] || refuse "в пакете нет эталона reference/$LOCK_VERSION_FROM"
   [[ -f "$dir/$REFERENCE_LOCK" ]] \
     || refuse "в пакете нет reference/$LOCK_VERSION_FROM/$REFERENCE_LOCK"
   cut_lock_format "$dir/$REFERENCE_LOCK" \
     || refuse "эталон lock боя reference/$LOCK_VERSION_FROM/$REFERENCE_LOCK не в формате платформы"
-  [[ "$(lock_keys_sum "$dir/$REFERENCE_LOCK")" == "$KNOWN_LOCK_SUM_231" ]] \
-    || refuse "эталон lock боя reference/$LOCK_VERSION_FROM/$REFERENCE_LOCK не lock patch-231" \
+  [[ "$(lock_keys_sum "$dir/$REFERENCE_LOCK")" == "$KNOWN_LOCK_SUM_233" ]] \
+    || refuse "эталон lock боя reference/$LOCK_VERSION_FROM/$REFERENCE_LOCK не lock patch-233" \
       "(сумма ключей BAI_* не та, что закреплена)"
   check_dir_files "$dir" "reference/$LOCK_VERSION_FROM" "$REFERENCE_LOCK" \
     "${REFERENCE_FILES[@]/#/deploy/}"
@@ -1115,23 +1116,23 @@ require_running() {
   ref="$(prev_lock_ref "$2")"
   got="$(container_image_id "$name")"
   [[ -n "$ref" && -n "$got" && "$got" == "$(ref_image_id "$ref")" ]] \
-    || refuse "запущенный $name не на образе lock patch-231 (${ref##*/}): $STATE_HINT"
+    || refuse "запущенный $name не на образе lock patch-233 (${ref##*/}): $STATE_HINT"
 }
 
-# Бой - ровно после patch-231: lock боя по ключам BAI_* равен закреплённому lock patch-231 (и
+# Бой - ровно после patch-233: lock боя по ключам BAI_* равен закреплённому lock patch-233 (и
 # эталону пакета), платформа 1.3.3, app и documents запущены на его образах. Иначе - отказ
-# «сначала patch-231».
+# «сначала patch-233».
 check_prev_state() {
-  phase "боевое состояние: после patch-231"
+  phase "боевое состояние: после patch-233"
   local live_ver ver svc note=""
   live_ver="$(live_lock_ref "$LOCK_KEY_VERSION")"
   # Пустой ключ ассоциативного массива - ошибка bash: версия проверяется первой.
   [[ -z "$live_ver" || -z "${OLD_STATE_NAME[$live_ver]:-}" ]] \
     || note=" - ${OLD_STATE_NAME[$live_ver]}"
-  [[ "$(lock_keys_sum "$LIVE_DEPLOY/images.lock")" == "$KNOWN_LOCK_SUM_231" ]] \
-    || refuse "images.lock боя (BAI_VERSION ${live_ver:-?}$note) не lock patch-231 (сумма ключей" \
+  [[ "$(lock_keys_sum "$LIVE_DEPLOY/images.lock")" == "$KNOWN_LOCK_SUM_233" ]] \
+    || refuse "images.lock боя (BAI_VERSION ${live_ver:-?}$note) не lock patch-233 (сумма ключей" \
       "BAI_* не та, что закреплена): $STATE_HINT"
-  check "прежнее состояние" ok "images.lock боя по всем ключам BAI_* - lock patch-231" \
+  check "прежнее состояние" ok "images.lock боя по всем ключам BAI_* - lock patch-233" \
     "($LOCK_VERSION_FROM)"
   ver="$(platform_version "$LIVE_DEPLOY/$PLATFORM_VERSION_FILE")"
   [[ "$ver" == "$PLATFORM_VERSION" ]] \
@@ -1139,7 +1140,7 @@ check_prev_state() {
   for svc in "${APPLY_ORDER[@]}"; do require_running "$svc" "${SERVICE_LOCK_KEY[$svc]}"; done
   for svc in "${STAY_ORDER[@]}"; do require_running "$svc" "${STAY_LOCK_KEY[$svc]}"; done
   check_mask_state
-  check "боевое состояние" ok "после patch-231: платформа $PLATFORM_VERSION, app и documents на" \
+  check "боевое состояние" ok "после patch-233: платформа $PLATFORM_VERSION, app и documents на" \
     "образах lock"
 }
 
@@ -1277,7 +1278,7 @@ check_changes() {
     "${ENV_LINES[*]:-нет}; прочие файлы дерева не меняются"
 }
 
-# Боевые файлы compose и копии платформы равны эталону пакета (после patch-231).
+# Боевые файлы compose и копии платформы равны эталону пакета (после patch-233).
 check_reference() {
   phase "боевые файлы compose и платформы"
   local rel bad="" loose=""
@@ -1292,7 +1293,7 @@ check_reference() {
     bad+=" $rel"
   done
   [[ -z "$bad" ]] \
-    || refuse "боевые файлы отличаются от эталона после patch-231:$bad (бой не в том" \
+    || refuse "боевые файлы отличаются от эталона после patch-233:$bad (бой не в том" \
       "состоянии, что проверено: сначала разобраться с правками)"
   [[ -z "$loose" ]] || check "комментарии в боевых файлах" warn "$loose отличается от эталона" \
     "только комментариями или пустыми строками (патч заменит его файлом пакета; боевой - в" \

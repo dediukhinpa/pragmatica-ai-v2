@@ -1,27 +1,27 @@
 #!/usr/bin/env bash
 # Сборка патч-пакета 232, пакет .84 (загрузка прайса с диска всегда заканчивается исходом;
 # контроль паузы ботов перед пересозданием app; см. OWNER-RUNBOOK.md, раздел 1; в lock меняется
-# только образ app - его основа app-base 1.3.4 та же, что у .84l; пересоздаётся один сервис -
+# только образ app - его основа app-base 1.3.4 та же, что у .84n; пересоздаётся один сервис -
 # app, образ проекта 1.3.3-pragmatika.84m; из файлов дерева patch.sh заменяет только images.lock
 # (compose.project.yml и строк .env нет; миграций нет, 031-033 уже в учёте боя):
 # каталог, который переносят на боевой хост и запускают там `bash patch.sh` (см.
 # OWNER-RUNBOOK.md).
-# Ставится ТОЛЬКО поверх боя после patch-231 (lock 1.3.3-pragmatika.84l, сумма ключей закреплена
+# Ставится ТОЛЬКО поверх боя после patch-233 (lock 1.3.3-pragmatika.84n, сумма ключей закреплена
 # ниже). Платформа не меняется (копия 1.3.4 от patch-146). Шлюз не меняется. Красная зона:
 # запускает владелец. Пакет не собирается, пока в HEAD:patch.sh есть пометки TODO(232) или
-# закреплённые значения сборщика (сумма lock .84l, ревизия боя, суммы эталонов) не внесены.
+# закреплённые значения сборщика (сумма lock .84n, ревизия боя, суммы эталонов) не внесены.
 #
 # Использование:
 #   bash tools/build-patch-232-package.sh --out КАТАЛОГ --lock ФАЙЛ --prev-lock ФАЙЛ
 #        [--signatures ФАЙЛ] [--cosign-pub ФАЙЛ] [--battle-rev РЕВИЗИЯ] [--tgz ФАЙЛ] [--help]
 #   --lock           images.lock пакета (BAI_VERSION=1.3.3-pragmatika.84m, образы по digest):
-#                    lock 231 с новым образом app (сборка из HEAD)
-#   --prev-lock      lock боя после patch-231 (BAI_VERSION=1.3.3-pragmatika.84l): images.lock
-#                    пакета 231 или снятый с боя. Ровно один раз. Обязан совпасть (ключи BAI_*
+#                    lock 233 с новым образом app (сборка из HEAD)
+#   --prev-lock      lock боя после patch-233 (BAI_VERSION=1.3.3-pragmatika.84n): images.lock
+#                    пакета 233 или снятый с боя. Ровно один раз. Обязан совпасть (ключи BAI_*
 #                    без учёта порядка и комментариев) с известным lock: сумма закреплена
 #                    (KNOWN_LOCK_SUMS)
 #   --signatures     вывод verify-signatures.sh по этому lock (без него на хосте нужен cosign)
-#   --battle-rev     ревизия, из которой берутся эталоны файлов боя после patch-231 (по умолчанию
+#   --battle-rev     ревизия, из которой берутся эталоны файлов боя после patch-233 (по умолчанию
 #                    закреплённая BATTLE_FILES_REV; суммы файлов закреплены в любом случае)
 #   --tgz            упаковать пакет в архив (режим 600, корень patch-package/)
 #
@@ -30,8 +30,8 @@
 #   lib.sh, verify-signatures.sh          общие функции (HEAD:deploy/cutover)
 #   transfer-images-232.sh                перенос образа app с Fornex на бой (HEAD:tools)
 #   tools/check-routes.sh, route-flags.tsv, routes.tsv   проверка маршрутов стека после замены
-#   reference/1.3.3-pragmatika.84l/images.lock   lock боя после patch-231 (как дан в --prev-lock)
-#   reference/1.3.3-pragmatika.84l/deploy/<REFERENCE_FILES>   эталоны файлов боя (ревизия боя)
+#   reference/1.3.3-pragmatika.84n/images.lock   lock боя после patch-233 (как дан в --prev-lock)
+#   reference/1.3.3-pragmatika.84n/deploy/<REFERENCE_FILES>   эталоны файлов боя (ревизия боя)
 #   images.lock, cosign.pub               образы по digest и открытый ключ
 #   compose.project.yml                   не меняется (в пакете его нет)
 #   lib/bots-idle-gate.sh                 контроль паузы ботов перед пересозданием app
@@ -46,8 +46,8 @@
 #
 # Проверки сборки: закреплённые значения (сумма lock, ревизия боя, суммы эталонов) не внесены -
 # отказ сразу. lock - BAI_VERSION=1.3.3-pragmatika.84m, app и app-base по digest; от lock
-# patch-231 отличается ТОЛЬКО ключами BAI_VERSION и BAI_IMAGE_APP, и образ app сменился (app-base,
-# documents, pseudonymizer, основа documents и прочие образы - как в lock 231); подтверждение
+# patch-233 отличается ТОЛЬКО ключами BAI_VERSION и BAI_IMAGE_APP, и образ app сменился (app-base,
+# documents, pseudonymizer, основа documents и прочие образы - как в lock 233); подтверждение
 # подписей (если дано) относится к ЭТОМУ lock, этому ключу и покрывает все его образы. Эталоны
 # из ревизии боя - с закреплёнными суммами. HEAD:
 # пакеты @business-ai/* в package.json - 1.3.4; файлы REFERENCE_FILES (compose.yml, compat.env,
@@ -92,10 +92,10 @@ ENV_EXAMPLE="deploy/.env.example"
 UNCHANGED_DIRS=(db services deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
-# Ревизия, файлы deploy которой лежат на бою после patch-231: prod после слияния patch-231
-# (.84l): prod 5e71c8bc (PR#117). Суммы закреплены:
+# Ревизия, файлы deploy которой лежат на бою после patch-233: prod после слияния patch-233
+# (.84n): prod 3e3847b2. Суммы закреплены:
 # другая сумма - не тот бой. PLATFORM-VERSION - копия 1.3.4.
-BATTLE_FILES_REV="5e71c8bcf3eb32a183822062b2db1b1e14b1466b"
+BATTLE_FILES_REV="3e3847b2e26a92b76dd5a5f47ced22a417073433"
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
@@ -103,14 +103,14 @@ REFERENCE_SHA256=(
   "platform/compose.base.yml=ed95d9691bc30d286b5eba0d47d1645361d26c1a13f8aa1b7f722b82cb9dbf40"
   "platform/PLATFORM-VERSION=15cb9acbaf0e8594964047a1dfe206ea5706bdcee38a465ae3b2381fe9306eb0"
 )
-# Известный lock боя после patch-231: sha256 строк BAI_* (LC_ALL=C sort, по строке на ключ)
-# images.lock пакета 231. ДОЛЖНА совпадать с KNOWN_LOCK_SUM_231 в patch.sh. BUILD232_KNOWN_LOCKS
+# Известный lock боя после patch-233: sha256 строк BAI_* (LC_ALL=C sort, по строке на ключ)
+# images.lock пакета 233. ДОЛЖНА совпадать с KNOWN_LOCK_SUM_233 в patch.sh. BUILD232_KNOWN_LOCKS
 # подменяет её ТОЛЬКО для теста сборщика; пакет с подменой patch.sh всё равно не примет.
-# Источник - ~/reports/pragmatika-p139/lock-231.lock (в репозиторий не копируется).
+# Источник - ~/reports/pragmatika-p139/lock-233.lock (в репозиторий не копируется).
 KNOWN_LOCK_SUMS=(
-  "1.3.3-pragmatika.84l=4edb8f7ab431b252f7f0541daabfacf27ed04a4d9027b3d2ee68bf19a87cd255"
+  "1.3.3-pragmatika.84n=0000000000000000000000000000000000000000000000000000000000000000"
 )
-# app .84m собран на той же основе app-base 1.3.4, что .84l: меняется только app, основа обязана
+# app .84m собран на той же основе app-base 1.3.4, что .84n: меняется только app, основа обязана
 # остаться прежней. ДОЛЖНЫ совпадать с PATCH_LOCK_KEYS и REQUIRED_LOCK_KEYS patch.sh.
 ALLOWED_LOCK_DIFF="BAI_VERSION BAI_IMAGE_APP"
 REQUIRED_LOCK_DIFF="BAI_IMAGE_APP"
@@ -118,9 +118,9 @@ LOCK_IMAGE_KEYS="BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS"
 PLATFORM_VERSION_FILE="platform/PLATFORM-VERSION"
 PLATFORM_VERSION="1.3.4"
 PLATFORM_PACKAGES_SCOPE="@business-ai/"
-# Пакет .84m ставится поверх lock пакета 231 (.84l).
+# Пакет .84m ставится поверх lock пакета 233 (.84n).
 TARGET_LOCK_VERSION="1.3.3-pragmatika.84m"
-PREV_LOCK_VERSION="1.3.3-pragmatika.84l"
+PREV_LOCK_VERSION="1.3.3-pragmatika.84n"
 # Пометка незаполненной ссылки в OWNER-RUNBOOK.md: с ней пакет не собирается.
 PENDING_MARK="уточнить по итоговой ветке"
 # Пометка заглушки в patch.sh: с ней пакет не собирается.
@@ -137,7 +137,7 @@ RUNBOOK_WORDS=(printenv env-before-patch232 --rollback CHAT_DRAFT_STREAMING
   SUPPLIER_CARD_FIT_MODEL_ENABLED "Критерии сотрудника" "Точный товар")
 # Новые имена deploy/.env.example, которые только описывают умолчание кода: compose их app не
 # передаёт (строки .env не нужны, патч их не пишет), выключатель - на будущее. Бой - после
-# patch-231; у .84 то же одно имя, что у .83: SITE_FILES_FIRST_ENABLED (src/config.ts, умолч. true;
+# patch-233; у .84 то же одно имя, что у .83: SITE_FILES_FIRST_ENABLED (src/config.ts, умолч. true;
 # в описании окружения боя оно уже есть).
 # .84b: YANDEX_SEARCH_GROUPS (src/wide-web-search.ts, умолч. 100) - тоже только описание:
 # compose app его не передаёт, откат 100 -> 10 на бою - pragmatika-deploy rollback 232.
@@ -192,7 +192,7 @@ while (($#)); do
 done
 [[ -n "$OUT" && -n "$LOCK" ]] || { usage >&2; exit "$EXIT_USAGE"; }
 ((${#PREV_LOCKS[@]} == 1)) \
-  || { echo "--prev-lock нужен ровно один раз (lock боя после patch-231)" >&2; exit "$EXIT_USAGE"; }
+  || { echo "--prev-lock нужен ровно один раз (lock боя после patch-233)" >&2; exit "$EXIT_USAGE"; }
 PREV_LOCK="${PREV_LOCKS[0]}"
 for f in "$LOCK" "$COSIGN_PUB" "$PREV_LOCK" ${SIGNATURES:+"$SIGNATURES"}; do
   [[ -f "$f" ]] || { echo "нет файла $f" >&2; exit "$EXIT_USAGE"; }
@@ -283,26 +283,26 @@ done
 grep -qx "BAI_VERSION=$TARGET_LOCK_VERSION" "$LOCK" \
   || fail "в $LOCK нет строки BAI_VERSION=$TARGET_LOCK_VERSION"
 
-# Прежнее состояние: только бой после patch-231 - версия и известная сумма ключей.
+# Прежнее состояние: только бой после patch-233 - версия и известная сумма ключей.
 ver="$(sed -n 's/^BAI_VERSION=//p' "$PREV_LOCK" | head -1)"
 [[ "$ver" == "$PREV_LOCK_VERSION" ]] \
   || fail "BAI_VERSION в $PREV_LOCK '${ver:-?}': допустим только $PREV_LOCK_VERSION (бой после" \
-    "patch-231); бой до него - сначала patch-231"
+    "patch-233); бой до него - сначала patch-233"
 known=""
 for pair in "${KNOWN_LOCK_SUMS[@]}"; do
   [[ "${pair%%=*}" != "$PREV_LOCK_VERSION" ]] || known="${pair#*=}"
 done
 [[ -n "$known" && "$(lock_keys_sum "$PREV_LOCK")" == "$known" ]] \
-  || fail "$PREV_LOCK не совпадает с известным lock боя после patch-231 (сумма ключей BAI_*)"
+  || fail "$PREV_LOCK не совпадает с известным lock боя после patch-233 (сумма ключей BAI_*)"
 diff_keys="$(lock_diff "$PREV_LOCK" "$LOCK")" || fail "не удалось сравнить $LOCK с $PREV_LOCK"
 for key in $diff_keys; do
   [[ " $ALLOWED_LOCK_DIFF " == *" $key "* ]] \
-    || fail "$LOCK отличается от lock patch-231 по $key: разрешено только: $ALLOWED_LOCK_DIFF" \
-      "(патч 232 меняет только app; app-base и прочие образы - из lock 231)"
+    || fail "$LOCK отличается от lock patch-233 по $key: разрешено только: $ALLOWED_LOCK_DIFF" \
+      "(патч 232 меняет только app; app-base и прочие образы - из lock 233)"
 done
 for key in $REQUIRED_LOCK_DIFF; do
   [[ " $diff_keys " == *" $key "* ]] \
-    || fail "$LOCK не меняет $key относительно lock patch-231: образ app не пересобран" \
+    || fail "$LOCK не меняет $key относительно lock patch-233: образ app не пересобран" \
       "(на той же основе app-base 1.3.4)"
 done
 
@@ -332,8 +332,8 @@ show HEAD deploy/cutover/routes.tsv "$OUT/routes.tsv"
   || fail "в HEAD:$PATCH_DIR/OWNER-RUNBOOK.md остались пометки «$PENDING_MARK»: решения" \
     "по итоговому коду 202 не внесены"
 ! grep -qF "$TODO_MARK" "$OUT/patch.sh" \
-  || fail "в HEAD:$PATCH_DIR/patch.sh остались заглушки «$TODO_MARK»: сумма lock .84l и эталоны" \
-    "боя после пакета 231 не внесены"
+  || fail "в HEAD:$PATCH_DIR/patch.sh остались заглушки «$TODO_MARK»: сумма lock .84n и эталоны" \
+    "боя после пакета 233 не внесены"
 # Команды runbook есть в HEAD: файлы src/*.ts и подкоманды background-cli.ts.
 for f in $({ grep -oE 'src/[A-Za-z0-9_/.-]+\.ts' "$OUT/OWNER-RUNBOOK.md" || true; } \
   | LC_ALL=C sort -u); do
@@ -356,7 +356,7 @@ if [[ -n "${runbook_cmds// /}" ]]; then
       "(команда из другой ветки ещё не влита или переименована)"
 fi
 
-# Эталоны боя после patch-231: из ревизии боя, суммы закреплены.
+# Эталоны боя после patch-233: из ревизии боя, суммы закреплены.
 REF_DIR="$OUT/reference/$PREV_LOCK_VERSION"
 REF_DEPLOY="$REF_DIR/deploy"
 for f in "${REFERENCE_FILES[@]}"; do
@@ -366,7 +366,7 @@ for f in "${REFERENCE_FILES[@]}"; do
     [[ "${pair%%=*}" != "$f" ]] || want="${pair#*=}"
   done
   [[ -n "$want" && "$(sha256sum "$REF_DEPLOY/$f" | cut -d' ' -f1)" == "$want" ]] \
-    || fail "deploy/$f из ${BATTLE_REV:0:12} не тот, что на бою после patch-231 (сумма не" \
+    || fail "deploy/$f из ${BATTLE_REV:0:12} не тот, что на бою после patch-233 (сумма не" \
       "сходится)"
 done
 cp "$PREV_LOCK" "$REF_DIR/$REFERENCE_LOCK"
@@ -380,7 +380,7 @@ grep -qx "PLATFORM_PACKAGES_VERSION=$PLATFORM_VERSION" "$REF_DEPLOY/$PLATFORM_VE
 for f in "${REFERENCE_FILES[@]}"; do
   [[ "$f" != "$PROJECT_FILE" ]] || continue
   git -C "$ROOT" show "HEAD:deploy/$f" 2>/dev/null | cmp -s - "$REF_DEPLOY/$f" \
-    || fail "HEAD:deploy/$f отличается от боя после patch-231: патч 232 его не заменяет" \
+    || fail "HEAD:deploy/$f отличается от боя после patch-233: патч 232 его не заменяет" \
       "(правка compose или платформы - другой патч)"
 done
 show HEAD "deploy/$PROJECT_FILE" "$OUT/$PROJECT_FILE"
@@ -543,6 +543,6 @@ if [[ -n "$TGZ" ]]; then
   log "архив: $TGZ ($(du -h "$TGZ" | cut -f1))"
 fi
 log "готово: $OUT ($(find "$OUT" -type f | wc -l) файлов, ревизия проекта $REVISION, эталоны" \
-  "боя из ${BATTLE_REV:0:12}, прежнее состояние: $PREV_LOCK_VERSION (patch-231), платформа" \
+  "боя из ${BATTLE_REV:0:12}, прежнее состояние: $PREV_LOCK_VERSION (patch-233), платформа" \
   "$PLATFORM_VERSION, из файлов дерева только images.lock ($PROJECT_FILE заменяется:" \
   "$PROJECT_REPLACE) и строки .env: ${ENV_LINES[*]:-нет}, миграций нет"

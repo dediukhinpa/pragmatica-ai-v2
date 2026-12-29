@@ -14,13 +14,13 @@ compose и новых миграций базы нет; в базу патч н�
 3. Патч 232 (шаг 3): контроль паузы ботов, замена `images.lock` и новый образ `app`.
 4. Проверка (шаг 4): переменные у `app` и живая проверка.
 
-Ставится **только поверх боя после patch-231** (`images.lock` `1.3.3-pragmatika.84l`, сумма
+Ставится **только поверх боя после patch-233** (`images.lock` `1.3.3-pragmatika.84n`, сумма
 ключей `BAI_*` закреплена в патче, копия платформы 1.3.4). На других боях патч откажет с кодом
-3: сначала patch-231.
+3: сначала patch-233.
 
 ## 1. Что меняется
 
-Образ `app` `1.3.3-pragmatika.84m`, собранный на той же основе `app-base` 1.3.4, что и .84l. В
+Образ `app` `1.3.3-pragmatika.84m`, собранный на той же основе `app-base` 1.3.4, что и .84n. В
 `images.lock` меняется один ключ образа - `BAI_IMAGE_APP` (и `BAI_VERSION`); `BAI_IMAGE_APP_BASE`
 прежний. Пересоздаётся один сервис, `app`. Платформа не меняется (копия 1.3.4). Новых миграций
 нет: `app/031` и `app/032` в учёте с patch-216, `app/033_supplier_unclear_name` - с patch-226;
@@ -54,7 +54,7 @@ compose и новых миграций базы нет; в базу патч н�
 `SUPPLIER_FILES_ENABLED=true`, `BITRIX24_LARGE_UPLOAD_MODE=link`; заданы (непусты)
 `BITRIX24_WEBHOOK_URL`, `BITRIX24_LARGE_UPLOAD_FOLDER_ID`, `CRM_SUPPLIERS_REPORT_THREAD_ID`,
 `INFO_MAILBOX_ENRICH_ADDRESS`. Любое расхождение - отказ (код 3), бой не тронут: значит, бой не
-после patch-231.
+после patch-233.
 
 Не меняются: строки `.env` и переменные прошлых патчей у `app`, в том числе лимиты patch-182
 (`WEB_FETCH_MAX_PER_TURN=600`, `WEB_SEARCH_MAX_PER_TURN=600`, `YANDEX_SEARCH_DAILY_MAX=10000`,
@@ -81,7 +81,7 @@ cd "$R" && sha256sum -c patch-package.tgz.sha256
 mkdir ~/patch-232 && tar -xzf "$R/patch-package.tgz" -C ~/patch-232 --strip-components=1
 cd ~/patch-232 && sha256sum -c --quiet MANIFEST.sha256 && echo "пакет цел"
 grep -E '^BAI_VERSION=' images.lock                  # 1.3.3-pragmatika.84m
-ls reference/                                        # 1.3.3-pragmatika.84l (бой после patch-231)
+ls reference/                                        # 1.3.3-pragmatika.84n (бой после patch-233)
 bash transfer-images-232.sh --images-tar "$R/patch232-images.tar"
 ```
 
@@ -101,7 +101,7 @@ do
 done
 ```
 
-## 4. Шаг 1 на бою: бой после patch-231 (только чтение)
+## 4. Шаг 1 на бою: бой после patch-233 (только чтение)
 
 ```bash
 ssh -t pragmatika-ru
@@ -109,11 +109,11 @@ mkdir ~/patch-232 && tar -xzf ~/patch-232.tgz -C ~/patch-232 --strip-components=
 cd ~/patch-232 && sha256sum -c --quiet MANIFEST.sha256 && echo "пакет цел"
 keys() { grep -E '^BAI_[A-Z0-9_]+=' | LC_ALL=C sort; }
 diff -q <(sudo cat /opt/pragmatika-v2/deploy/images.lock | keys) \
-  <(keys <reference/1.3.3-pragmatika.84l/images.lock) >/dev/null \
-  && echo "бой после patch-231" || echo "НЕ после patch-231"
+  <(keys <reference/1.3.3-pragmatika.84n/images.lock) >/dev/null \
+  && echo "бой после patch-233" || echo "НЕ после patch-233"
 ```
 
-Ожидается `бой после patch-231`. Иначе дальше не идти. Ту же проверку делает `patch.sh` (и на
+Ожидается `бой после patch-233`. Иначе дальше не идти. Ту же проверку делает `patch.sh` (и на
 `--preflight-only`) и откажет с кодом 3.
 
 ## 5. Шаг 2 на бою: бэкап
@@ -144,11 +144,11 @@ sudo bash patch.sh --images-tar "$I"; echo "код $?"
 В выводе preflight должны быть строки `ok`: `состав пакета` (lock `1.3.3-pragmatika.84m`
 меняет только `app`, платформа 1.3.4, строк `.env` нет, файл compose не меняется); `переменные
 до замены` (опоры раздела 1 и переменные patch-135, 141, 144, 145, 147, 182, 183, 215 у `app`
-на месте); `прежнее состояние` (lock patch-231); `боевые файлы compose` (файлы compose боя
+на месте); `прежнее состояние` (lock patch-233); `боевые файлы compose` (файлы compose боя
 прежние); `состав пакета` называет контроль паузы ботов; `конфигурация compose` (отличается от
 боевой только образом `app`); `канал MAX`; `ресурсы`.
 
-Preflight откажет (код 3, бой не тронут): бой не после patch-231 (lock, платформа, образы `app`
+Preflight откажет (код 3, бой не тронут): бой не после patch-233 (lock, платформа, образы `app`
 и `documents`, переменные прошлых патчей у `app`); патч уже применён; боевые файлы compose
 правлены по существу; не выполнены опоры раздела 1 (имена переменных в отказе, значения не
 печатаются); lock пакета не меняет `app` или меняет что-то кроме `app` (в том числе `app-base`);
@@ -294,16 +294,16 @@ sudo docker inspect -f '{{.Config.StopTimeout}}' pragmatika-app-1
 9. Критерии сотрудника: подбор с цветом, бюджетом и городом сохраняет все три. Точный товар:
    «кто в <город> делает подвесы и обвесы» - изготовители, без «подвесных» товаров.
 10. Флаги `SUPPLIER_CARD_FIT_MODEL_ENABLED` и `SUPPLIER_LIST_FILL_ENABLED`, кнопка файла, пометка
-    «удалён» и перенос портфолио - как после patch-231; загрузку папки (`portfolio-disk-fill
+    «удалён» и перенос портфолио - как после patch-233; загрузку папки (`portfolio-disk-fill
     --folder=... --supplier=...`) по-прежнему сначала без `--apply`. Новых ошибок в журнале `app`
     нет.
 
 Не так (патч отказал по BUSY, `StopTimeout` не 60, ход оборван без следа) - время, вывод
 команд и журнал запуска разработчику; откат по разделу 8 - по решению владельца.
 
-## 8. Откат к .84l
+## 8. Откат к .84n
 
-Через развёртыватель (возвращает бой на .84l): `sudo pragmatika-deploy rollback 232`. Либо вручную:
+Через развёртыватель (возвращает бой на .84n): `sudo pragmatika-deploy rollback 232`. Либо вручную:
 
 ```bash
 ssh -t pragmatika-ru 'cd ~/patch-232 && sudo bash patch.sh --rollback'
@@ -328,8 +328,8 @@ sudo HOTFIX_DOCX=0 bash hotfix/dc-v2.sh up -d --no-deps app
 
 - Репетиции на стенде нет: патч проверен на заглушке docker (`tools/patch-232.test.sh`, в том
   числе контроль паузы ботов: IDLE, BUSY, исчерпание ожидания, пропуск владельцем), сборщике
-  пакета и переносе образа. Стенд теста - синтетический lock .84l; закреплённая сумма сверена с
-  настоящим lock пакета 231 (`lock-231.lock`, .84l).
+  пакета и переносе образа. Стенд теста - синтетический lock .84n; закреплённая сумма сверена с
+  настоящим lock пакета 233 (`lock-233.lock`, .84n).
 - Контроль паузы ботов на настоящем журнале и базе боя не прогонялся: скрипт видит приём и ход
   по журналу `app` и очереди в базе; ход без строк в журнале и без журнала хода он не видит
   (счётчик ходов живёт в памяти процесса). Поэтому он - страховка, а не гарантия.

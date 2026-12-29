@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Тест deploy/patch-232/patch.sh (патч 232, пакет .84 = 1.3.3-pragmatika.84m поверх patch-231;
+# Тест deploy/patch-232/patch.sh (патч 232, пакет .84 = 1.3.3-pragmatika.84m поверх patch-233;
 # меняются образ app и images.lock; compose.project.yml, строк .env и миграций нет)
 # без настоящего Docker: вместо docker - заглушка с памятью о контейнерах, их образах,
 # окружении, состоянии и времени старта. Списки пакета (ENV_LINES, ENV_EXPECT_DEFAULT,
 # PROJECT_APP_*, ENV_EXPECT_NONEMPTY) тест берёт из patch.sh (у .84: строк .env нет,
 # флаги .83 и info@ как опоры и четыре непустые опоры). Бой «после
-# patch-231» - синтетика: lock
+# patch-233» - синтетика: lock
 # пакета 145 с выдуманными образами app (.83) и pseudonymizer (.11) и настоящей основой
 # app-base 1.3.4; стенд вписывает в копию патча сумму своего lock (закреплённую сумму настоящего
-# lock-231 проверяет группа style). Lock пакета меняет только app (app .84 собран на той же
+# lock-233 проверяет группа style). Lock пакета меняет только app (app .84 собран на той же
 # основе 1.3.4; смена app-base - отказ), пересоздаётся только app.
 # compose.project.yml боя - переменные patch-135..145 и новые переменные patch-147, .env -
 # строки .9 и .10, копия платформы 1.3.4. Проверяются: отказы по пакету и
 # предусловиям (бой не тронут, код 3; бой после patch-146, 147, ..., G10a и любой чужой lock -
-# «сначала patch-231»; в пакете каталоги deploy, migration или db; у app нет переменных
+# «сначала patch-233»; в пакете каталоги deploy, migration или db; у app нет переменных
 # patch-135..147; уже применён и др.), --preflight-only, --images-tar, успешный ход (заменён
 # lock; .env побайтно прежний, копия .env рядом с бэкапом; printenv у нового app - переменные
 # прошлых патчей прежние; к базе и раннеру миграций обращений нет), проверки после замены, mask
@@ -36,7 +36,7 @@ EXIT_FAILED=1
 EXIT_USAGE=2
 EXIT_REFUSED=3
 EXIT_STUCK=4
-VER_FROM="1.3.3-pragmatika.84l"
+VER_FROM="1.3.3-pragmatika.84n"
 VER_TO="1.3.3-pragmatika.84m"
 VER_146="1.3.3-pragmatika.11"
 VER_147="1.3.3-pragmatika.10"
@@ -52,9 +52,9 @@ VER_134="1.3.3-pragmatika.1"
 VER_133="1.3.2-pragmatika.1"
 VER_G10A="1.1.13-pragmatika.3"
 hex() { printf "%064d" 0 | tr 0 "$1"; }
-# Lock боя после patch-231 (синтетика): images.lock пакета 145 с выдуманными app (.83) и
+# Lock боя после patch-233 (синтетика): images.lock пакета 145 с выдуманными app (.83) и
 # pseudonymizer (.11) и настоящей основой app-base 1.3.4 (тег v1.3.4 55aba56: на ней собраны и
-# .83, и .84). Сумма строк BAI_* - KNOWN_LOCK_SUM_231 копии патча стенда.
+# .83, и .84). Сумма строк BAI_* - KNOWN_LOCK_SUM_233 копии патча стенда.
 REG="cr.yandex/crp47obpdt7rmbio2e8h"
 LOCK145=(
   "ALLOY alloy 427c2579a5e8dc8b9b63a5b22a1f60954c055561907b5dbfe527147da3fc5062"
@@ -498,7 +498,7 @@ for cmd in systemctl service; do
   chmod +x "$BIN/$cmd"
 done
 
-# --- Боевое дерево (после patch-231), пакет и заглушки инструментов ---------------------------
+# --- Боевое дерево (после patch-233), пакет и заглушки инструментов ---------------------------
 LIVE_ROOT="$TMP/opt/pragmatika-v2"
 LIVE="$LIVE_ROOT/deploy"
 GOLDEN_ROOT="$TMP/golden"
@@ -540,7 +540,7 @@ write_lock "$PKGG/images.lock" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP"
 echo "services: {}" >"$GOLDEN/compose.yml"
 echo "MARK=compat" >"$GOLDEN/compat.env"
 {
-  echo "# compose.project.yml боя (после patch-231)"
+  echo "# compose.project.yml боя (после patch-233)"
   # Ожидание остановки app уже на бою с .83 (patch-226): патч его не меняет, но проверяет.
   echo "    stop_grace_period: 60s"
   compose_line CHAT_ATTACHMENTS_MAX_BYTES=3221425472
@@ -643,7 +643,7 @@ for f in compose.yml compat.env compose.project.yml platform/compose.base.yml \
   cp "$GOLDEN/$f" "$REF/deploy/$f"
 done
 cp "$GOLDEN/images.lock" "$REF/images.lock"
-# Дерево миграций боя (после patch-231): патч 232 его не трогает.
+# Дерево миграций боя (после patch-233): патч 232 его не трогает.
 printf -- '-- 026\nSELECT 1;\n' >"$GOLDEN_ROOT/db/app/026_knowledge_scope_compat.sql"
 printf -- '-- 027\nSELECT 1;\n' >"$GOLDEN_ROOT/db/app/027_supplier_types_places_offerings.sql"
 printf -- '-- 027 down\nSELECT 1;\n' >"$GOLDEN_ROOT/db/app/rollback/027_down.sql"
@@ -688,9 +688,9 @@ echo "#!/bin/true" >"$GOLDEN/hotfix/dc-v2.sh"
 date -u +%FT%TZ >"$GOLDEN/.cutover-deployed"
 cp "$ROOT/deploy/cutover/lib.sh" "$PKGG/lib.sh"
 cp "$SRC/patch.sh" "$PKGG/patch.sh"
-# Сумма lock .84l в патче - настоящего lock-231; стенд вписывает сумму своего синтетического lock
+# Сумма lock .84n в патче - настоящего lock-233; стенд вписывает сумму своего синтетического lock
 # боя.
-sed -i "s/^KNOWN_LOCK_SUM_231=.*/KNOWN_LOCK_SUM_231=\"$(keys_sum "$GOLDEN/images.lock")\"/" \
+sed -i "s/^KNOWN_LOCK_SUM_233=.*/KNOWN_LOCK_SUM_233=\"$(keys_sum "$GOLDEN/images.lock")\"/" \
   "$PKGG/patch.sh"
 cp "$ROOT/tools/route-flags.tsv" "$PKGG/tools/route-flags.tsv"
 # Маршруты documents прод-образа .83 (/docx/remove-seal в том числе): патч их не меняет.
@@ -731,7 +731,7 @@ pkg_lock_edit() { # pkg_lock_edit <sed-выражение>
   make_sigs "$PKG/signatures.txt" OK
   seal
 }
-# make_old <версия>: бой до patch-231 (patch-144 и раньше, G10a): свой lock, другие образы.
+# make_old <версия>: бой до patch-233 (patch-144 и раньше, G10a): свой lock, другие образы.
 make_old() {
   write_lock "$LIVE/images.lock" "$1" "BAI_IMAGE_APP=$REG/pragmatika-app@sha256:$(hex c)" \
     "BAI_IMAGE_DOCUMENTS=$REG/pragmatika-documents@sha256:$(hex b)"
@@ -741,7 +741,7 @@ make_old() {
 }
 
 SERVICES=(postgres pseudonymizer mask documents app alloy)
-reset_stand() { # бой «после patch-231», пакет как собран
+reset_stand() { # бой «после patch-233», пакет как собран
   STUB="$TMP/stub"
   rm -rf "${STUB:?}" "${LIVE_ROOT:?}"
   mkdir -p "$STUB/env" "$STUB/env-golden" "$STUB/started" "$STUB/status" "$(dirname "$LIVE_ROOT")"
@@ -977,12 +977,12 @@ assert "контроль паузы ботов только читает (нет
    | grep -qE 'INSERT|UPDATE |DELETE|DROP|ALTER|docker (stop|rm|restart|kill|up)| up -d'"
 assert "digest образов в патче не закреплены (только сумма lock 201)" \
   "! grep -qE 'sha256:[0-9a-f]{64}' '$SRC/patch.sh'"
-KNOWN="$(sed -n 's/^KNOWN_LOCK_SUM_231="\(.*\)"$/\1/p' "$SRC/patch.sh")"
-assert "сумма lock .84l закреплена (64 hex), пометок TODO(232) в патче нет" \
+KNOWN="$(sed -n 's/^KNOWN_LOCK_SUM_233="\(.*\)"$/\1/p' "$SRC/patch.sh")"
+assert "сумма lock .84n закреплена (64 hex), пометок TODO(232) в патче нет" \
   "[[ '$KNOWN' =~ ^[0-9a-f]{64}\$ ]] && ! grep -q 'TODO(232)' '$SRC/patch.sh'"
-REAL_PREV="$HOME/reports/pragmatika-p139/lock-231.lock"
+REAL_PREV="$HOME/reports/pragmatika-p139/lock-233.lock"
 if [[ -r "$REAL_PREV" ]]; then
-  assert "закреплённая сумма равна сумме настоящего lock-231.lock" \
+  assert "закреплённая сумма равна сумме настоящего lock-233.lock" \
     "[[ \"\$(keys_sum '$REAL_PREV')\" == '$KNOWN' ]]"
 fi
 assert "переход $VER_FROM -> $VER_TO, платформа 1.3.4" \
@@ -1117,7 +1117,7 @@ pkg_refuse delkey "lock теряет ключ" "BAI_IMAGE_ALLOY" "pkg_lock_edit 
 pkg_refuse addkey "lock добавляет ключ" "BAI_IMAGE_NEWSVC" \
   "echo 'BAI_IMAGE_NEWSVC=r/n@sha256:$(hex e)' >>\"\$PKG/images.lock\"; pkg_lock_edit ''"
 pkg_refuse wrongver "версия пакета не $VER_TO" "$VER_TO" \
-  "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.84l|'"
+  "pkg_lock_edit 's|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.84n|'"
 pkg_refuse same-APP "lock не меняет app" "не меняет BAI_IMAGE_APP" \
   "pkg_lock_edit 's|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$OLD_APP|'"
 # app .84 собран на той же основе, что .83: другая основа в lock пакета - отказ.
@@ -1156,7 +1156,7 @@ pkg_refuse refplat132 "эталон платформы 1.3.2" "не платфо
 pkg_refuse noreflock "нет эталона lock" "нет $R/images.lock" "rm \"\$PKG/$R/images.lock\"; seal"
 pkg_refuse reflockfmt "эталон lock не в формате платформы" "не в формате платформы" \
   "echo 'BAI_IMAGE_X=r/x:latest' >>\"\$PKG/$R/images.lock\"; seal"
-pkg_refuse reflockother "эталон lock не lock patch-231" "не lock patch-231" \
+pkg_refuse reflockother "эталон lock не lock patch-233" "не lock patch-233" \
   "sed -i 's|^BAI_IMAGE_SPEECH=\([^@]*\)@.*|BAI_IMAGE_SPEECH=\1@sha256:$(hex f)|' \
      \"\$PKG/$R/images.lock\"; seal"
 reset_stand
@@ -1170,9 +1170,9 @@ pkg_refuse notools "нет инструментов проверки маршр�
 }
 
 group_battle() {
-# 2. Бой не после patch-231 или нездоров.
-FIRST="сначала patch-231"
-NOT145="не lock patch-231"
+# 2. Бой не после patch-233 или нездоров.
+FIRST="сначала patch-233"
+NOT145="не lock patch-233"
 stand_refuse p146 "бой после patch-146 ($VER_146)" "$NOT145" "make_old $VER_146"
 assert "бой после patch-146: версия и состояние названы" \
   "out_has p146 'BAI_VERSION $VER_146 - бой после patch-146' && out_has p146 '$FIRST'"
@@ -1215,7 +1215,7 @@ assert "бой после G10a: названы версия и G10a" \
 stand_refuse foreign "чужой lock той же версии $VER_FROM" "$NOT145" \
   "sed -i 's|^BAI_IMAGE_SPEECH=\([^@]*\)@.*|BAI_IMAGE_SPEECH=\1@sha256:$(hex f)|' \
      \"\$LIVE/images.lock\""
-assert "чужой lock той же версии: сказано, что сначала patch-231" "out_has foreign '$FIRST'"
+assert "чужой lock той же версии: сказано, что сначала patch-233" "out_has foreign '$FIRST'"
 stand_refuse foreignapp "lock 145 с другим app" "$NOT145" \
   "sed -i 's|^BAI_IMAGE_APP=.*|BAI_IMAGE_APP=$REG/pragmatika-app@sha256:$(hex d)|' \
      \"\$LIVE/images.lock\""
@@ -1228,13 +1228,13 @@ reset_stand
 mv "$LIVE/images.lock.n" "$LIVE/images.lock"
 run reorder --preflight-only
 assert "lock боя с комментарием и в другом порядке: preflight код 0" \
-  "[[ $RC -eq 0 ]] && out_has reorder 'lock patch-231 ($VER_FROM)'"
+  "[[ $RC -eq 0 ]] && out_has reorder 'lock patch-233 ($VER_FROM)'"
 stand_refuse liveplat "платформа боя 1.3.2" "$FIRST" \
   "write_platform \"\$LIVE\" 1.3.2 \"\$GOLDEN/platform/compose.base.yml\""
 stand_refuse noliveplat "нет PLATFORM-VERSION боя" "$FIRST" 'rm "$LIVE/platform/PLATFORM-VERSION"'
 for svc in app documents; do
   stand_refuse "running-$svc" "запущенный $svc не на образе lock 145" \
-    "не на образе lock patch-231" \
+    "не на образе lock patch-233" \
     "sed -i 's|^p-$svc-1\t.*|p-$svc-1\tr/pragmatika-$svc@sha256:$(hex d)|' \"\$STUB/containers\""
   stand_refuse "stopped-$svc" "$svc не запущен" "не запущен" \
     "echo exited >\"\$STUB/status/p-$svc-1\""
@@ -1258,26 +1258,26 @@ assert "список переменных app: 23 имени (с 5ж от patch-
 for var in $KEEP_KEYS; do
   stand_refuse "no-$var" "у app нет $var" "$var" "sed -i '/^$var=/d' \"\$STUB/env/p-app-1\""
 done
-# Переменные patch-135 у app обязаны быть (пусть пустые); нет - бой не после patch-231.
+# Переменные patch-135 у app обязаны быть (пусть пустые); нет - бой не после patch-233.
 for pair in "${P135_PAIRS[@]}"; do
   var="${pair%%=*}"
   stand_refuse "no135-$var" "у app нет переменной patch-135 $var" "нет: $var" \
     "sed -i '/^$var=/d' \"\$STUB/env/p-app-1\""
-  assert "нет $var: сказано, что сначала patch-231" "out_has no135-$var 'сначала patch-231'"
+  assert "нет $var: сказано, что сначала patch-233" "out_has no135-$var 'сначала patch-233'"
 done
-# Переменные patch-141..145 у app обязаны быть; нет - бой не после patch-231.
+# Переменные patch-141..145 у app обязаны быть; нет - бой не после patch-233.
 for pair in "${PAST_PAIRS[@]}"; do
   var="${pair%%=*}"
   stand_refuse "nopast-$var" "у app нет переменной прошлого патча $var" "нет: $var" \
     "sed -i '/^$var=/d' \"\$STUB/env/p-app-1\""
-  assert "нет $var: сказано, что сначала patch-231" "out_has nopast-$var 'сначала patch-231'"
+  assert "нет $var: сказано, что сначала patch-233" "out_has nopast-$var 'сначала patch-233'"
 done
 for rel in compose.yml compat.env platform/compose.base.yml platform/PLATFORM-VERSION; do
   stand_refuse "ref-${rel//[^a-z]/}" "боевой $rel отличается от эталона" "$rel" \
     "echo '# правка на бою' >>\"\$LIVE/$rel\""
 done
 stand_refuse ref-project "боевой compose.project.yml изменён по существу" \
-  "отличаются от эталона после patch-231: compose.project.yml" \
+  "отличаются от эталона после patch-233: compose.project.yml" \
   "echo '      LOCAL_FLAG: \${LOCAL_FLAG:-true}' >>\"\$LIVE/compose.project.yml\""
 reset_stand
 printf '\n# комментарий на бою\n' >>"$LIVE/compose.project.yml"
@@ -1347,7 +1347,7 @@ assert "preflight: нет бэкапа и ссылки latest" \
   "[[ ! -e '$TMP/home-pre/backups' && ! -e '$(run_dir pre)/patch-232-latest' ]]"
 assert "preflight: итог в состоянии" \
   "grep -q '^RESULT=PREFLIGHT_OK' '$(run_dir pre)'/patch-232-2*/state.env"
-assert "preflight: прежнее состояние - lock patch-231" \
+assert "preflight: прежнее состояние - lock patch-233" \
   "out_has pre 'проверка прежнее состояние: ok'"
 assert "preflight: примерка - отличие только образом app" \
   "out_has pre 'проверка конфигурация compose: ok - отличается от боевой только образом app'"

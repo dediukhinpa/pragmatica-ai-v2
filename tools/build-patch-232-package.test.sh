@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Тест tools/build-patch-232-package.sh (пакет .84, 1.3.3-pragmatika.84m): состав пакета 232
 # (каталогов deploy/, migration/ и db/ нет; compose.project.yml в пакет не кладётся - новых
-# переменных app нет; эталон боя после patch-231 в reference/1.3.3-pragmatika.84l/ - lock как дан
+# переменных app нет; эталон боя после patch-233 в reference/1.3.3-pragmatika.84n/ - lock как дан
 # в --prev-lock, пять файлов боя из ревизии боя), копии из HEAD, манифест, права и архив;
-# проверки lock (версия .84, образы по digest), сравнение с lock patch-231 (меняется только app и
-# обязан смениться; смена app-base - отказ), --prev-lock ровно один раз и только lock patch-231
+# проверки lock (версия .84, образы по digest), сравнение с lock patch-233 (меняется только app и
+# обязан смениться; смена app-base - отказ), --prev-lock ровно один раз и только lock patch-233
 # (lock после patch-146, 147, 145, ..., G10a не принимается), подтверждение подписей,
 # закреплённые суммы эталонов, HEAD
 # (package.json 1.3.4; файлы боя без правок; в .env.example новых имён нет; db/, services/ и
@@ -15,9 +15,9 @@
 # секретов, пометки
 # «уточнить» в runbook и заглушки TODO(232) в patch.sh, и что собранный пакет проходит проверки
 # состава и подписей в самом patch.sh.
-# Закреплённые значения (сумма lock .84l, ревизия боя, суммы эталонов) сверяются с настоящими
-# (lock-231.lock, если он читается, и файлы ревизии боя); настоящий сборщик собирает пакет из
-# HEAD на настоящем lock .84l (lock пакета - настоящий lock-232, если он есть). Код .84 сборщик
+# Закреплённые значения (сумма lock .84n, ревизия боя, суммы эталонов) сверяются с настоящими
+# (lock-233.lock, если он читается, и файлы ревизии боя); настоящий сборщик собирает пакет из
+# HEAD на настоящем lock .84n (lock пакета - настоящий lock-232, если он есть). Код .84 сборщик
 # не сверяет: runbook не зовёт новых команд. Прочие случаи идут
 # на копии сборщика, где сумма lock - синтетики стенда: lock 145 с выдуманными образами app
 # (.83) и pseudonymizer (.11) и настоящей основой app-base 1.3.4.
@@ -35,7 +35,7 @@ LIMIT=100
 EXIT_FAILED=1
 EXIT_USAGE=2
 EXIT_REFUSED=3
-VER_FROM="1.3.3-pragmatika.84l"
+VER_FROM="1.3.3-pragmatika.84n"
 VER_TO="1.3.3-pragmatika.84m"
 VER_146="1.3.3-pragmatika.11"
 VER_147="1.3.3-pragmatika.10"
@@ -120,7 +120,7 @@ PY
 }
 keys_sum() { grep -E '^BAI_[A-Z0-9_]+=' "$1" | LC_ALL=C sort | sha256sum | cut -d' ' -f1; }
 
-# Lock боя после patch-231 (синтетика): lock пакета 145 (~/reports/pragmatika-p139/lock-145.lock)
+# Lock боя после patch-233 (синтетика): lock пакета 145 (~/reports/pragmatika-p139/lock-145.lock)
 # с выдуманными образами app (.83) и pseudonymizer (.11) и настоящей основой app-base 1.3.4.
 REG="cr.yandex/crp47obpdt7rmbio2e8h"
 LOCK145=(
@@ -144,7 +144,7 @@ NEW_APP="$REG/pragmatika-app@sha256:$(hex a)"
 # Другая основа app (выдумана): app .84 собран на основе .83 (1.3.4), смена ключа - отказ. Образ
 # app - выдуман (lock-232 ещё не собран).
 NEW_BASE="$REG/bai-app-base@sha256:$(hex 3)"
-# write_lock <файл> <версия> [КЛЮЧ=ссылка...]: lock .84l с другой версией и заменами образов.
+# write_lock <файл> <версия> [КЛЮЧ=ссылка...]: lock .84n с другой версией и заменами образов.
 write_lock() {
   local file="$1" ver="$2" row key repo digest pair line
   shift 2
@@ -167,7 +167,7 @@ BATTLE_REV_REAL="$(str_of BATTLE_FILES_REV "$SCRIPT")"
 BATTLE_SRC="$BATTLE_REV_REAL"
 # Настоящий lock боя .83 (права 600, в репозиторий не копируется; нет доступа - случаи с ним
 # пропускаются).
-REAL_PREV="$HOME/reports/pragmatika-p139/lock-231.lock"
+REAL_PREV="$HOME/reports/pragmatika-p139/lock-233.lock"
 battle_file() { git -C "$ROOT" show "$BATTLE_SRC:$1"; }
 write_package_json() { # write_package_json <версия>
   printf '{\n  "name": "pragmatika",\n  "dependencies": {\n    "@business-ai/core": "%s",\n' "$1" \
@@ -178,7 +178,7 @@ write_package_json() { # write_package_json <версия>
     >>"$REPO/package.json"
 }
 
-# Временный репозиторий проекта. Первый коммит - бой после patch-231 (файлы deploy, .env.example,
+# Временный репозиторий проекта. Первый коммит - бой после patch-233 (файлы deploy, .env.example,
 # routes.tsv, db/ из ревизии боя, выдуманные services/ и src/), второй - prod (правка кода app,
 # сценарии патча); сборщик обязан взять эталоны из первого, остальное - из второго.
 REPO="$TMP/repo"
@@ -219,11 +219,11 @@ cp "$PATCH_SH" "$REPO/deploy/patch-232/patch.sh"
 # Runbook - настоящий (рабочая копия): его команды должны найтись в prod временного репозитория.
 cp "$ROOT/deploy/patch-232/OWNER-RUNBOOK.md" "$REPO/deploy/patch-232/OWNER-RUNBOOK.md"
 # Пометки «уточнить» и заглушки TODO(232) проверяют свои случаи ниже; здесь их снимаем, а сумму
-# lock .84l patch.sh заполняем синтетикой стенда (как у копии сборщика ниже).
+# lock .84n patch.sh заполняем синтетикой стенда (как у копии сборщика ниже).
 sed -i 's/уточнить по итоговой ветке/см. RUNBOOK/g' "$REPO/deploy/patch-232/OWNER-RUNBOOK.md"
-sed -i 's/TODO(232)/по пакету 231/g' "$REPO/deploy/patch-232/patch.sh"
+sed -i 's/TODO(232)/по пакету 233/g' "$REPO/deploy/patch-232/patch.sh"
 write_lock "$TMP/prev.stand" "$VER_FROM"
-sed -i "s/^KNOWN_LOCK_SUM_231=.*/KNOWN_LOCK_SUM_231=\"$(keys_sum "$TMP/prev.stand")\"/" \
+sed -i "s/^KNOWN_LOCK_SUM_233=.*/KNOWN_LOCK_SUM_233=\"$(keys_sum "$TMP/prev.stand")\"/" \
   "$REPO/deploy/patch-232/patch.sh"
 # Подкоманды точки входа в prod временного репозитория - все, что называет runbook.
 RB_CMDS="$({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' \
@@ -272,7 +272,7 @@ for name in $DOC_ONLY; do
 done
 commit prod
 
-# Lock: бой после patch-231 (синтетика), пакет 232 (порядок строк другой, с комментарием).
+# Lock: бой после patch-233 (синтетика), пакет 232 (порядок строк другой, с комментарием).
 write_lock "$TMP/prev.good" "$VER_FROM"
 write_lock "$TMP/images.tmp" "$VER_TO" "BAI_IMAGE_APP=$NEW_APP"
 { echo "# lock пакета 232"; tac "$TMP/images.tmp"; } >"$TMP/images.good"
@@ -337,15 +337,15 @@ done
 assert "каталоги, которых нет в пакете, у patch.sh и сборщика одни" \
   "[[ \"\$(sed -n 's/^NO_PKG_DIRS=//p' '$PATCH_SH')\" \
      == \"\$(sed -n 's/^NO_PKG_DIRS=//p' '$SCRIPT')\" ]]"
-KNOWN_PATCH="$(str_of KNOWN_LOCK_SUM_231 "$PATCH_SH")"
+KNOWN_PATCH="$(str_of KNOWN_LOCK_SUM_233 "$PATCH_SH")"
 assert "известный lock закреплён одной версией $VER_FROM, сумма как в patch.sh" \
   "[[ \"\$(grep -cE '^  \"[0-9.]+-pragmatika\.[0-9]+[a-z]?=[0-9a-f]{64}\"\$' '$SCRIPT')\" -eq 1 ]] \
    && grep -qxF '  \"$VER_FROM=$KNOWN_PATCH\"' '$SCRIPT'"
-# Ревизия боя - prod после слияния patch-231 (пакет .83): в ней patch-231 есть, patch-232 нет.
+# Ревизия боя - prod после слияния patch-233 (пакет .83): в ней patch-233 есть, patch-232 нет.
 # До слияния PR .83 сборщик держит прежний prod (в нём patch-167 или 166): тогда годится и он.
-assert "закреплённая ревизия боя есть в репозитории: patch-231 (до слияния 167/166) есть, 201 нет" \
+assert "закреплённая ревизия боя есть в репозитории: patch-233 (до слияния 167/166) есть, 201 нет" \
   "[[ \"\$BATTLE_REV_REAL\" =~ ^[0-9a-f]{40}\$ ]] \
-   && { git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-231/patch.sh' 2>/dev/null \
+   && { git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-233/patch.sh' 2>/dev/null \
      || git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-167/patch.sh' 2>/dev/null \
      || git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-166/patch.sh'; } \
    && ! git -C '$ROOT' cat-file -e '$BATTLE_REV_REAL:deploy/patch-232/patch.sh' 2>/dev/null"
@@ -355,7 +355,7 @@ for f in "${REFS[@]}"; do
       '$SCRIPT'"
 done
 if [[ -r "$REAL_PREV" ]]; then
-  assert "закреплённая сумма равна сумме настоящего lock-231.lock" \
+  assert "закреплённая сумма равна сумме настоящего lock-233.lock" \
     "[[ \"\$(keys_sum '$REAL_PREV')\" == '$KNOWN_PATCH' ]]"
 fi
 
@@ -382,9 +382,9 @@ for cmd in $({ grep -oE 'background-cli\.ts[[:space:]]+[a-z][a-z0-9-]*' <<<"$REA
   || true; } | awk '{ print $2 }' | LC_ALL=C sort -u); do
   git -C "$ROOT" grep -qE "['\"]$cmd['\"]" HEAD -- 'src/*.ts' || REAL_MISSING+=" $cmd"
 done
-# Настоящая сборка: прежнее состояние - настоящий lock .84l (копия во временном каталоге), lock
-# пакета - настоящий lock-232 (.84), если он уже есть, иначе lock .84l с версией .84 и выдуманным
-# app (app-base прежний); без --signatures. Нет доступа к lock-231 - синтетика, и сборка обязана
+# Настоящая сборка: прежнее состояние - настоящий lock .84n (копия во временном каталоге), lock
+# пакета - настоящий lock-232 (.84), если он уже есть, иначе lock .84n с версией .84 и выдуманным
+# app (app-base прежний); без --signatures. Нет доступа к lock-233 - синтетика, и сборка обязана
 # отказать на сумме.
 REAL_LOCK="$HOME/reports/pragmatika-p139/lock-232.lock"
 REAL_OK=0
@@ -418,8 +418,8 @@ if real_head_ready; then
   fi
 fi
 if real_head_ready && ((REAL_OK == 0)); then
-  echo "  (lock-231.lock не читается: настоящая сборка на синтетике обязана отказать на сумме)"
-  assert "настоящий HEAD без lock-231: сборка отказывает на известном lock" \
+  echo "  (lock-233.lock не читается: настоящая сборка на синтетике обязана отказать на сумме)"
+  assert "настоящий HEAD без lock-233: сборка отказывает на известном lock" \
     "[[ $RC -eq $EXIT_FAILED ]] && grep -q 'не совпадает с известным lock' '$TMP/out-real.log'"
 elif real_head_ready && real_head_pending; then
   # Пометки «уточнить» в runbook настоящего HEAD (до влития кода): проверка «нет пометок» выше
@@ -450,7 +450,7 @@ elif ! real_head_ready; then
     "[[ $RC -eq $EXIT_FAILED && ! -e '$TMP/pkg-real/MANIFEST.sha256' ]]"
 fi
 
-# Дальше - копия сборщика, где сумма lock .84l - синтетики стенда (эталоны и ревизия боя - те
+# Дальше - копия сборщика, где сумма lock .84n - синтетики стенда (эталоны и ревизия боя - те
 # же, что у настоящего: стенд берёт файлы ревизии боя).
 SCRIPT_REAL="$SCRIPT"
 SCRIPT="$TMP/build-filled.sh"
@@ -529,7 +529,7 @@ assert "архив: режим 600, корень patch-package/" \
   "[[ \$(stat -c %a '$TMP/p.tgz') == 600 ]] \
    && ! tar -tzf '$TMP/p.tgz' | grep -qv '^patch-package/'"
 assert "вывод сборки: прежнее состояние, lock, compose.project.yml и строки .env" \
-  "grep -q 'прежнее состояние: $VER_FROM (patch-231), платформа 1.3.4' '$TMP/out.log' \
+  "grep -q 'прежнее состояние: $VER_FROM (patch-233), платформа 1.3.4' '$TMP/out.log' \
    && grep -q 'только images.lock (compose.project.yml заменяется: $PROJ_REPLACE) и' \
      '$TMP/out.log' && grep -qF 'строки .env: ${ENV_PAIRS[*]:-нет}, миграций нет' '$TMP/out.log' \
    && ! grep -q 'BUILD232_KNOWN_LOCKS' '$TMP/out.log'"
@@ -569,8 +569,8 @@ BUILD232_KNOWN_LOCKS="$VER_FROM=$(keys_sum "$TMP/prev-fake.lock")" BAI_PROJECT_D
 assert "подмена суммы (BUILD232_KNOWN_LOCKS): код 0 и предупреждение" \
   "[[ $RC -eq 0 ]] && grep -q 'BUILD232_KNOWN_LOCKS' '$TMP/out.log'"
 patch_preflight "$TMP/pkg-fake2" "$TMP/patch-fake.log"
-assert "пакет с подменой суммы patch.sh не принимает: эталон не lock patch-231" \
-  "[[ $RC -eq $EXIT_REFUSED ]] && grep -q 'не lock patch-231' '$TMP/patch-fake.log'"
+assert "пакет с подменой суммы patch.sh не принимает: эталон не lock patch-233" \
+  "[[ $RC -eq $EXIT_REFUSED ]] && grep -q 'не lock patch-233' '$TMP/patch-fake.log'"
 echo "# правка без коммита" >>"$REPO/deploy/patch-232/OWNER-RUNBOOK.md"
 run --out "$TMP/pkg-dirty"
 assert "незакоммиченная правка не попадает в пакет, есть предупреждение" \
@@ -625,14 +625,14 @@ for key in BAI_IMAGE_APP BAI_IMAGE_APP_BASE BAI_IMAGE_DOCUMENTS; do
   lock_case images.lock "/^$key=/d" "в lock нет $key" "нет $key"
   lock_case images.lock "s|^$key=.*|$key=$REG/x:latest|" "$key по тегу" "нет $key"
 done
-lock_case images.lock "s|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.84l|" "версия lock не та" \
+lock_case images.lock "s|^BAI_VERSION=.*|BAI_VERSION=1.3.3-pragmatika.84n|" "версия lock не та" \
   "BAI_VERSION=$VER_TO"
-# Бой не после patch-231: lock patch-146, 147, 145, 144, 141, 139, 134, 133 или G10a в --prev-lock
+# Бой не после patch-233: lock patch-146, 147, 145, 144, 141, 139, 134, 133 или G10a в --prev-lock
 # не принимается.
 for ver in "$VER_146" "$VER_147" "$VER_145" "$VER_144" "$VER_141" "$VER_139" "$VER_134" "$VER_133" \
   "$VER_G10A"; do
   lock_case prev.lock "s|^BAI_VERSION=.*|BAI_VERSION=$ver|" "--prev-lock версии $ver" \
-    "сначала patch-231"
+    "сначала patch-233"
 done
 lock_case prev.lock "s|^BAI_IMAGE_ALLOY=\([^@]*\)@.*|BAI_IMAGE_ALLOY=\1@sha256:$(hex f)|" \
   "lock боя не известный" "не совпадает с известным lock"
@@ -645,7 +645,7 @@ lock_case images.lock "\$a BAI_IMAGE_NEWSVC=$REG/n@sha256:$(hex e)" "lock доб
   "по BAI_IMAGE_NEWSVC"
 old_app="$(grep "^BAI_IMAGE_APP=" "$TMP/prev.good")"
 lock_case images.lock "s|^BAI_IMAGE_APP=.*|$old_app|" "lock не меняет app" \
-  "не меняет BAI_IMAGE_APP относительно lock patch-231"
+  "не меняет BAI_IMAGE_APP относительно lock patch-233"
 # app .84 собран на той же основе 1.3.4, что .83: другая основа в lock пакета - отказ.
 lock_case images.lock "s|^BAI_IMAGE_APP_BASE=.*|BAI_IMAGE_APP_BASE=$NEW_BASE|" \
   "lock меняет app-base" "по BAI_IMAGE_APP_BASE"
