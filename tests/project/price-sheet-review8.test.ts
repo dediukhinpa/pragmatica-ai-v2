@@ -354,4 +354,46 @@ describe('оговорка к расчёту всего столбца', () => {
       expect(out.status).toBe('refused');
       expect(out.message).toContain('без only');
     });
+
+  test.each([
+    ['кроме зефира', calc({ steps: ['+10%'], only: ZEFIR })],
+    ['зефир не трогай', KEEP],
+    ['зефир не трогай', RAISE],
+  ])('«%s», неверный вызов: подсказка, верный вызов проходит', async (extra, bad) => {
+    await turn(attached(`${START}\n${extra}`), async () => {
+      const hint = await run({ path, fills: [bad] });
+      expect(hint.status).toBe('refused');
+      expect(hint.question).toBeUndefined();
+      expect(hint.message).toContain('два расчёта');
+      // Вторая ошибка подряд - уже вопрос сотруднику: подсказка одна за ход
+      expect((await run({ path, fills: [bad] })).question).toBeDefined();
+      expect((await both()).status).toBe('sent');
+    });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('«без копеек» исключением строк не считается', async () => {
+    const out = await turn(attached(`${START} новинки без копеек`), () =>
+      run({ path, fills: [{ ...RAISE, round: { to: 1, mode: 'nearest' } }] }));
+    expect(out.question).toBeDefined();
+  });
+
+  test.each([
+    'подними на 10% только зефир, остальное не трогай',
+    'зефир на 10% дороже, остальное без изменений',
+    'подними зефир на 10%, остальные цены оставь как есть',
+    'подними зефир на 10%, не трогай остальное',
+  ])('«%s»: наоборот не считается, верный вызов проходит', async (said) => {
+    await turn(attached(said), async () => {
+      expect((await both()).status).toBe('refused');
+      expect((await run({ path, fills: [calc({ steps: ['+10%'], only: ZEFIR })] })).status)
+        .toBe('sent');
+    });
+    expect(sent).toHaveLength(1);
+    const file = new PriceWorkbook(sent[0] ?? new Uint8Array());
+    const price = (row: number) => Number(file.cells(file.sheets[0] ?? '')
+      .find((cell) => cell.col === 3 && cell.row === row)?.value);
+    expect(price(2)).toBe(100);
+    expect(price(HEAD + 2)).toBeCloseTo(220, 2);
+  });
 });
