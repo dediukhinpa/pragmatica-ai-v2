@@ -34,8 +34,9 @@ import { withEmployeeReason } from './employee-reason';
 import {
   botAsked, confirmQuestion, employeeSaid, noteBotReply, noteEmployeeSaid, repeatedAction, restNote,
   roundKey, saidChoice, saidDelete, saidNumber, namesAmount, sameWord, saidSection, saysWholeColumn,
-  unclearFill, unsaidAmount, unsaidColumns, wordsOf,
-  type DoneActions,
+  excludesRows, keepsNamed, partQuestion, unclearFill, unsaidAmount, unsaidColumns,
+  WHOLE_ROUBLES, wordsOf,
+  type DoneActions, type SheetFacts,
 } from './price-sheet-guards';
 import { previousActions } from './price-turn-recap';
 import { turnAttachments } from './turn-captions';
@@ -352,6 +353,8 @@ interface TurnSheets {
   answered?: OpenQuestion;
   /** Подсказка «ответ уже есть» даётся за ход один раз. */
   hinted?: boolean;
+  /** Модели уже подсказано, как исполнить исключение строк. */
+  paired?: boolean;
   /** Файл, уже собранный в этом ходе: он уйдёт, что бы ни ответил следующий вызов. */
   done?: { name: string; summary: string };
 }
@@ -1006,6 +1009,15 @@ function mixedParts(book: PriceWorkbook, fills: SheetInput['fills']): DeleteRequ
     whole.some((other) => sameColumn(book, fill, other)) ? [fill.only] : []));
 }
 
+const PAIR_FOR_EXCEPT =
+  'Файл не отправлен: сотрудник исключает часть строк, а в вызове этого нет. Не спрашивай: ' +
+  'повтори вызов, в fills два расчёта одного столбца - первый с нужным шагом без only, второй ' +
+  'с only (исключаемое словами сотрудника) и steps ["*1"].';
+
+const WITHOUT_ONLY =
+  'Файл не отправлен: строк с таким отбором нет, а сотрудник уже подтвердил, что менять нужно ' +
+  'весь столбец. Не спрашивай: сразу повтори вызов с тем же расчётом без only.';
+
 const ONE_FILL =
   'Файл не отправлен: в одном вызове расчёт всего столбца и расчёт части строк того же ' +
   'столбца, а реплика не говорит о всём столбце прямо. Передай один расчёт; если нужны оба, ' +
@@ -1214,6 +1226,21 @@ function columnTitles(book: PriceWorkbook, said: string): string[] {
     return words.length > 0 && column.test(heard)
       ? words : words.filter((word) => !names.some((name) => sameWord(word, name)));
   }).flat());
+}
+
+/** Слова названий и число позиций: по ним видно, назвал ли сотрудник часть столбца. */
+function sheetFacts(book: PriceWorkbook, said: string): SheetFacts {
+  const views = book.sheets.map((sheet) => viewOf(book, sheet));
+  const perSheet = views.map((view) => view.positions.length);
+  return {
+    titles: columnTitles(book, said),
+    names: new Set(wordsOf(views.flatMap((view) => [
+      ...view.positions.flatMap((item) => [item.name, ...item.sections]),
+      ...view.sectionRows.map((row) => row.text),
+    ]))),
+    counts: [...perSheet, perSheet.reduce((sum, count) => sum + count, 0)],
+    settled: currentTurnFiles()?.settled === true,
+  };
 }
 
 const MAX_QUOTED_CHARS = 200;
@@ -1508,22 +1535,39 @@ async function updateSheet(
       addRows: [...(earlier?.edits.addRows ?? []), ...call.addRows],
       fills: [...(earlier?.edits.fills ?? []), ...call.fills],
       header: call.header ?? earlier?.edits.header,
-    }, said, columnTitles(book, said));
+    }, said, sheetFacts(book, said));
     const parts = mixedParts(
-      book, expandAll(book, [...(earlier?.edits.fills ?? []), ...call.fills]));
-    if (parts.length > 0 && !saysWholeColumn(said, parts)) {
+      book, expandAll(book, [...(earlier?.edits.fills ?? []), ...call.fills])
+        .filter((fill) => !keepsNamed(fill, said ?? '')));
+    if (parts.length > 0 && !saysWholeColumn(said, parts, currentTurnFiles()?.settled)) {
       return { ...EMPTY, status: 'refused', message: ONE_FILL };
+    }
+    if (unclear.length === 1 && unclear[0] === WHOLE_ROUBLES) {
+      return {
+        ...EMPTY,
+        status: 'refused',
+        message: 'Файл не отправлен: просили без копеек. Повтори вызов с round {to:1}.',
+      };
+    }
+    const turnSheets = sheetsOfTurn();
+    if (unclear.length > 0 && amountQuestion === undefined && call.fills.length > 0 &&
+      turnSheets?.paired !== true && turnSheets !== undefined &&
+      excludesRows(said ?? '') &&
+      !(call.fills.some((fill) => fill.only === undefined) &&
+        call.fills.some((fill) => keepsNamed(fill, said ?? '')))) {
+      turnSheets.paired = true;
+      return { ...EMPTY, status: 'refused', message: PAIR_FOR_EXCEPT };
     }
     if (unclear.length > 0) {
       if (said !== undefined) noteBotReply(context.threadId, '?', said);
       return {
         ...EMPTY,
         status: 'refused',
-        ...(amountQuestion === undefined ? {} : { question: amountQuestion }),
+        question: amountQuestion ?? partQuestion(unclear),
         message:
           `Файл не отправлен: в реплике названо: ${unclear.join(', ')}. Если цена нужна не всему ` +
           'столбцу, передай в fills only (items, text, weight или rows словами сотрудника); если ' +
-          'всему - спроси сотрудника: весь столбец или часть строк? Все расчёты реплики ' +
+          'всему - задай сотруднику вопрос из поля question и закончи ход. Все расчёты реплики ' +
           'передавай одним вызовом.',
       };
     }
@@ -1585,7 +1629,10 @@ async function updateSheet(
   for (const fill of planned) {
     if (fill.only === undefined) continue;
     const pick = pickPriceRows(book, fill, fill.only, withRows, known);
-    if (pick.status !== 'ok') return pick.output;
+    if (pick.status !== 'ok') {
+      return pick.output.status === 'no_rows' && currentTurnFiles()?.whole === true
+        ? { ...EMPTY, status: 'refused', message: WITHOUT_ONLY } : pick.output;
+    }
     picks.set(fill, pick.rows);
   }
   const clash = clashOf(book, picks, planned);

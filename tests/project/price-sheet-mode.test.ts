@@ -184,7 +184,8 @@ describe('M1, M3, M4: замена spec и память хода', () => {
   test('признак живёт 6 часов и не хранит текст; после вопроса о базе - прежний', async () => {
     await (await choose(spec(), THREAD, sheetTurn('убери зефир'))).done('Убрать все?');
     expect(JSON.stringify(await state.get('prices:sheet-mode', THREAD))).not.toContain('зефир');
-    clock.advance(7 * 3_600_000);
+    // .84n: невыполненная просьба ждёт ответа сутки, дальше «да» уже ни о чём
+    clock.advance(25 * 3_600_000);
     expect((await choose(spec(), THREAD, 'да')).spec.prompt).toBe(WIDE_PROMPT);
     await (await choose(spec(), THREAD, sheetTurn('убери сиропы'))).done('Обновить цены в базе?');
     expect((await choose(spec(), THREAD, 'да')).spec.prompt).toBe(WIDE_PROMPT);

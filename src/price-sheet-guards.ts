@@ -195,6 +195,54 @@ export const sameWord = (word: string, asked: string): boolean =>
   word === asked || (asked.length >= MIN_CONDITION_WORD && !NEGATIONS.has(asked) &&
     likenessOf(word, asked) === 'exact');
 
+/** Слова оговорки «зефир не трогай», «без зефира», «пусть как был»: исполнены строкой с «*1». */
+const EXCEPT_WORD = new RegExp(
+  '^(?:кроме|исключ\\p{L}*|за|без|не|нет|только|пусть|как|был[аио]?|есть|прежн\\p{L}*|' +
+  'оста\\p{L}*|трога\\p{L}*|трожь|меня\\p{L}*|измен\\p{L}*|повыша\\p{L}*|поднима\\p{L}*|' +
+  'счита\\p{L}*|мимо|надо|нужно|распространя\\p{L}*|а|там|старая|старой)$', 'u',
+);
+
+/** Реплика кого-то исключает: «без зефира», «зефир не трогай», «пусть как был». */
+const EXCEPTS = new RegExp(
+  '(?<!\\p{L})(?:кроме|исключ\\p{L}*|без|не (?:трог|меня|повыша|поднима|счита|надо|нужно|' +
+  'распростран)\\p{L}*|мимо|как (?:был|есть)|прежн\\p{L}*|оставь|оставьте|оставить)', 'u',
+);
+
+/** Исключает ли реплика строки: «без копеек» и «без НДС» - не о строках. */
+export const excludesRows = (reply: string): boolean => EXCEPTS.test(
+  withoutOthers(reply).replace(/без (?:копе|ндс|округл|скид|наценк|подтвержд)\p{L}*/gu, ' '));
+
+/** Просьба называет часть или исключение: согласие с «весь столбец» их не отменяет. */
+export const limitsPart = (request: string): boolean =>
+  EXCEPTS.test(normalize(lower(request))) || /(?<!\p{L})(?:только|лишь)(?!\p{L})/iu.test(request);
+
+/**
+ * «Остальное не трогай»: прежними остаются не названные строки, а все прочие. К паре «весь столбец»
+ * и «названное с *1» это не относится - вышло бы наоборот.
+ */
+const OTHERS = '(?:вс[её] )?(?:остальн|проч)\\p{L}*(?: (?:цены|позиции|товары|разделы|строки))?';
+const STAYS = '(?:как (?:есть|был\\p{L}*)|без изменени\\p{L}*|прежн\\p{L}*)';
+const HANDS_OFF = 'не (?:трога|трожь|меня|измен|поднима|повыша)\\p{L}*';
+/** Только целая часть фразы: «зефир не трогай, остальные подними» просит обратного. */
+const OTHERS_KEPT = new RegExp(
+  `(?<=^|[,.;!?\\n]\\s*|\\sа\\s)(?:а )?(?:${OTHERS} (?:${HANDS_OFF}|${STAYS}|` +
+  `остав\\p{L}*(?: ${STAYS})?)|(?:${HANDS_OFF}|остав\\p{L}*) ${OTHERS}(?: ${STAYS})?)` +
+  '(?=\\s*(?:[,.;!?\\n]|$))', 'gu',
+);
+const withoutOthers = (reply: string): string =>
+  normalize(lower(reply).replace(OTHERS_KEPT, ' '));
+
+/** Расчёт части строк, который исполняет оговорку: цена названных в ней строк остаётся прежней. */
+export const keepsNamed = (fill: Call['fills'][number], reply: string): boolean =>
+  fill.only !== undefined && fill.steps.length > 0 && fill.steps.every(isIdentity) &&
+  EXCEPTS.test(withoutOthers(reply));
+
+/** «*1»: цена остаётся прежней. */
+const isIdentity = (step: string): boolean => {
+  const parsed = parseStep(step);
+  return parsed !== null && parsed.factor === 1 && parsed.add === 0;
+};
+
 const stepsOf = (fill: FillCall): string[] =>
   [...fill.steps, ...(fill.byColumn?.rules.flatMap((rule) => rule.steps) ?? [])];
 
@@ -208,6 +256,9 @@ function unexplained(
   const { deleteRows, addRows, fills, header } = call;
   const only = fills.flatMap((fill) => (fill.only === undefined ? [] : [fill.only]));
   const conditions = [...deleteRows, ...only];
+  // «Кроме зефира»: названные строки остаются как были, меняются прочие
+  const spared = only.length > 0 && fills.every((fill) =>
+    fill.only === undefined || keepsNamed(fill, said));
   const grams = new Set(conditions.flatMap(({ weight }) => weightsOf(weight ?? '')));
   const condition = wordsOf(conditions.flatMap(
     ({ items = [], text: word, weight }) => [...items, word, weight]));
@@ -250,6 +301,7 @@ function unexplained(
     WRAPPER.test(word) || (keep ? KEEP_WORD : removes ? REMOVE_WORD : NOTHING).test(word) ||
     (chosen && VARIANT_WORD.test(word)) ||
     (only.length > 0 && /^(?:только|остальн\p{L}{0,3})$/u.test(word)) ||
+    (spared && EXCEPT_WORD.test(word)) ||
     (rowsAsked.size > 0 && /^(?:ю|ую|я|й|ые)$/u.test(word)) ||
     condition.some((asked) => sameWord(word, asked)) ||
     (fills.length > 0 && (PRICE_WORD.test(word) || spokenNumbers(word).size > 0 ||
@@ -637,11 +689,88 @@ function hasPriceCondition(said: string, rounds: ReadonlySet<number>): boolean {
   });
 }
 
+/** Что в файле помогает понять реплику о цене. */
+export interface SheetFacts {
+  /** Подписи столбцов. */
+  titles: readonly string[];
+  /** Слова названий позиций и разделов. */
+  names: ReadonlySet<string>;
+  /** Сколько позиций на листах и всего. */
+  counts: readonly number[];
+  /** Сотрудник уже согласился с вопросом о просьбе. */
+  settled: boolean;
+}
+
+/** Признак: просят цены без копеек, а округления в вызове нет. */
+export const WHOLE_ROUBLES = 'без копеек';
+
+/** Слова, сужающие расчёт до части строк. */
+const LIMITS = new RegExp(
+  '^(?:кроме|только|лишь|исключая|исключени\\p{L}{1,2}|без|не|ни|частич\\p{L}+|част[ьи]|' +
+  'некотор\\p{L}+|нескольк\\p{L}+|отдельн\\p{L}+|выборочно|остальн\\p{L}+|перв\\p{L}+|' +
+  'последн\\p{L}+)$', 'u',
+);
 /**
- * Что в реплике о расчёте осталось непонятым: такой расчёт без вопроса не выполняется, ни весь
- * столбец, ни отобранные строки. Пусто - реплика понята целиком.
+ * Незнакомое слово отсюда частью прайса не бывает: о нём не спрашивают. Окончания только у
+ * существительных: «клиент» - кто просит, а «клиентские позиции» - часть прайса.
  */
-export function unclearFill(call: Call, reply: string, titles: readonly string[]): string[] {
+const ASIDE = new RegExp(
+  '^(?:(?:клиент|заказчик|покупател|маркетплейс|просьб|указани|январ|феврал|апрел|июн|июл|' +
+  'август|сентябр|октябр|ноябр|декабр|недел|месяц|руководител|начальник)' +
+  '(?:а|у|е|ом|ем|ы|и|я|ю|ей|ов|ам|ям|ь|й)?|срочно|быстро|быстрее|внимательно|аккуратно|верно|' +
+  'правильно|именно|конечно|подтверждаю|подтверждаем|согласен|согласна|согласны|' +
+  'сегодня|завтра|сейчас|скорее|уже|прошу|будьте|добры|я|мы|вы|вас|он|она|это|чтобы|' +
+  'год[ау]?|во|об|про|прос(?:ит|ят|им|ил|ила|или)|март[ае]?|ма[йяе]|угу|ага|ок|окей|делай|' +
+  'делайте|выполняй|точно|нет|лучше)$', 'u',
+);
+/** Оговорки, которые расчёт цен и так выполняет: прочие ячейки он не трогает. */
+const SAME_CELLS = '(?:названи[яеий]|наименовани[яеий]|формул[аы]?|фото|фотографи[ияй]|' +
+  'оформлени[ея]|раздел[аы]?|строк[аи]?|вес)';
+const PRICE_ASIDE = new RegExp(
+  `(?<!\\p{L})(?:${SAME_CELLS} (?:не (?:трога|меня|измен)\\p{L}*|остав\\p{L}* как есть)|` +
+  `не (?:трога|меня|измен)\\p{L}* ${SAME_CELLS}|` +
+  '(?:(?:меня|ничего|больше|только) )*не (?:спрашивай|переспрашивай|уточняй)(?:те)?)(?!\\p{L})',
+  'gu',
+);
+const NO_KOPECKS = /без копе\p{L}*/gu;
+/** Эти признаки согласие не снимает: «да» не говорит, кого исключить и какое число верно. */
+const FIRM = /^(?:кроме|исключая|только|лишь)$/u;
+
+/**
+ * Признаки того, что цену просят менять не всему столбцу или просят сделать что-то ещё.
+ * Незнакомое слово («новинки») - повод для одного вопроса: после согласия оно уже ничего не
+ * значит, а прежде «подтверждаю» само было таким словом и водило по кругу (бой 29.12).
+ */
+function partSigns(
+  call: Call, said: string, { titles, names, counts, settled }: SheetFacts,
+): string[] {
+  const rounded = call.fills.some(({ round }) => round !== undefined);
+  // Считаются только названные строки: «остальное не трогай» уже исполнено
+  const partial = call.fills.length > 0 && call.fills.every(({ only }) => only !== undefined);
+  const own = partial ? withoutOthers(said) : said;
+  const plain = own.replace(PRICE_ASIDE, ' ').replace(NO_KOPECKS, ' ');
+  const left = new Set(unexplained(call, plain, 0, titles));
+  const kopecks = !rounded && NO_KOPECKS.test(said) ? [WHOLE_ROUBLES] : [];
+  NO_KOPECKS.lastIndex = 0;
+  const words = normalize(plain).replaceAll('%', ' % ').split(' ').filter((word) => word !== '');
+  return [...kopecks, ...words.filter((word, at) => {
+    if (!left.has(word)) return false;
+    if (/\d/u.test(word)) {
+      // «Во всех 103 позициях» - сколько их, а не какие
+      return !counts.includes(numberOf(word)) && !/^все/u.test(words[at - 1] ?? '');
+    }
+    if (settled && !FIRM.test(word) && LIMITS.test(word)) return false;
+    return LIMITS.test(word) || REMOVE_WORD.test(word) || KEEP_VERB.test(word) ||
+      names.has(word) || [...names].some((name) => sameWord(word, name)) ||
+      (!settled && !ASIDE.test(word));
+  })];
+}
+
+/**
+ * Что в реплике о расчёте говорит о части строк или о несделанном: такой расчёт без вопроса не
+ * выполняется. Пусто - цена меняется, как передано; часть не названа - у всего столбца.
+ */
+export function unclearFill(call: Call, reply: string, facts: SheetFacts): string[] {
   const said = lower(turnAttachments(reply).text);
   const unsaid = call.fills.flatMap(({ only, steps }) => {
     const named = only === undefined || namesCondition(only, said) ? [] : ['условие only'];
@@ -662,7 +791,7 @@ export function unclearFill(call: Call, reply: string, titles: readonly string[]
     .flatMap((request) => request?.rows ?? []));
   const lines = [...rowNumbersOf(said)].filter((row) => !rows.has(row))
     .map((row) => `строка ${row}`);
-  return [...new Set([...unexplained(call, said, 0, titles), ...lines, ...unsaid])];
+  return [...new Set([...partSigns(call, said, facts), ...lines, ...unsaid])];
 }
 
 /** «Ещё», «потом»: второе действие поверх первого, а не вместо него. */
@@ -673,9 +802,13 @@ const PREPOSITIONS: ReadonlySet<string> = new Set(['на', 'у', 'по', 'для
  * Сказано ли прямо, что расчёт идёт по всему столбцу, когда рядом есть расчёт части строк. Слова
  * отбора part этого не доказывают: «всем зефирам» - о зефире.
  */
-export function saysWholeColumn(reply: string, only: readonly DeleteRequest[]): boolean {
+export function saysWholeColumn(
+  reply: string, only: readonly DeleteRequest[], settled = false,
+): boolean {
   const words = normalize(lower(turnAttachments(reply).text).replace(HARMLESS, ' ')).split(' ');
   if (words.some((word) => STACKED.test(word))) return false;
+  if (settled) return true;
+  if (words.some((word) => /^(?:кроме|исключая)$/u.test(word))) return true;
   const part = wordsOf(only.flatMap(({ items = [], text, weight }) => [...items, text, weight]));
   const after = (at: number): boolean => {
     const next = words.slice(at).find((word) => !PREPOSITIONS.has(word));
@@ -691,7 +824,98 @@ export function saysWholeColumn(reply: string, only: readonly DeleteRequest[]): 
   });
 }
 
+/** Согласие с вопросом бота о просьбе целиком. */
+const ASSENT_WORD = whole(
+  'да|ага|угу|yes|ок|окей|хорошо|ладно|давай|давайте|верно|правильно|конечно|точно|именно|' +
+  'подтверждаю|подтверждаем|подтвердил|подтвердила|согласен|согласна|согласны|разумеется|' +
+  'естественно|абсолютно|делай|делайте|выполняй|выполняйте|меняй|меняйте|поднимай|поднимайте|' +
+  'все|весь|всем|всему|всех|всей|всю|целиком|полностью',
+);
+/** Слова, с которыми согласие остаётся согласием. */
+const ASSENT_FILLER = whole(
+  'ну|так|же|их|это|этот|я|уже|по|в|для|на|у|и|пожалуйста|спасибо|плиз|прайс\\p{L}{0,2}|' +
+  'столб\\p{L}{0,4}|колонк\\p{L}|позици\\p{L}{1,3}|строк\\p{L}{0,3}|товар\\p{L}{0,3}|' +
+  'файл\\p{L}{0,2}|цен\\p{L}{0,2}',
+);
+const THUMBS = /^\s*(?:\+|👍|✅|👌)+\s*$/u;
+/** «Ну что», «где файл»: просьбу ждут, она в силе. */
+const WAITING_FOR = new RegExp(
+  '^(?:ну что(?: там)?|что там|где(?: же)? файл|файл где|жду(?: файл)?|повтори(?:те)?|' +
+  '(?:давай |попробуй )?еще раз|пришли(?:те)? файл)$', 'u',
+);
+
+/** Согласие выполнить просьбу целиком: «подтверждаю», «да, все 103», «весь столбец», «+». */
+export function isAssent(text: string): boolean {
+  if (THUMBS.test(text)) return true;
+  if (text.includes('?') || text.includes('%')) return false;
+  const said = normalize(text);
+  // «Все 103», «103 позиции»: сколько строк, а не новое число
+  const words = said.replace(/(?<=все(?:х|м)? )\d+|\d+(?= (?:позиц|строк|товар))/gu, ' ')
+    .split(' ').filter((word) => word !== '');
+  // «Хорошо, спасибо», «всё, спасибо» - это «хватит»
+  if (words.some((word) => /^(?:спасибо|благодарю)$/u.test(word)) &&
+    !words.some((word) => /^(?:да|верно|подтвержда)/u.test(word))) return false;
+  return words.some((word) => ASSENT_WORD.test(word)) &&
+    words.every((word) => ASSENT_WORD.test(word) || ASSENT_FILLER.test(word));
+}
+
+/** «Где файл», «ну что»: просьба в силе, но это не ответ на вопрос о ней. */
+export const isNudge = (text: string): boolean => WAITING_FOR.test(normalize(text));
+
+/**
+ * «Сейчас пришлю», «завтра», «подожди»: просьба ждёт дальше. Словарь закрытый: любое другое слово
+ * («сейчас загрузи в базу», «подожди, не надо») - уже не ожидание.
+ */
+const LATER_WORD = whole(
+  'пришлю|скину|кину|отправлю|приложу|прикреплю|вышлю|найду|поищу|сейчас|щас|секунду|секундочку|' +
+  'сек|минуту|минутку|минут|подожди|подождите|погоди|погодите|завтра|позже|потом|вечером|чуть',
+);
+const LATER_FILLER = whole(
+  'да|ок|хорошо|ладно|спасибо|пожалуйста|я|его|ее|вам|тебе|уже|через|пару|тогда|и|ну|файл|файлик|' +
+  'прайс|таблицу|пять|пока|а',
+);
+export function isLater(text: string): boolean {
+  const words = normalize(text).split(' ').filter((word) => word !== '');
+  return words.some((word) => LATER_WORD.test(word)) &&
+    words.every((word) => LATER_WORD.test(word) || LATER_FILLER.test(word) || /^\d+$/u.test(word));
+}
+
+/** «Подожди, не надо», «пока не надо, я уточню»: отказ среди других слов. */
+const STOPS = new RegExp(
+  '(?:^| )(?:не (?:надо|нужно|стоит|делай|делайте|поднимай|поднимайте|повышай|повышайте|' +
+  'буду|будем|сейчас|меняем|меняй)|отставить|не пришлю|отменяем|отменяю|стоп|стой|отмена|отмени|' +
+  'отмените|отбой|передумал|передумала|забудь|забудьте)(?: |$)', 'u',
+);
+const NOT_A_STOP = /спрашив|спросит/u;
+
+const REFUSES = /нет|не |неа|забуд|неакт|отмен|отбой|сто[пй]|хватит|передум|как есть/u;
+const REFUSED = new RegExp(
+  '^(?:(?:нет|не (?:надо|нужно|стоит|меняй|меняйте|трогай|трогайте)|ничего|отмена|отмени|' +
+  'отмените|отменить|отбой|стоп|стой|хватит|неа|забудь|забудьте|неактуально|не актуально|' +
+  'не делай|не делайте|не поднимай|не поднимайте|передумал|передумала|пока|уже|спасибо|все|цены|' +
+  'оставь(?:те)?(?: все)? как есть)(?: |$))+$', 'u',
+);
+
+/** Отказ от просьбы: `all` - снять её, `no` - «нет» на вопрос, вместо чего - ещё скажут. */
+export function isRefusal(text: string): 'all' | 'no' | undefined {
+  const said = normalize(text);
+  if (said === 'нет' || said === 'не') return 'no';
+  if (REFUSED.test(said) && REFUSES.test(said)) return 'all';
+  if (/^нет /u.test(said) && isLater(said.slice('нет '.length))) return 'no';
+  // Кого или что не надо, скажут уточнением: до него просьбу не выполняем
+  return STOPS.test(said) && !NOT_A_STOP.test(said) && !namesAmount(text) ? 'no' : undefined;
+}
+
 const MAX_QUESTION_NAMES = 5;
+
+/** Вопрос о расчёте, который назван не целиком понятно. */
+export function partQuestion(signs: readonly string[]): string {
+  const words = signs.filter((sign) => !sign.startsWith('условие') && !sign.startsWith('цена '));
+  const shown = words.slice(0, MAX_QUESTION_NAMES).map((word) => `«${word}»`).join(', ');
+  return 'Изменить цены во всём столбце или только у части позиций' +
+    `${shown === '' ? '' : ` (в просьбе есть ${shown})`}? Если у части, назовите позиции или ` +
+    'раздел, как в файле.';
+}
 
 /** Вопрос перед удалением того, чего сотрудник не называл: названия и полное число строк. */
 export function confirmQuestion(

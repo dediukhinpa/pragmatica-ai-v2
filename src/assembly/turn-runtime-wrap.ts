@@ -9,7 +9,7 @@ import type {
 } from '@business-ai/core';
 import { scrubPriceWords } from '../price-reply-words';
 import { noteBotReply, noteEmployeeSaid } from '../price-sheet-guards';
-import { requiresToolCall, type SheetModeChooser } from '../price-sheet-mode';
+import { heardOf, requiresToolCall, type SheetModeChooser } from '../price-sheet-mode';
 import { dropForeignParagraphs } from '../reply-language';
 import { cleanReasoning } from '../reply-internal-codes';
 import { cleanFalseClaims } from '../reply-false-claims';
@@ -139,9 +139,13 @@ function noteSaid(
     if (requiresToolCall(spec)) emit(TOOL_CHOICE_NO_STORE_EVENT);
     return;
   }
-  store.said = input;
+  const { heard, settled, whole } = heardOf(spec) ??
+    { heard: input, settled: false, whole: false };
+  store.said = heard;
+  store.settled = settled;
+  store.whole = whole;
   store.requireTool = requiresToolCall(spec);
-  noteEmployeeSaid(threadId, input);
+  noteEmployeeSaid(threadId, heard);
 }
 
 /** Возобновление хода сотрудника: агента не знаем, поэтому только при `allAgents`. */
@@ -562,7 +566,7 @@ function install(): void {
       return siteRun.call(this, spec, threadId, input, options).then(noted);
     }
     return choose(spec, threadId, input).then(async (choice) => {
-      const result = await siteRun.call(this, choice.spec, threadId, input, options);
+      const result = await siteRun.call(this, choice.spec, threadId, choice.input, options);
       await choice.done(result.output);
       return noted(result);
     });
@@ -582,8 +586,9 @@ function install(): void {
     }
     return (async function* sheetEvents(): AsyncGenerator<AgentEvent> {
       const choice = choose === undefined
-        ? { spec, done: async () => undefined } : await choose(spec, threadId, input);
-      for await (const event of siteStream.call(self, choice.spec, threadId, input, options)) {
+        ? { spec, input, done: async () => undefined } : await choose(spec, threadId, input);
+      const events = siteStream.call(self, choice.spec, threadId, choice.input, options);
+      for await (const event of events) {
         if (event.type === 'done') {
           await choice.done(event.result.output);
           noteBotReply(threadId, event.result.output);

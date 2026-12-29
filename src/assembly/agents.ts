@@ -398,7 +398,10 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     // .84l: узкий режим правки xlsx; выключен - spec агента прежний.
     sheetMode: project.PRICE_SHEET_MODE_ENABLED === 'true' &&
       project.PRICE_EDIT_FIRST_ENABLED === 'true'
-      ? createSheetModeChooser({ state: services.state, clock: services.clock, log: services.log })
+      ? createSheetModeChooser({
+        state: services.state, clock: services.clock, log: services.log,
+        intake: services.intake,
+      })
       : undefined,
   });
   // Список «заполнено / осталось» (п.11): в конце хода код проверяет, что он дошёл.

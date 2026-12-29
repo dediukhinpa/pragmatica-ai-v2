@@ -83,7 +83,9 @@ async function run(value: object): Promise<Out> {
 }
 
 /** Один ход: реплика сотрудника (хук и хранилище хода), затем вызовы инструмента. */
-async function turn<T>(said: string | undefined, work: () => Promise<T>): Promise<T> {
+async function turn<T>(
+  said: string | undefined, work: () => Promise<T>, whole = false,
+): Promise<T> {
   turnNumber += 1;
   deps.clock.advance(HUMAN_MS);
   if (said !== undefined) {
@@ -94,6 +96,7 @@ async function turn<T>(said: string | undefined, work: () => Promise<T>): Promis
   }
   const store = createTurnFileStore();
   store.said = said;
+  store.whole = whole;
   const out = await runInTurnFileStore(store, work);
   await flushTurnFiles(store, 'ok');
   return out;
@@ -305,4 +308,119 @@ describe('числа из прошлых реплик', () => {
         () => run({ path: 'last', fills: [step(percent)] }));
       expect(out.status).toBe(status);
     });
+});
+
+/** Пакет 233: оговорку «зефир не трогай» исполняет пара «весь столбец» и «зефир с *1». */
+describe('оговорка к расчёту всего столбца', () => {
+  const KEEP = calc({ steps: ['*1'], only: ZEFIR });
+  const START = 'подними цены на 10%';
+  beforeEach(async () => {
+    path = (await deps.intake.put(EMPLOYEE_THREAD, 'Прайс.xlsx', catalogue())).path;
+  });
+  const both = () => run({ path, fills: [RAISE, KEEP] });
+
+  test.each([
+    'зефир не трогай', 'без зефира', 'только зефир не трогай', 'зефир оставь как есть',
+    'зефир пусть как был', 'зефир исключи', 'зефир мимо', 'за исключением зефира',
+    'на зефир не распространяется', 'зефир не поднимай пожалуйста', 'кроме зефира',
+  ])('«%s»: зефир прежний, остальное дороже, вопроса нет', async (extra) => {
+    const out = await turn(attached(`${START}\n${extra}`), both);
+    expect(out.status).not.toBe('refused');
+    expect(sent).toHaveLength(1);
+    const after = new PriceWorkbook(sent.at(-1) ?? new Uint8Array());
+    const at = (book: PriceWorkbook, col: number, row: number): unknown =>
+      book.cells(book.sheets[0] ?? '').find((cell) => cell.col === col && cell.row === row)?.value;
+    const before = new PriceWorkbook(catalogue());
+    for (let row = 2; row <= 2 * HEAD + 2; row += 1) {
+      const was = Number(at(before, 3, row));
+      const kept = /зефир/iu.test(String(at(before, 1, row)));
+      expect(Number(at(after, 3, row))).toBeCloseTo(kept ? was : was * 1.1, 2);
+    }
+  });
+
+  test.each(['подними цены на 10% зефир', 'подними цены на 10% только зефир'])(
+    '«%s»: исключения не было, обратный расчёт не проходит', async (said) => {
+      await turn(attached(said), both);
+      expect(sent).toHaveLength(0);
+    });
+
+  test('подтвердили весь столбец, а отбор ничего не нашёл: повторить без only, не спрашивать',
+    async () => {
+      const only = { text: 'новинк' };
+      const said = attached('подними цены на 10% новинки');
+      const call = () => run({ path, fills: [{ ...RAISE, only }] });
+      expect((await turn(said, call)).status).toBe('no_rows');
+      const out = await turn(said, call, true);
+      expect(out.status).toBe('refused');
+      expect(out.message).toContain('без only');
+    });
+
+  test.each([
+    ['кроме зефира', calc({ steps: ['+10%'], only: ZEFIR })],
+    ['зефир не трогай', KEEP],
+    ['зефир не трогай', RAISE],
+  ])('«%s», неверный вызов: подсказка, верный вызов проходит', async (extra, bad) => {
+    await turn(attached(`${START}\n${extra}`), async () => {
+      const hint = await run({ path, fills: [bad] });
+      expect(hint.status).toBe('refused');
+      expect(hint.question).toBeUndefined();
+      expect(hint.message).toContain('два расчёта');
+      // Вторая ошибка подряд - уже вопрос сотруднику: подсказка одна за ход
+      expect((await run({ path, fills: [bad] })).question).toBeDefined();
+      expect((await both()).status).toBe('sent');
+    });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('«без копеек» исключением строк не считается', async () => {
+    const out = await turn(attached(`${START} новинки без копеек`), () =>
+      run({ path, fills: [{ ...RAISE, round: { to: 1, mode: 'nearest' } }] }));
+    expect(out.question).toBeDefined();
+  });
+
+  test.each([
+    'подними на 10% только зефир, остальное не трогай',
+    'зефир на 10% дороже, остальное без изменений',
+    'подними зефир на 10%, остальные цены оставь как есть',
+    'подними зефир на 10%, не трогай остальное',
+  ])('«%s»: наоборот не считается, верный вызов проходит', async (said) => {
+    await turn(attached(said), async () => {
+      expect((await both()).status).toBe('refused');
+      expect((await run({ path, fills: [calc({ steps: ['+10%'], only: ZEFIR })] })).status)
+        .toBe('sent');
+    });
+    expect(sent).toHaveLength(1);
+    const file = new PriceWorkbook(sent[0] ?? new Uint8Array());
+    const price = (row: number) => Number(file.cells(file.sheets[0] ?? '')
+      .find((cell) => cell.col === 3 && cell.row === row)?.value);
+    expect(price(2)).toBe(100);
+    expect(price(HEAD + 2)).toBeCloseTo(220, 2);
+  });
+
+  test.each([
+    'зефир не трогай, остальные подними на 10%', 'зефир не меняй, все остальное на 10% дороже',
+    'зефир не поднимай остальное на 10% дороже',
+    'подними цены на 10%\nзефир не трогай, остальное подними',
+  ])('«%s»: поднимается остальное, а не зефир', async (said) => {
+    await turn(attached(said), async () => {
+      expect((await run({ path, fills: [calc({ steps: ['+10%'], only: ZEFIR })] })).status)
+        .toBe('refused');
+      expect((await both()).status).toBe('sent');
+    });
+    expect(sent).toHaveLength(1);
+    const file = new PriceWorkbook(sent[0] ?? new Uint8Array());
+    const price = (row: number) => Number(file.cells(file.sheets[0] ?? '')
+      .find((cell) => cell.col === 3 && cell.row === row)?.value);
+    expect(price(2)).toBeCloseTo(110, 2);
+    expect(price(HEAD + 2)).toBe(200);
+  });
+
+  test.each([
+    'подними зефир на 10% и не забудь остальные', 'подними зефир на 10%, и не только остальные',
+    'подними зефир на 10%, остальное не меньше',
+  ])('«%s»: молча меняется не только зефир', async (said) => {
+    const out = await turn(attached(said), () =>
+      run({ path, fills: [calc({ steps: ['+10%'], only: ZEFIR })] }));
+    expect(out.status).toBe('refused');
+  });
 });
