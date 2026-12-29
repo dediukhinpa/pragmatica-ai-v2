@@ -5,16 +5,19 @@ import {
 } from '@business-ai/core';
 import { z } from 'zod';
 import { requirePort } from '@business-ai/core';
+import { assignedDiskFile } from '../../price-disk-run';
 import { LEGACY_RUN_DATA_SCRIPT_PRESENTATION } from '../shared/common-tools.owned';
 import type { PricesDeps } from './deps';
 import { parseSource } from './parse-cache';
+import { DISK_SYNC_THREAD_PREFIX } from './price-disk-sync';
 import { openPriceSource, sourceSizeOf } from './price-sources';
 import { isPriceDataSource, stageScriptItems, type PriceDataScriptSource } from './script-import';
 
 /**
  * Источник данных скрипта у агента прайсов: те же пути, что у `readPriceFile` (файл диска,
  * `fileref:`, вложение чата, `mail:`) и те же проверки доступа (`openPriceSource`). Без ссылки -
- * единственное вложение текущего диалога. Разбор берётся из общего кэша разборов прайсов.
+ * единственное вложение текущего диалога, а в треде синхронизации диска - файл этого задания.
+ * Разбор берётся из общего кэша разборов прайсов.
  */
 async function openPricesDataSource(
   deps: PricesDeps,
@@ -22,6 +25,13 @@ async function openPricesDataSource(
   context: Parameters<typeof openPriceSource>[2],
 ): Promise<PriceDataScriptSource> {
   let path = ref;
+  if (path === undefined && context.threadId.startsWith(DISK_SYNC_THREAD_PREFIX)) {
+    // Плановый ход по файлу диска: вложений диалога в нём нет, файл задан самим тредом.
+    path = (await assignedDiskFile(deps, context.threadId))?.path;
+    if (path === undefined) {
+      throw new DomainError('not_found', 'Файл этого задания на диске не найден.');
+    }
+  }
   if (path === undefined) {
     const intake = requirePort(deps.intake, 'файлы от сотрудников');
     const files = await intake.list(context.threadId);

@@ -750,6 +750,7 @@ export function assemblePragmatikaAgents(ctx: Context): ProjectAgents {
     state,
     orderCalc,
     prices,
+    scheduler: ctx.services.scheduler,
     timezone: project.BUSINESS_TIMEZONE,
     orderDigestOpenMaxDays: project.ORDER_DIGEST_OPEN_MAX_DAYS,
     monitoringEnabled: config.agents.monitoringEnabled,

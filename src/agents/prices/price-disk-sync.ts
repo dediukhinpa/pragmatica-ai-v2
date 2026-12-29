@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { FileEntry, Scheduler, WorkflowStateStore } from '@business-ai/core';
 import { baseName, failureName, readState, stableHash, writeState } from '@business-ai/core';
+import { startDiskRun } from '../../price-disk-run';
 import { listAllSuppliers } from '../shared/supplier-email-index';
 import { PRICES_AGENT_ID, responsibleThread, type PricesDeps } from './deps';
 import {
@@ -223,11 +224,15 @@ export function priceDiskSyncInput(
         'supplierId, поставщика не ищи и новую карточку не заводи. ';
   return (
     `Плановая синхронизация цен с диска: файл ${fileRefOf(path, fileRefSecret)} на сетевом ` +
-    'диске новый или изменён. Везде, где инструменты просят path, передавай этот ' +
-    'идентификатор как есть, ' +
-    'целиком и без изменений (это не путь, переписывать его не нужно). ' +
+    'диске новый или изменён. Передавай этот идентификатор как есть, целиком и без изменений ' +
+    '(это не путь, переписывать его не нужно): в поле path у readPriceFile, ' +
+    'normalizePriceTable, stagePriceRows, savePriceImport и reportToManager, в поле fileRef ' +
+    'у runDataScript. ' +
     'Импортируй именно этот файл в базу (readPriceFile, normalizePriceTable, savePriceImport ' +
     'или stagePriceRows + commitPriceImport) и запиши его. ' +
+    'Если названия товаров повторяются, а вес, размер или фасовка стоят в отдельном столбце, ' +
+    'укажи этот столбец в variantColumns. ' +
+    'После записи сразу закончи ход: файл изменений (sendPriceChangeFile) не готовь. ' +
     supplier +
     'Если записать нельзя (needs_review, structure_changed, скан), ничего не записывай и ' +
     'сообщи reportToManager с причиной.'
@@ -318,7 +323,10 @@ export async function runPriceDiskSync(
       agentId: PRICES_AGENT_ID,
       threadId: diskSyncThreadId(entry.path),
       input: priceDiskSyncInput(entry.path, deps.fileRefSecret, supplierId),
+      diskHash: entry.hash,
     });
+    const file = { path: entry.path, hash: entry.hash, supplierId };
+    await startDiskRun(state, file, runAt.toISOString());
     await scheduler.schedule(
       PRICE_DISK_SYNC_RUN_TASK,
       payload,
@@ -533,7 +541,7 @@ async function relocateRenamedSources(deps: PricesDeps): Promise<number> {
  * после прежнего импорта) - из происхождения импорта по имени файла: поставщик в ключе происхождения
  * бывает другим, поэтому берётся только путь.
  */
-async function sourcesWithHashes(deps: PricesDeps): Promise<SourceFileHash[]> {
+export async function sourcesWithHashes(deps: PricesDeps): Promise<SourceFileHash[]> {
   const found = await deps.prices.listSourceFileHashes();
   const withHash = new Set(found.map((source) => `${source.supplierId}\n${source.sourceFile}`));
   const bare = (await deps.prices.listPriceSources()).filter(

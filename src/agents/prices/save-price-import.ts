@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { countPriceForms, type PriceItem } from '../../kit/domain/models';
 import { type ValidationIssue } from '@business-ai/core';
+import { markDiskRun } from '../../price-disk-run';
 import { schemaValidator, type AgentValidator } from '@business-ai/core';
 import { defineTool, type ToolContext } from '@business-ai/core';
 import { mailboxThreadScope } from '@business-ai/core';
@@ -65,6 +66,7 @@ export async function recordWritten(
   target: { supplierId: string; path?: string | undefined },
 ): Promise<void> {
   if (status !== 'written') return;
+  await markDiskRun(deps, threadId, 'written');
   const forms = countPriceForms(items);
   await recordDiskSyncOutcome(deps, threadId, {
     status: 'written',

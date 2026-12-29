@@ -366,6 +366,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/runtime.ts',
   'src/schedules.ts',
   'src/thread-health.ts',
+  'src/price-disk-run.ts',
   'src/agents/site-export/send-ledger.ts',
   'src/agents/order-calc/suspicious-file-card.ts',
   'src/agents/prices/disk-sync-supplier.ts',
