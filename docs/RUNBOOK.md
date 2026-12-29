@@ -2561,6 +2561,7 @@ measure() {
     -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
     -v "$SRC/src/agents/prices/answer-price-file-supplier.ts:/app/project/src/agents/prices/answer-price-file-supplier.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
+    -v "$SRC/src/price-disk-run.ts:/app/project/src/price-disk-run.ts:ro" \
     -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro" \
     -v "$SRC/src/agents/suppliers/attachment-create.ts:/app/project/src/agents/suppliers/attachment-create.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-approval.ts:/app/project/src/agents/suppliers/card-approval.ts:ro" \
@@ -3201,6 +3202,7 @@ measure() {
     -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro" \
     -v "$SRC/src/agents/prices/answer-price-file-supplier.ts:/app/project/src/agents/prices/answer-price-file-supplier.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
+    -v "$SRC/src/price-disk-run.ts:/app/project/src/price-disk-run.ts:ro" \
     -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro" \
     -v "$SRC/src/agents/suppliers/attachment-create.ts:/app/project/src/agents/suppliers/attachment-create.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-approval.ts:/app/project/src/agents/suppliers/card-approval.ts:ro" \
@@ -3754,6 +3756,7 @@ MOUNTS=(
   -v "$SRC/src/agents/prices/disk-sync-pending.ts:/app/project/src/agents/prices/disk-sync-pending.ts:ro"
   -v "$SRC/src/agents/prices/answer-price-file-supplier.ts:/app/project/src/agents/prices/answer-price-file-supplier.ts:ro"
   -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro"
+  -v "$SRC/src/price-disk-run.ts:/app/project/src/price-disk-run.ts:ro"
   -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro"
   -v "$SRC/src/agents/suppliers/attachment-create.ts:/app/project/src/agents/suppliers/attachment-create.ts:ro"
   -v "$SRC/src/agents/suppliers/card-approval.ts:/app/project/src/agents/suppliers/card-approval.ts:ro"
@@ -4179,3 +4182,13 @@ unchanged, ambiguous), `supplier_bitrix_link_ambiguous`, `supplier_bitrix_link_s
   функции `allowedButtons` не совпал дословно (настоящая защита - совпадение текста). Путь пакета в базе `/app/node_modules/@business-ai/adapters`
   принят по описанию образца Dockerfile и на реальной базе не проверялся;
 - смена версии платформы: пересоздать патч (`bun patch`) и скрипт; сторож - `tests/project/disk-file-channel.test.ts`.
+
+## .84m: исход фоновой загрузки прайса с диска
+
+- Фоновая загрузка прайса с диска всегда заканчивается исходом: записан, о файле сообщено или
+  загрузка не удалась. Ход треда `prices-disk-sync-*` не остаётся `suspended`.
+- Ход без записи и без отчёта повторяется один раз. Вторая неудача - одно сообщение тому, кто
+  может ответить, и событие `price_disk_run_failed` (serious) один раз на файл и его хэш.
+- Зависший поток диска снимается через час с тем же исходом, в том числе зависший до установки.
+  Чаты сотрудников не затронуты: их сроки приостановки прежние.
+- Журнал исходов (только чтение): `workflow_state`, записи `prices:disk-sync-run`.
