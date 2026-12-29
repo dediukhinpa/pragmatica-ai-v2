@@ -44,6 +44,14 @@ describe('признак части - вопрос', () => {
       .toEqual([]);
   });
 
+  test.each(['зефир не трогай', 'без зефира', 'зефир не повышай', 'зефир пусть как был'])(
+    'оговорка «%s» выполнена, когда зефир остаётся как был', (extra) => {
+      const only = { text: 'зефир' };
+      const said = `подними на 10%\n${extra}`;
+      expect(signs(said)).not.toEqual([]);
+      expect(signs(said, [RAISE, { ...RAISE, steps: ['*1'], only }])).toEqual([]);
+    });
+
   test('«кроме зефира»: зефир остаётся как был, наоборот - отказ', () => {
     const only = { text: 'зефир' };
     expect(signs('подними на 10% всё кроме зефира', [RAISE, { ...RAISE, steps: ['*1'], only }]))

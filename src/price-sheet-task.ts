@@ -146,11 +146,34 @@ const SENDING = new RegExp(
   '(?<!\\p{L})(?:пр[ие]шлю|присылаю|скину|скидываю|кину|кидаю|отправлю|отправляю|приложу|' +
   'прикреплю|прикрепляю|вышлю|высылаю|загружу|загружаю|найду|поищу|открою)(?!\\p{L})', 'u',
 );
-/** С обещанием названа другая задача или новая правка. */
-const SENDING_FOR = new RegExp(
-  '(?<!\\p{L})(?:заказ|шорт|кп|счет|письм|описани|баз|диск|поставщик|pdf|картин|фото|объедин|' +
-  'удали|убери|добавь|округли|подними|повысь|снизь|уменьши|увеличь|замени|поставь|сделай)', 'u',
+/** Слова обещания, которые к просьбе ничего не добавляют. */
+const SENDING_WRAP = new RegExp(
+  '^(?:я|да|ну|и|а|ок|хорошо|ладно|спасибо|сейчас|щас|секунд\\p{L}*|сек|минут\\p{L}*|подожди|' +
+  'подождите|погоди|завтра|позже|потом|вечером|утром|чуть|уже|тогда|через|после|обед\\p{L}*|' +
+  'полчаса|час\\p{L}*|пару|вам|тебе|его|ее|новый|новую|другой|свежий|актуальный|правильный|' +
+  'нужный|этот|сам|файл\\p{L}*|прайс\\p{L}*|таблиц\\p{L}*|excel|xlsx|эксель|документ|компьютер|' +
+  'сюда|проверю|\\d+)$', 'u',
 );
+const NOT_SENDING = /(?<!\p{L})не (?:пр[ие]шлю|скину|кину|отправлю|загружу|найду)/u;
+const REFUSAL_WORD = /^(?:не|нет|надо|нужно|стоит|пока|стоп|стой|отмена|буду|будем)$/u;
+const CHANGE_VERB = /(?<!\p{L})(?:подн|повы|сни[зж]|увелич|уменьш)/u;
+
+/**
+ * Что сказано вместе с обещанием файла: «сейчас скину, зефир не трогай» -> «зефир не трогай».
+ * Дописывается к просьбе целиком: перечислить все способы оговорки нельзя. undefined - не обещание.
+ */
+function promised(text: string): string | undefined {
+  const said = normalize(text);
+  if (!SENDING.test(said) || NOT_SENDING.test(said) || OTHER_TASK.test(said) ||
+    text.includes('?') || (namesAmount(text) && CHANGE_VERB.test(said))) return undefined;
+  const words = said.replace(/проверю только/u, 'проверю').split(' ')
+    .filter((word) => word !== '' && !SENDING.test(word));
+  while (words[0] !== undefined && SENDING_WRAP.test(words[0])) words.shift();
+  while (words.length > 0 && SENDING_WRAP.test(words.at(-1) ?? '')) words.pop();
+  if (words.length > 0 && words.every((word) => REFUSAL_WORD.test(word) ||
+    SENDING_WRAP.test(word))) return undefined;
+  return words.join(' ');
+}
 const THANKS = /^(?:спасибо|благодарю|понятно|понял|поняла|хорошо|ладно|ок)(?: (?:большое|вам))?$/u;
 /** Сотрудник уточняет, каким прислать файл: приглашение прислать его относится к просьбе. */
 const ABOUT_FILE = /формат|xlsx|excel|эксел|какой файл|куда (?:присл|скин|отправ)/iu;
@@ -182,13 +205,8 @@ function isDetail(text: string): boolean {
 /** Просьба ждёт дальше: «сейчас пришлю новый файл», «спасибо», «завтра». */
 function isWaiting(text: string): boolean {
   const said = normalize(text);
-  if (isLater(text) || THANKS.test(said)) return true;
-  return SENDING.test(said) && !SENDING_FOR.test(said) && isRefusal(text) === undefined &&
-    !namesAmount(text) && wordsOf(text).length <= MAX_DETAIL_WORDS;
+  return isLater(text) || THANKS.test(said) || promised(text) !== undefined;
 }
-
-/** «Сейчас скину, только зефир не трогай»: оговорка дополняет просьбу, хода ещё нет. */
-const RESERVED = /только \p{L}|кроме|исключ|не трог|не меня|остав|убра|подним|(?<!\p{L})цен/u;
 
 /** Просьба отклонена или отложена: файл и «да» её не запускают. */
 const isHeld = ({ denied, parked }: NonNullable<SheetTask['request']>): boolean =>
@@ -260,6 +278,12 @@ export function readTurn(
   }
   const asIs = plain;
   if (request !== undefined) {
+    // Оговорка с обещанием файла раньше отказа: «сейчас пришлю, зефир не надо»
+    const extra = promised(text);
+    if (extra !== undefined && !isHeld(request)) {
+      const whole = extra === '' ? request.text : withDetail(request.text, extra);
+      return { task: { ...kept, request: { ...request, text: whole } }, turn: asIs };
+    }
     const refusal = isRefusal(text);
     if (refusal === 'all') return { task: kept, turn: asIs };
     if (refusal === 'no') {
@@ -268,12 +292,6 @@ export function readTurn(
     const settled = request.asked && isAssent(text) && !isHeld(request);
     const nudged = isNudge(text) && !isHeld(request);
     if (!settled && !nudged && isWaiting(text)) {
-      if (SENDING.test(normalize(text)) && RESERVED.test(plainOf(text))) {
-        const rest = plainOf(text).replace(SENDING, '')
-          .replace(/^[\s,]*(?:сейчас|щас)?[\s,]+|\s+(?=[\s,])/gu, '').trim();
-        const added = { ...request, text: withDetail(request.text, rest) };
-        return { task: { ...kept, request: added }, turn: asIs };
-      }
       return { task: same, turn: asIs };
     }
     const more = ADDS_MORE.test(normalize(text)) && (asksSheet(text) || namesAmount(text));
