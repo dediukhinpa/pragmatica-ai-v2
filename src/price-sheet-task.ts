@@ -116,9 +116,20 @@ const ASKS_OTHER = new RegExp(
 );
 /** Вопрос повторяет просьбу о цене: после отступления «да» - согласие только на такой. */
 const ASKS_CHANGE = new RegExp(
-  '(?<!\\p{L})(?:подн(?:ять|имаю|имаем)|повы(?:сить|шаю)|увеличить|сни(?:зить|жаю)|уменьшить|' +
-  'изменить|пересчитать|для всех|во? вс[её]м столб|весь столбец)', 'iu',
+  '(?<!\\p{L})(?:(?:подн|повы|сни[зж]|увелич|уменьш)\\p{L}*|(?:измен|пересчит|меня)\\p{L}* ' +
+  '(?:\\p{L}+ ){0,3}?(?:цен|столб|процент))', 'iu',
 );
+/** Тот же вопрос без глагола: «Для всех 103?», «Подтвердите: все позиции?», «Выполнять?». */
+const ASKS_WHOLE = new RegExp(
+  '^(?:(?:подтвердите|уточните)[\\p{L} ]*[,:]? *(?:что )?)?(?:для всех|все|весь|во вс[её]м столб|' +
+  'меня(?:ем|ю|ть)|выполня(?:ем|ю|ть)|верно|правильно)(?!\\p{L})', 'iu',
+);
+/** Обещание прислать файл: другие слова рядом («новый», «после обеда») его не отменяют. */
+const SENDING = new RegExp(
+  '(?<!\\p{L})(?:пришлю|скину|кину|отправлю|приложу|прикреплю|вышлю|найду|поищу|открою)(?!\\p{L})',
+  'gu',
+);
+const THANKS = /^(?:спасибо|благодарю|понятно|понял|поняла|хорошо|ладно|ок)(?: (?:большое|вам))?$/u;
 /** Сотрудник уточняет, каким прислать файл: приглашение прислать его относится к просьбе. */
 const ABOUT_FILE = /формат|xlsx|excel|эксел|какой файл|куда (?:присл|скин|отправ)/iu;
 /** «И ещё на 5%», «и округли»: прибавка к просьбе, а не новая. */
@@ -144,6 +155,15 @@ function isDetail(text: string): boolean {
   if (text.includes('?') || isAssent(text) || EMPTY_WORDS.test(said) || TASK_VERB.test(said) ||
     words.length === 0 || words.length > MAX_DETAIL_WORDS) return false;
   return namesAmount(text) || SCOPE_WORD.test(said) || words.length <= MAX_BARE_WORDS;
+}
+
+/** Просьба ждёт дальше: «сейчас пришлю новый файл», «спасибо», «завтра». */
+function isWaiting(text: string): boolean {
+  const said = normalize(text);
+  if (isLater(text) || THANKS.test(said)) return true;
+  const rest = plainOf(said).replace(SENDING, ' ');
+  return rest !== plainOf(said) && isRefusal(text) === undefined && !namesAmount(text) &&
+    !TASK_VERB.test(rest) && !ASKS_OTHER.test(rest) && wordsOf(text).length <= MAX_DETAIL_WORDS;
 }
 
 /** Просьба с уточнением; «нет, на 15%» заменяет процент, прочее - прибавляется целиком. */
@@ -219,7 +239,9 @@ export function readTurn(
     }
     const settled = request.asked && isAssent(text) && request.denied !== true;
     const nudged = isNudge(text) && request.denied !== true;
-    if (!settled && !nudged && isLater(text)) return { task: same, turn: asIs };
+    if (!settled && !nudged && !asksSheet(text) && isWaiting(text)) {
+      return { task: same, turn: asIs };
+    }
     const more = ADDS_MORE.test(normalize(text)) && (asksSheet(text) || namesAmount(text));
     if (settled || nudged || more || (request.asked && isDetail(text))) {
       const whole = settled || nudged ? request.text : withDetail(request.text, text);
@@ -238,7 +260,8 @@ export function readTurn(
     };
   }
   // «А почему?» и «да» не о ней просьбу не отменяют, посторонняя реплика - отменяет
-  const aside = (text.includes('?') && !ASKS_OTHER.test(text)) || isAssent(text);
+  const aside = (text.includes('?') && !ASKS_OTHER.test(text)) || isAssent(text) ||
+    ABOUT_FILE.test(text);
   return { task: aside ? same : kept, turn: asIs };
 }
 
@@ -257,9 +280,11 @@ function afterReply(
   const about = heard === request.text;
   const other = ASKS_OTHER.test(output);
   const asked = question !== '' && !other &&
-    (about || ASKS_CHANGE.test(question) || isRefusal(heard) !== undefined ||
+    (about || ASKS_CHANGE.test(question) ||
+      (ASKS_WHOLE.test(question) && !TASK_VERB.test(plainOf(heard))) ||
+      isRefusal(heard) !== undefined ||
       (request.denied === true && isAssent(heard)));
-  const parked = question !== '' && !asked && !about && !isLater(heard) &&
+  const parked = question !== '' && !asked && !about && !isWaiting(heard) &&
     !ABOUT_FILE.test(heard);
   return { ...request, asked, ...(parked ? { denied: true } : {}) };
 }

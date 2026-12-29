@@ -342,6 +342,7 @@ export const DIGEST_MEASURE_FILES: readonly string[] = [
   'src/create-file-price-guard.ts',
   'src/price-sheet-tool.ts',
   'src/price-sheet-question.ts',
+  'src/price-sheet-task.ts',
   'src/price-turn-recap.ts',
   'src/price-reply-words.ts',
   'src/price-sheet-mode.ts',
