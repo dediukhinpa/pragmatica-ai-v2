@@ -84,7 +84,7 @@ const OWNED_ROOT_FILES = [
   'price-column.ts',
   'price-disk-schedule.ts',
   // Пакет 232: итог каждого файла, взятого проходом по диску.
-  'price-disk-run.ts',
+  'price-disk-run.ts', 'price-disk-settle.ts',
   // Пакет 225: расчёт столбца и шапка на месте, перевод старого xls.
   'price-sheet-question.ts',
   'price-sheet-tool.ts',

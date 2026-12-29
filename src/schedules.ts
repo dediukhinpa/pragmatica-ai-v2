@@ -22,7 +22,7 @@ import { runStalePriceFilesCheck } from './agents/prices/stale-price-files';
 import { runSupplierMailProposals } from './agents/suppliers/mail-proposals';
 import { auditChatAttachments, CHAT_ATTACHMENTS_PURGE_ACTION } from './assembly/chat-attachments';
 import type { PragmatikaConfig } from './config';
-import { settleBackgroundRuns } from './price-disk-run';
+import { settleBackgroundRuns } from './price-disk-settle';
 import { runCrmSuppliersNightly } from './crm-suppliers-nightly';
 import { runSupplierAutoEnrichTick } from './supplier-auto-enrich';
 import { PORTFOLIO_MAX_UPLOADS_PER_TICK, runPortfolioSync } from './portfolio-disk-sync';

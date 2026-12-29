@@ -6,7 +6,7 @@ import {
 import { PRICES_AGENT_ID } from './agents/prices';
 import { NO_FINAL_ACTION_CODE, closeUnreportedDiskSyncRun } from './agents/prices/disk-sync-close';
 import type { PragmatikaConfig } from './config';
-import { settleDiskRun, type RunDelivery } from './price-disk-run';
+import { settleDiskRun, type RunDelivery } from './price-disk-settle';
 import { pragmatikaRuntime } from './runtime';
 
 /**

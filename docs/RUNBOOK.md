@@ -2562,6 +2562,13 @@ measure() {
     -v "$SRC/src/agents/prices/answer-price-file-supplier.ts:/app/project/src/agents/prices/answer-price-file-supplier.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
     -v "$SRC/src/price-disk-run.ts:/app/project/src/price-disk-run.ts:ro" \
+    -v "$SRC/src/price-disk-settle.ts:/app/project/src/price-disk-settle.ts:ro" \
+    -v "$SRC/src/price-write-right.ts:/app/project/src/price-write-right.ts:ro" \
+    -v "$SRC/src/lifecycle-disk-sync.ts:/app/project/src/lifecycle-disk-sync.ts:ro" \
+    -v "$SRC/src/agents/prices/commit-price-import.ts:/app/project/src/agents/prices/commit-price-import.ts:ro" \
+    -v "$SRC/src/agents/prices/report-to-manager.ts:/app/project/src/agents/prices/report-to-manager.ts:ro" \
+    -v "$SRC/src/agents/prices/run-data-script.ts:/app/project/src/agents/prices/run-data-script.ts:ro" \
+    -v "$SRC/src/agents/prices/save-price-import.ts:/app/project/src/agents/prices/save-price-import.ts:ro" \
     -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro" \
     -v "$SRC/src/agents/suppliers/attachment-create.ts:/app/project/src/agents/suppliers/attachment-create.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-approval.ts:/app/project/src/agents/suppliers/card-approval.ts:ro" \
@@ -3203,6 +3210,13 @@ measure() {
     -v "$SRC/src/agents/prices/answer-price-file-supplier.ts:/app/project/src/agents/prices/answer-price-file-supplier.ts:ro" \
     -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro" \
     -v "$SRC/src/price-disk-run.ts:/app/project/src/price-disk-run.ts:ro" \
+    -v "$SRC/src/price-disk-settle.ts:/app/project/src/price-disk-settle.ts:ro" \
+    -v "$SRC/src/price-write-right.ts:/app/project/src/price-write-right.ts:ro" \
+    -v "$SRC/src/lifecycle-disk-sync.ts:/app/project/src/lifecycle-disk-sync.ts:ro" \
+    -v "$SRC/src/agents/prices/commit-price-import.ts:/app/project/src/agents/prices/commit-price-import.ts:ro" \
+    -v "$SRC/src/agents/prices/report-to-manager.ts:/app/project/src/agents/prices/report-to-manager.ts:ro" \
+    -v "$SRC/src/agents/prices/run-data-script.ts:/app/project/src/agents/prices/run-data-script.ts:ro" \
+    -v "$SRC/src/agents/prices/save-price-import.ts:/app/project/src/agents/prices/save-price-import.ts:ro" \
     -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro" \
     -v "$SRC/src/agents/suppliers/attachment-create.ts:/app/project/src/agents/suppliers/attachment-create.ts:ro" \
     -v "$SRC/src/agents/suppliers/card-approval.ts:/app/project/src/agents/suppliers/card-approval.ts:ro" \
@@ -3757,6 +3771,13 @@ MOUNTS=(
   -v "$SRC/src/agents/prices/answer-price-file-supplier.ts:/app/project/src/agents/prices/answer-price-file-supplier.ts:ro"
   -v "$SRC/src/agents/prices/price-disk-sync.ts:/app/project/src/agents/prices/price-disk-sync.ts:ro"
   -v "$SRC/src/price-disk-run.ts:/app/project/src/price-disk-run.ts:ro"
+  -v "$SRC/src/price-disk-settle.ts:/app/project/src/price-disk-settle.ts:ro"
+  -v "$SRC/src/price-write-right.ts:/app/project/src/price-write-right.ts:ro"
+  -v "$SRC/src/lifecycle-disk-sync.ts:/app/project/src/lifecycle-disk-sync.ts:ro"
+  -v "$SRC/src/agents/prices/commit-price-import.ts:/app/project/src/agents/prices/commit-price-import.ts:ro"
+  -v "$SRC/src/agents/prices/report-to-manager.ts:/app/project/src/agents/prices/report-to-manager.ts:ro"
+  -v "$SRC/src/agents/prices/run-data-script.ts:/app/project/src/agents/prices/run-data-script.ts:ro"
+  -v "$SRC/src/agents/prices/save-price-import.ts:/app/project/src/agents/prices/save-price-import.ts:ro"
   -v "$SRC/src/agents/prices/price-source-state.ts:/app/project/src/agents/prices/price-source-state.ts:ro"
   -v "$SRC/src/agents/suppliers/attachment-create.ts:/app/project/src/agents/suppliers/attachment-create.ts:ro"
   -v "$SRC/src/agents/suppliers/card-approval.ts:/app/project/src/agents/suppliers/card-approval.ts:ro"

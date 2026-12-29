@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { FileEntry, Scheduler, WorkflowStateStore } from '@business-ai/core';
 import { baseName, failureName, readState, stableHash, writeState } from '@business-ai/core';
-import { startDiskRun } from '../../price-disk-run';
+import { DISK_SYNC_THREAD_PREFIX, diskSyncThreadId, startDiskRun } from '../../price-disk-run';
 import { listAllSuppliers } from '../shared/supplier-email-index';
 import { PRICES_AGENT_ID, responsibleThread, type PricesDeps } from './deps';
 import {
@@ -80,8 +80,7 @@ export const PRICE_DISK_SYNC_RUN_TASK = 'agent.run';
 /** Известный список файлов диска (ключ `known`). */
 export const PRICE_DISK_SYNC_NAMESPACE = 'prices:disk-sync';
 const KNOWN_KEY = 'known';
-/** Префикс треда запуска агента на файл с диска. */
-export const DISK_SYNC_THREAD_PREFIX = `${PRICES_AGENT_ID}-disk-sync-`;
+export { DISK_SYNC_THREAD_PREFIX, diskSyncThreadId };
 /** Отметка первичного импорта (ключ в том же пространстве): запущен ли он и дочитан ли диск. */
 const INITIAL_IMPORT_KEY = 'initial-import';
 /** Следующий свободный срок запуска агента на файл (полоса очереди прохода и догрузки). */
@@ -853,11 +852,6 @@ async function resolveTickFiles(
     }
   }
   return result;
-}
-
-/** Тред запуска агента на один файл (детерминирован по пути). */
-export function diskSyncThreadId(path: string): string {
-  return `${DISK_SYNC_THREAD_PREFIX}${stableHash([path])}`;
 }
 
 /**

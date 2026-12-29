@@ -55,15 +55,14 @@ import { workSubject } from '../../src/agents/shared/work-owner.owned';
 import { RepeatCallGuard } from '../../src/assembly/repeat-call-guard';
 import { configureSuspendedRelease } from '../../src/assembly/suspended-thread-release';
 import { PROJECT_EVENT_SEVERITY } from '../../src/event-severity';
+import { readDiskRun, startDiskRun } from '../../src/price-disk-run';
 import {
   PRICE_DISK_RUN_FAILED_EVENT,
   PRICE_DISK_RUN_MISSING_EVENT,
   PRICE_DISK_RUN_STALE_MS,
-  readDiskRun,
   settleBackgroundRuns,
   settleDiskRun,
-  startDiskRun,
-} from '../../src/price-disk-run';
+} from '../../src/price-disk-settle';
 import {
   clearPragmatikaRuntime,
   setPragmatikaRuntime,

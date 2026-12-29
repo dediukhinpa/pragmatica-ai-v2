@@ -4,11 +4,21 @@
  import { z } from 'zod';
  import type { FileEntry, Scheduler, WorkflowStateStore } from '@business-ai/core';
  import { baseName, failureName, readState, stableHash, writeState } from '@business-ai/core';
-+import { startDiskRun } from '../../price-disk-run';
++import { DISK_SYNC_THREAD_PREFIX, diskSyncThreadId, startDiskRun } from '../../price-disk-run';
  import { listAllSuppliers } from '../shared/supplier-email-index';
  import { PRICES_AGENT_ID, responsibleThread, type PricesDeps } from './deps';
  import { loadDiskSyncOutcomes, queueDiskSyncOutcome, recordDiskSyncOutcome } from './disk-sync-outcome';
-@@ -219,11 +220,15 @@
+@@ -75,8 +76,7 @@
+ /** Известный список файлов диска (ключ `known`). */
+ export const PRICE_DISK_SYNC_NAMESPACE = 'prices:disk-sync';
+ const KNOWN_KEY = 'known';
+-/** Префикс треда запуска агента на файл с диска. */
+-export const DISK_SYNC_THREAD_PREFIX = `${PRICES_AGENT_ID}-disk-sync-`;
++export { DISK_SYNC_THREAD_PREFIX, diskSyncThreadId };
+ /** Отметка первичного импорта (ключ в том же пространстве): запущен ли он и дочитан ли диск. */
+ const INITIAL_IMPORT_KEY = 'initial-import';
+ /** Следующий свободный срок запуска агента на файл (полоса очереди прохода и догрузки). */
+@@ -219,11 +219,15 @@
          'supplierId, поставщика не ищи и новую карточку не заводи. ';
    return (
      `Плановая синхронизация цен с диска: файл ${fileRefOf(path, fileRefSecret)} на сетевом ` +
@@ -27,7 +37,7 @@
      supplier +
      'Если записать нельзя (needs_review, structure_changed, скан), ничего не записывай и ' +
      'сообщи reportToManager с причиной.'
-@@ -295,6 +300,9 @@
+@@ -295,6 +299,9 @@
    }
    const taken = tick.taken;
    const slots = await reserveRunSlots(state, now, taken.length);
@@ -37,7 +47,7 @@
    for (const [index, { entry, supplierId, draft }] of taken.entries()) {
      const runAt = slots[index] ?? now;
      if (trackedRun !== null) {
-@@ -314,7 +322,11 @@
+@@ -314,7 +321,11 @@
        agentId: PRICES_AGENT_ID,
        threadId: diskSyncThreadId(entry.path),
        input: priceDiskSyncInput(entry.path, deps.fileRefSecret, supplierId),
@@ -49,7 +59,7 @@
      await scheduler.schedule(
        PRICE_DISK_SYNC_RUN_TASK,
        payload,
-@@ -529,7 +541,7 @@
+@@ -529,7 +540,7 @@
   * после прежнего импорта) - из происхождения импорта по имени файла: поставщик в ключе происхождения
   * бывает другим, поэтому берётся только путь.
   */
@@ -58,3 +68,15 @@
    const found = await deps.prices.listSourceFileHashes();
    const withHash = new Set(found.map((source) => `${source.supplierId}\n${source.sourceFile}`));
    const bare = (await deps.prices.listPriceSources()).filter(
+@@ -839,11 +850,6 @@
+   return result;
+ }
+ 
+-/** Тред запуска агента на один файл (детерминирован по пути). */
+-export function diskSyncThreadId(path: string): string {
+-  return `${DISK_SYNC_THREAD_PREFIX}${stableHash([path])}`;
+-}
+-
+ /**
+  * Сводка ответственному, когда все поставленные в работу файлы получили итог (или срок
+  * ожидания итога истёк). Отправляется один раз за запуск: повтор защищён отметкой и ключом
