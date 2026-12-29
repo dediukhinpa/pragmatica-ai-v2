@@ -354,4 +354,27 @@ describe('оговорка к расчёту всего столбца', () => {
       expect(out.status).toBe('refused');
       expect(out.message).toContain('без only');
     });
+
+  test.each([
+    ['кроме зефира', calc({ steps: ['+10%'], only: ZEFIR })],
+    ['зефир не трогай', KEEP],
+    ['зефир не трогай', RAISE],
+  ])('«%s», неверный вызов: подсказка, верный вызов проходит', async (extra, bad) => {
+    await turn(attached(`${START}\n${extra}`), async () => {
+      const hint = await run({ path, fills: [bad] });
+      expect(hint.status).toBe('refused');
+      expect(hint.question).toBeUndefined();
+      expect(hint.message).toContain('два расчёта');
+      // Вторая ошибка подряд - уже вопрос сотруднику: подсказка одна за ход
+      expect((await run({ path, fills: [bad] })).question).toBeDefined();
+      expect((await both()).status).toBe('sent');
+    });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('«без копеек» исключением строк не считается', async () => {
+    const out = await turn(attached(`${START} новинки без копеек`), () =>
+      run({ path, fills: [{ ...RAISE, round: { to: 1, mode: 'nearest' } }] }));
+    expect(out.question).toBeDefined();
+  });
 });

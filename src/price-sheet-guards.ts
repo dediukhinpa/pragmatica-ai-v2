@@ -208,6 +208,10 @@ const EXCEPTS = new RegExp(
   'распростран)\\p{L}*|мимо|как (?:был|есть)|прежн\\p{L}*|оставь|оставьте|оставить)', 'u',
 );
 
+/** Исключает ли реплика строки: «без копеек» и «без НДС» - не о строках. */
+export const excludesRows = (reply: string): boolean => EXCEPTS.test(
+  normalize(lower(reply)).replace(/без (?:копе|ндс|округл|скид|наценк|подтвержд)\p{L}*/gu, ' '));
+
 /** Просьба называет часть или исключение: согласие с «весь столбец» их не отменяет. */
 export const limitsPart = (request: string): boolean =>
   EXCEPTS.test(normalize(lower(request))) || /(?<!\p{L})(?:только|лишь)(?!\p{L})/iu.test(request);

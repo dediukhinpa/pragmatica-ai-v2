@@ -34,7 +34,8 @@ import { withEmployeeReason } from './employee-reason';
 import {
   botAsked, confirmQuestion, employeeSaid, noteBotReply, noteEmployeeSaid, repeatedAction, restNote,
   roundKey, saidChoice, saidDelete, saidNumber, namesAmount, sameWord, saidSection, saysWholeColumn,
-  keepsNamed, partQuestion, unclearFill, unsaidAmount, unsaidColumns, WHOLE_ROUBLES, wordsOf,
+  excludesRows, keepsNamed, partQuestion, unclearFill, unsaidAmount, unsaidColumns,
+  WHOLE_ROUBLES, wordsOf,
   type DoneActions, type SheetFacts,
 } from './price-sheet-guards';
 import { previousActions } from './price-turn-recap';
@@ -352,6 +353,8 @@ interface TurnSheets {
   answered?: OpenQuestion;
   /** Подсказка «ответ уже есть» даётся за ход один раз. */
   hinted?: boolean;
+  /** Модели уже подсказано, как исполнить исключение строк. */
+  paired?: boolean;
   /** Файл, уже собранный в этом ходе: он уйдёт, что бы ни ответил следующий вызов. */
   done?: { name: string; summary: string };
 }
@@ -1006,6 +1009,11 @@ function mixedParts(book: PriceWorkbook, fills: SheetInput['fills']): DeleteRequ
     whole.some((other) => sameColumn(book, fill, other)) ? [fill.only] : []));
 }
 
+const PAIR_FOR_EXCEPT =
+  'Файл не отправлен: сотрудник исключает часть строк, а в вызове этого нет. Не спрашивай: ' +
+  'повтори вызов, в fills два расчёта одного столбца - первый с нужным шагом без only, второй ' +
+  'с only (исключаемое словами сотрудника) и steps ["*1"].';
+
 const WITHOUT_ONLY =
   'Файл не отправлен: строк с таким отбором нет, а сотрудник уже подтвердил, что менять нужно ' +
   'весь столбец. Не спрашивай: сразу повтори вызов с тем же расчётом без only.';
@@ -1540,6 +1548,15 @@ async function updateSheet(
         status: 'refused',
         message: 'Файл не отправлен: просили без копеек. Повтори вызов с round {to:1}.',
       };
+    }
+    const turnSheets = sheetsOfTurn();
+    if (unclear.length > 0 && amountQuestion === undefined && call.fills.length > 0 &&
+      turnSheets?.paired !== true && turnSheets !== undefined &&
+      excludesRows(said ?? '') &&
+      !(call.fills.some((fill) => fill.only === undefined) &&
+        call.fills.some((fill) => keepsNamed(fill, said ?? '')))) {
+      turnSheets.paired = true;
+      return { ...EMPTY, status: 'refused', message: PAIR_FOR_EXCEPT };
     }
     if (unclear.length > 0) {
       if (said !== undefined) noteBotReply(context.threadId, '?', said);
