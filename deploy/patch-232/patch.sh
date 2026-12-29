@@ -127,7 +127,7 @@ LOCK_VERSION_TO="1.3.3-pragmatika.84m"
 # порядок и комментарии не в счёт). Тот же lock, что в пакете 233 (images.lock); ДОЛЖНА
 # совпадать с KNOWN_LOCK_SUMS в tools/build-patch-232-package.sh (~/reports/pragmatika-p139/
 # lock-233.lock, бой .84n после выкатки 233).
-KNOWN_LOCK_SUM_233="0000000000000000000000000000000000000000000000000000000000000000"
+KNOWN_LOCK_SUM_233="d56e30e2e2470a145f67c73098ef8284eb5edb0d3e3ca4a0b736b963385c4ce6"
 STATE_HINT="сначала patch-233: патч 232 ставится только поверх боя после patch-233 (lock"
 STATE_HINT+=" ${LOCK_VERSION_FROM}, платформа ${PLATFORM_VERSION})"
 # Прежние версии lock боя, которые называются в отказе (бой до patch-233).

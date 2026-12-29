@@ -93,9 +93,9 @@ UNCHANGED_DIRS=(db services deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
 # Ревизия, файлы deploy которой лежат на бою после patch-233: prod после слияния patch-233
-# (.84n): prod 74091849. Суммы закреплены:
+# (.84n): prod fc4222da. Суммы закреплены:
 # другая сумма - не тот бой. PLATFORM-VERSION - копия 1.3.4.
-BATTLE_FILES_REV="740918495ef6e22b7e2c0debdd7f9d65688cc483"
+BATTLE_FILES_REV="fc4222da507cfe656e8a9edb3c83a5c3a7105fa9"
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
@@ -108,7 +108,7 @@ REFERENCE_SHA256=(
 # подменяет её ТОЛЬКО для теста сборщика; пакет с подменой patch.sh всё равно не примет.
 # Источник - ~/reports/pragmatika-p139/lock-233.lock (в репозиторий не копируется).
 KNOWN_LOCK_SUMS=(
-  "1.3.3-pragmatika.84n=0000000000000000000000000000000000000000000000000000000000000000"
+  "1.3.3-pragmatika.84n=d56e30e2e2470a145f67c73098ef8284eb5edb0d3e3ca4a0b736b963385c4ce6"
 )
 # app .84m собран на той же основе app-base 1.3.4, что .84n: меняется только app, основа обязана
 # остаться прежней. ДОЛЖНЫ совпадать с PATCH_LOCK_KEYS и REQUIRED_LOCK_KEYS patch.sh.
