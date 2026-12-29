@@ -42,7 +42,7 @@ const recordSchema = z.object({
     asked: z.boolean(),
     /** В вопросе предлагали весь столбец: согласие относится к нему. */
     whole: z.boolean().optional(),
-    /** В вопросе названа часть строк («все новинки»): «да, все» - о ней. */
+    /** В вопросе уже было «все» («поднять все 4?»): «да, все» - о тех же строках. */
     part: z.boolean().optional(),
     /** На вопрос ответили «нет»: ждём, что назовут вместо; файл и «да» её не запускают. */
     denied: z.boolean().optional(),
@@ -137,16 +137,13 @@ const WHOLE_WORD = /(?<!\p{L})(?:все|всем|всех|весь|целико�
 /** Весь столбец или прайс назван прямо. */
 const WHOLE_COLUMN =
   /(?<!\p{L})(?:весь|всем|всему|всего) (?:столб|прайс|файл|лист|ассортимент|колонк)/u;
-/** «Для всех 115 позиций?», «все строки?»: часть после «все» не названа. */
-const ALL_ROWS = new RegExp(
-  '^ *(?:\\d+ *)?' +
-  '(?:(?:строк|позици|товар|цен|столб|прайс|файл|лист|ассортимент|колонк)\\p{L}*)? *' +
-  '(?:[?.!,:;()-]|$|(?:или|на|прайс\\p{L}*|файл\\p{L}*|столб\\p{L}*)(?!\\p{L}))', 'u',
-);
-/** Спрашивает ли бот о названной части: «поднять все новинки?», «все 4 позиции мармелада?». */
-const asksPart = (question: string): boolean =>
-  question.split(/(?<!\p{L})(?:все|всех|всем)(?!\p{L})/u).slice(1)
-    .some((rest) => !ALL_ROWS.test(rest));
+/**
+ * Предлагает ли вопрос выбор «весь столбец или часть»: согласие без выбора - весь столбец. Голое
+ * «все» этого не значит: «поднять все 4?», «все цены на новинки?» - о части.
+ */
+const offersWhole = (output: string): boolean =>
+  output.split(/(?<=[.!?])\s+|\n+/u).some((sentence) =>
+    ASKS.test(sentence) && WHOLE_COLUMN.test(sentence) && / или /u.test(sentence));
 const WHOLE_LINE = 'Сотрудник ответил, что менять нужно все строки столбца: передай расчёт без ' +
   'only и не уточняй, какие позиции он имел в виду.';
 /** Вопрос сотрудника о самой правке: «а копейки останутся?», «это сколько позиций?». */
@@ -366,9 +363,9 @@ function afterReply(
   const { parked: held, ...rest } = request;
   const parked = !asked && (held === true ||
     (question !== '' && !about && !near && !isWaiting(heard) && !ABOUT_FILE.test(heard)));
-  const text = plainOf(question);
-  const part = asked && asksPart(text);
-  const whole = asked && !part && (WHOLE_COLUMN.test(text) || WHOLE_WORD.test(text));
+  const text = plainOf(output);
+  const whole = asked && offersWhole(text);
+  const part = asked && !whole && WHOLE_WORD.test(text);
   return { ...rest, asked, whole, part, ...(parked ? { parked } : {}) };
 }
 
