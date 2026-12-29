@@ -1,0 +1,316 @@
+import { readState, stableHash, writeState } from '@business-ai/core';
+import type { Clock, IntakeStore, WorkflowStateStore } from '@business-ai/core';
+import { z } from 'zod';
+import { normalize } from './price-sheet/fill';
+import { isAssent, namesAmount, isRefusal } from './price-sheet-guards';
+import { turnAttachments } from './turn-captions';
+import { lastTurnFileOf, restoreLastFile, type LastTurnFile } from './turn-file-buffer';
+
+/**
+ * Невыполненная просьба о прайсе и текущий файл чата (жалоба 29.12). Сотрудник пишет просьбу, файл
+ * и ответ на вопрос в любом порядке и отдельными сообщениями, а код смотрел на одну реплику:
+ * «подтверждаю» не содержит ни процента, ни файла. Здесь ход приводится к виду «просьба и файл в
+ * одном сообщении»: по нему выбирается режим и сверяются вызовы. Слова сотрудника в истории
+ * остаются первыми, добавка кода идёт после них.
+ */
+
+/** Пространство состояния; ключ записи - тред чата сотрудника. */
+export const PRICE_SHEET_TASK_NAMESPACE = 'prices:sheet-task';
+
+const MS_PER_HOUR = 3_600_000;
+/** Сколько часов ждёт невыполненная просьба: файл могут прислать на следующий день. */
+export const TASK_REQUEST_TTL_HOURS = 24;
+/** Сколько часов помним текущий файл чата: выходные между правкой и продолжением. */
+export const TASK_FILE_TTL_HOURS = 72;
+const PRINT_CHARS = 16;
+const DATE_CHARS = 10;
+/** Уточнение к просьбе короче этого числа слов. */
+const MAX_DETAIL_WORDS = 14;
+/** Название без слова «только» годится как уточнение не длиннее этого. */
+const MAX_BARE_WORDS = 2;
+const SHEET_FILE = /\.xlsx?$/iu;
+const REJECTED_FILE = /^Файл «.*» не принят: /mu;
+
+const recordSchema = z.object({
+  /** Просьба о листе, которую ещё не выполнили. */
+  request: z.object({
+    text: z.string(),
+    at: z.string(),
+    /** Бот ответил на неё вопросом. */
+    asked: z.boolean(),
+    /** На вопрос ответили «нет»: ждём, что назовут вместо; файл и «да» её не запускают. */
+    denied: z.boolean().optional(),
+  }).optional(),
+  /** Последний файл чата: присланный, отправленный ботом или не таблица. */
+  file: z.object({
+    kind: z.enum(['upload', 'sent', 'other']),
+    name: z.string(),
+    path: z.string().optional(),
+    mimeType: z.string().optional(),
+    /** Хранилище отправленных файлов дня: тред приёма, под которым лежит копия. */
+    store: z.string().optional(),
+    at: z.string(),
+  }).optional(),
+  /** Идущий ход: повтор после сбоя обязан дать модели тот же текст. */
+  turn: z.object({
+    said: z.string(), input: z.string(), heard: z.string(), settled: z.boolean(),
+  }).optional(),
+  expiresAt: z.string(),
+});
+export type SheetTask = z.infer<typeof recordSchema>;
+
+/** Ход, приведённый к просьбе целиком. */
+export interface SheetTurn {
+  /** Что видит модель: слова сотрудника, затем строки кода. */
+  input: string;
+  /** Просьба и файл одним сообщением: по ним выбирается режим и сверяются вызовы. */
+  heard: string;
+  /** Сотрудник согласился с вопросом бота: незнакомые слова больше не повод спрашивать. */
+  settled: boolean;
+  /** В чате есть таблица, к которой относится просьба без вложения. */
+  knownFile: boolean;
+}
+
+export interface SheetTaskDeps {
+  state: WorkflowStateStore;
+  clock: Clock;
+  intake?: IntakeStore | undefined;
+}
+
+/** Просьба ли это о листе, если бы файл был приложен. */
+export type RequestTest = (text: string) => boolean;
+
+const fileLine = (name: string, path: string): string =>
+  `Сотрудник прислал файл «${name}», путь ${path}`;
+const FILE_PATH = /^Сотрудник прислал файл «.*», путь (.+?)(?: \(тот же файл[^\n]*\))?$/mu;
+const requestLine = (text: string): string =>
+  `Просьба сотрудника целиком, ещё не выполнена: «${text}»`;
+
+/** Слова, с которыми присылают файл без просьбы: «вот прайс», «держи». */
+const HANDING = new RegExp(
+  '^(?:вот|держи|держите|лови|ловите|прикладываю|прикрепляю|прикрепил|прикрепила|приложил|' +
+  'приложила|отправляю|высылаю|присылаю|шлю|это|этот|эта|он|она|ну|сам|файл|файлик|прайс|' +
+  'таблица|таблицу|документ|пожалуйста|добрый|день|здравствуйте|забыл|забыла|теперь)$',
+  'u',
+);
+/** Глагол новой просьбы: такая реплика - не уточнение прежней. */
+const TASK_VERB = new RegExp(
+  '(?<!\\p{L})(?:удал|убер|убра|убир|остав|добав|умнож|подним|подня|повыс|сниз|сниж|округл|' +
+  'пересчит|пересчет|заполн|исключ|выкин|вычерк|увелич|уменьш|посчит|рассчит|вычт|прибав|' +
+  'накин|покаж|скаж|скажи|расскаж|найд|найт|провер|посмотр|сравн|пришли|вышли|отправ|напиш|' +
+  'сделай|открой|прочит|выгруз|загруз|сохран)',
+  'u',
+);
+/** Уточнение называет, какую часть листа менять. */
+const SCOPE_WORD =
+  /(?<!\p{L})(?:только|кроме|весь|всем|все|раздел|позици|строк|столб|колон|лист|остальн)/u;
+/** Вежливость и согласие части листа не называют. */
+const EMPTY_WORDS = /спасибо|благодар|^\s*(?:да|нет|ок|хорошо|понятно|привет)[\s.!,]*$/u;
+/** Бот ждёт ответа: вопрос или просьба подтвердить и уточнить. */
+const ASKS = /\?|подтверд|уточн|(?:напиш|назов|укаж|пришл)ите/iu;
+/** Вопрос о другой задаче: «да» на него - не согласие с правкой листа. */
+const ASKS_OTHER = /(?<!\p{L})(?:баз|диск|поставщик|что-то ещ|чем(?:-то)? ещ|помочь)/iu;
+const PERCENT = /\d+(?:[.,]\d+)?\s*(?:%|проц\p{L}*)/gu;
+
+const plainOf = (text: string): string => text.toLowerCase().replaceAll('ё', 'е');
+const wordsOf = (text: string): string[] =>
+  normalize(text).split(' ').filter((word) => word !== '');
+
+/** «Вот файл»: просьбы в подписи нет. */
+const isHanding = (text: string): boolean => wordsOf(text).every((word) => HANDING.test(word));
+
+/** Дополняет ли ответ просьбу, о которой бот спросил: «на 10%», «только зефир». */
+function isDetail(text: string): boolean {
+  const said = plainOf(text);
+  const words = wordsOf(text);
+  if (text.includes('?') || isAssent(text) || EMPTY_WORDS.test(said) || TASK_VERB.test(said) || words.length === 0 ||
+    words.length > MAX_DETAIL_WORDS) return false;
+  return namesAmount(text) || SCOPE_WORD.test(said) || words.length <= MAX_BARE_WORDS;
+}
+
+/** Просьба с уточнением; названный заново процент заменяет прежний, а не добавляется к нему. */
+function withDetail(request: string, detail: string): string {
+  const [before, now] = [request.match(PERCENT) ?? [], detail.match(PERCENT) ?? []];
+  const [percent] = now;
+  return before.length === 1 && now.length === 1 && percent !== undefined
+    ? `${request.replace(PERCENT, percent)}\n${detail.replace(PERCENT, ' ').trim()}`.trim()
+    : `${request}\n${detail}`;
+}
+
+/** Действующая запись: просроченные части отброшены. */
+function live(task: SheetTask | null, now: Date): SheetTask {
+  const fresh = (at: string | undefined, hours: number): boolean =>
+    at !== undefined && now.getTime() - Date.parse(at) < hours * MS_PER_HOUR;
+  return {
+    ...(fresh(task?.request?.at, TASK_REQUEST_TTL_HOURS) ? { request: task?.request } : {}),
+    ...(fresh(task?.file?.at, TASK_FILE_TTL_HOURS) ? { file: task?.file } : {}),
+    ...(task?.turn === undefined ? {} : { turn: task.turn }),
+    expiresAt: new Date(now.getTime() + TASK_FILE_TTL_HOURS * MS_PER_HOUR).toISOString(),
+  };
+}
+
+/**
+ * Разобрать реплику: что теперь за просьба, к какому она файлу и что из этого показать модели.
+ * `rowQuestion` - реплика отвечает на вопрос о строках: его ведёт свой код, просьба не трогается.
+ */
+export function readTurn(
+  task: SheetTask, input: string,
+  { asksSheet, rowQuestion, now }: { asksSheet: RequestTest; rowQuestion: boolean; now: Date },
+): { task: SheetTask; turn: Omit<SheetTurn, 'knownFile'> } {
+  const at = now.toISOString();
+  const { files, text } = turnAttachments(input);
+  const { request, file, ...rest } = task;
+  const asIs = { input, heard: input, settled: false };
+  const [name] = files;
+  if (name !== undefined || REJECTED_FILE.test(input)) {
+    const path = FILE_PATH.exec(input)?.[1];
+    if (files.length !== 1 || name === undefined || !SHEET_FILE.test(name) ||
+      path === undefined || REJECTED_FILE.test(input)) {
+      return { task: { ...rest, file: { kind: 'other', name: name ?? '', at } }, turn: asIs };
+    }
+    const next = { ...rest, file: { kind: 'upload' as const, name, path, at } };
+    if (request !== undefined && request.denied !== true && isHanding(text)) {
+      return {
+        task: { ...next, request },
+        turn: {
+          input: `${input}\n\n${requestLine(request.text)}`,
+          heard: `${request.text}\n\n${fileLine(name, path)}`,
+          settled: false,
+        },
+      };
+    }
+    return {
+      task: asksSheet(text) ? { ...next, request: { text, at, asked: false } } : next,
+      turn: asIs,
+    };
+  }
+  const kept = file === undefined ? rest : { ...rest, file };
+  const same = request === undefined ? kept : { ...kept, request };
+  if (rowQuestion) return { task: same, turn: asIs };
+  // К присланному файлу просьба относится, пока бот не отправил свой
+  const line = file?.kind === 'upload' && file.path !== undefined
+    ? `\n\n${fileLine(file.name, file.path)}` : '';
+  if (request !== undefined) {
+    const refusal = isRefusal(text);
+    if (refusal === 'all') return { task: kept, turn: asIs };
+    if (refusal === 'no') {
+      return { task: { ...kept, request: { ...request, denied: true } }, turn: asIs };
+    }
+    const settled = request.asked && isAssent(text) && request.denied !== true;
+    if (settled || (request.asked && isDetail(text))) {
+      const whole = settled ? request.text : withDetail(request.text, text);
+      return {
+        task: { ...kept, request: { text: whole, at: request.at, asked: request.asked } },
+        turn: {
+          input: `${input}${line}\n\n${requestLine(whole)}`, heard: `${whole}${line}`, settled,
+        },
+      };
+    }
+  }
+  if (asksSheet(text)) {
+    return {
+      task: { ...kept, request: { text, at, asked: false } },
+      turn: { input: `${input}${line}`, heard: `${input}${line}`, settled: false },
+    };
+  }
+  // «А почему?» и «да» не о ней просьбу не отменяют, посторонняя реплика - отменяет
+  return { task: text.includes('?') || isAssent(text) ? same : kept, turn: asIs };
+}
+
+const load = async (state: WorkflowStateStore, threadId: string): Promise<SheetTask | null> =>
+  readState(state, PRICE_SHEET_TASK_NAMESPACE, threadId, recordSchema);
+
+const save = async (
+  state: WorkflowStateStore, threadId: string, task: SheetTask,
+): Promise<void> =>
+  writeState(state, PRICE_SHEET_TASK_NAMESPACE, threadId, task, { done: true });
+
+/** Снять просьбу и файл: «Новый диалог». */
+export async function dropSheetTask(
+  state: WorkflowStateStore | undefined, threadId: string,
+): Promise<void> {
+  await state?.delete(PRICE_SHEET_TASK_NAMESPACE, threadId);
+}
+
+/** Вернуть в память отправленный файл: после перезапуска и ночи его там нет. */
+async function recall(
+  { intake }: SheetTaskDeps, threadId: string, file: SheetTask['file'],
+): Promise<void> {
+  if (file?.kind !== 'sent' || file.path === undefined || file.store === undefined ||
+    intake === undefined || lastTurnFileOf(threadId) !== undefined) return;
+  try {
+    const content = await intake.read(file.store, file.path);
+    restoreLastFile(threadId, {
+      name: file.name, mimeType: file.mimeType ?? '', content, sentAt: file.at,
+    });
+  } catch {
+    // Копии нет (убрана по сроку): бот попросит файл, как раньше
+  }
+}
+
+/** Сохранить копию отправленного файла отдельно от присланных: в их список она не попадает. */
+async function keep(
+  { intake, clock }: SheetTaskDeps, threadId: string, sent: LastTurnFile,
+): Promise<SheetTask['file']> {
+  const at = clock.now().toISOString();
+  const base = { kind: 'sent' as const, name: sent.name, mimeType: sent.mimeType, at };
+  // Свой каталог на день: предел числа файлов треда не копится
+  const store = `${threadId}#sent#${at.slice(0, DATE_CHARS)}`;
+  try {
+    const stored = await intake?.put(store, sent.name, sent.content);
+    return stored === undefined ? base : { ...base, path: stored.path, store };
+  } catch {
+    return base;
+  }
+}
+
+export interface OpenedTurn extends SheetTurn {
+  /** Конец хода: отправлен ли файл и спросил ли бот. */
+  done(output: string): Promise<void>;
+}
+
+/** Начать ход сотрудника: прочитать запись, разобрать реплику, вернуть файл в память. */
+export async function openSheetTurn(
+  deps: SheetTaskDeps, threadId: string, input: string,
+  facts: { asksSheet: RequestTest; rowQuestion: boolean },
+): Promise<OpenedTurn> {
+  const { state, clock } = deps;
+  const now = clock.now();
+  const known = live(await load(state, threadId), now);
+  const said = stableHash(input).slice(0, PRINT_CHARS);
+  // Запись хода снимает его конец: если она есть, это повтор той же реплики после сбоя
+  const repeat = known.turn?.said === said ? known.turn : undefined;
+  const read = repeat === undefined
+    ? readTurn(known, input, { ...facts, now })
+    : { task: known, turn: repeat };
+  const task: SheetTask = {
+    ...read.task,
+    turn: {
+      said, input: read.turn.input, heard: read.turn.heard, settled: read.turn.settled,
+    },
+  };
+  await save(state, threadId, task);
+  await recall(deps, threadId, task.file);
+  const before = lastTurnFileOf(threadId);
+  const { file } = task;
+  return {
+    input: read.turn.input,
+    heard: read.turn.heard,
+    settled: read.turn.settled,
+    knownFile: file?.kind === 'upload' ||
+      (file?.kind !== 'other' && before !== undefined && SHEET_FILE.test(before.name)),
+    async done(output) {
+      const { turn: _turn, request, ...rest } = task;
+      const after = lastTurnFileOf(threadId);
+      const sent = after !== undefined && after !== before;
+      const next: SheetTask = sent
+        ? { ...rest, file: await keep(deps, threadId, after) }
+        : {
+          ...rest,
+          ...(request === undefined
+            ? {} : { request: { ...request, asked: ASKS.test(output) && !ASKS_OTHER.test(output) } }),
+        };
+      await save(state, threadId, next);
+    },
+  };
+}

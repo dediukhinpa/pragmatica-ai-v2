@@ -1,9 +1,10 @@
 import { readState, stableHash, writeState } from '@business-ai/core';
-import type { AgentRunSpec, Clock, WorkflowStateStore } from '@business-ai/core';
+import type { AgentRunSpec, Clock, IntakeStore, WorkflowStateStore } from '@business-ai/core';
 import { z } from 'zod';
 import { loadQuestion } from './price-sheet-question';
 import { normalize } from './price-sheet/fill';
 import { namesAmount } from './price-sheet-guards';
+import { dropSheetTask, openSheetTurn, type OpenedTurn } from './price-sheet-task';
 import { REPLY_LANGUAGE_PROMPT_RULE } from './reply-language';
 import { turnAttachments } from './turn-captions';
 import { lastTurnFileOf } from './turn-file-buffer';
@@ -42,6 +43,10 @@ export const SHEET_MODE_PROMPT = `Ты - агент «Актуализация �
   сотрудником; номера из readPriceFile не годятся.
 - «Любые», «несколько», «лишние» без названий, веса, слова или номеров - спроси какие и не
   вызывай инструмент.
+- Есть строка «Просьба сотрудника целиком, ещё не выполнена» - выполни сейчас именно её, файл
+  назван рядом, а без него path:"last". Подтверждения больше не проси.
+- Часть строк или разделов не названа - цена меняется у всего столбца, об этом не спрашивай.
+- «Кроме ...»: два расчёта в fills - весь столбец и only с тем, что исключено, со steps ["*1"].
 - Цены: в steps и round только то, о чём сотрудник просит в последней реплике. Сделанное раньше
   уже в файле, повторять его нельзя: «округли до десятков вниз» - пустой steps и
   round {to:10, mode:"down"}.
@@ -61,7 +66,8 @@ export const SHEET_MODE_PROMPT = `Ты - агент «Актуализация �
 - no_last_file: возьми самый свежий xlsx или xls из listIntakeFiles.
 - not_converted: скажи причину и предложи таблицу без фото; createPriceFileCopy с
   withoutPictures=true - только после согласия.
-- Отказ инструмента: не подбирай другие строки, скажи причину и спроси.
+- Отказ инструмента: не подбирай другие строки. Есть поле question - задай его дословно, нет -
+  скажи причину и спроси.
 - Описание и условия для шапки переноси дословно, ничего не добавляй. Приводить цены к одной
   ставке НДС без просьбы нельзя.
 - После отправки скажи и о том, что есть в ответе: пустые столбцы (emptyColumns), notes, строки
@@ -129,6 +135,8 @@ export interface RouteFacts {
   prior?: PriorTurn | undefined;
   /** Есть последний отправленный файл. */
   lastFile: boolean;
+  /** Просьба без вложения относится к известной таблице чата. */
+  knownFile?: boolean | undefined;
 }
 
 export interface Route {
@@ -140,7 +148,7 @@ const wide = (reason: string): Route => ({ mode: 'wide', reason });
 const narrow = (reason: string): Route => ({ mode: 'narrow', reason });
 
 /** Каким идёт ход: сомнение - прежний режим. */
-export function routeOf({ input, question, prior, lastFile }: RouteFacts): Route {
+export function routeOf({ input, question, prior, lastFile, knownFile }: RouteFacts): Route {
   const { files, text } = turnAttachments(input);
   if (REJECTED_FILE.test(input)) return wide('rejected_file');
   const [only] = files;
@@ -153,6 +161,8 @@ export function routeOf({ input, question, prior, lastFile }: RouteFacts): Route
     (ADDED_THING.test(said) || SHEET_WORD.test(said.replace(ADD_WORD, ' ')));
   if (only !== undefined) return sheet ? narrow('file_request') : wide('file_only');
   if (question) return narrow('question');
+  // Просьба о листе на следующий день или после длинного хода: файл чата код помнит сам
+  if (sheet && knownFile === true) return narrow('known_file');
   if (prior?.narrow !== true || !(lastFile || prior.waiting)) return wide('no_context');
   const words = normalize(said).split(' ').filter((word) => word !== '');
   return sheet || (words.length > 0 && words.length <= SHORT_REPLY_WORDS)
@@ -170,16 +180,24 @@ const recordSchema = z.object({
 });
 type ModeRecord = z.infer<typeof recordSchema>;
 
-/** Снять признак узкого хода: «Новый диалог». */
+/** Реплика - просьба о листе, будь файл приложен к ней. */
+export const asksSheet = (text: string): boolean => routeOf({
+  input: `${text}\n\nСотрудник прислал файл «прайс.xlsx», путь -`, question: false, lastFile: false,
+}).mode === 'narrow';
+
+/** Снять признак узкого хода, просьбу и файл: «Новый диалог». */
 export async function dropSheetMode(
   state: WorkflowStateStore | undefined, threadId: string,
 ): Promise<void> {
   await state?.delete(PRICE_SHEET_MODE_NAMESPACE, threadId);
+  await dropSheetTask(state, threadId);
 }
 
 /** spec хода и то, что сделать с итогом. */
 export interface SheetModeChoice {
   spec: AgentRunSpec;
+  /** Реплика для модели: в узком ходе дополнена просьбой и файлом. */
+  input: string;
   done(output: string): Promise<void>;
 }
 
@@ -190,6 +208,8 @@ export type SheetModeChooser = (
 export interface SheetModeDeps {
   state: WorkflowStateStore;
   clock: Clock;
+  /** Хранилище приёма: в нём лежит копия последнего отправленного файла. */
+  intake?: IntakeStore | undefined;
   log(event: string, fields?: Record<string, string>): void;
 }
 
@@ -223,6 +243,13 @@ const toolRequired = new WeakSet<AgentRunSpec>();
 /** Выбран ли этот spec с обязательным вызовом инструмента. */
 export const requiresToolCall = (spec: AgentRunSpec): boolean => toolRequired.has(spec);
 
+const heardTurns = new WeakMap<AgentRunSpec, Pick<OpenedTurn, 'heard' | 'settled'>>();
+
+/** Просьба хода целиком для сверки вызовов; нет - сверяется сама реплика. */
+export const heardOf = (
+  spec: AgentRunSpec,
+): Pick<OpenedTurn, 'heard' | 'settled'> | undefined => heardTurns.get(spec);
+
 /** spec узкого хода: id и модель прежние. */
 function narrowSpec(spec: AgentRunSpec, input: string): AgentRunSpec {
   const xls = turnAttachments(input).files.some((name) => /\.xls$/iu.test(name));
@@ -234,14 +261,16 @@ function narrowSpec(spec: AgentRunSpec, input: string): AgentRunSpec {
   };
 }
 
+type Question = Awaited<ReturnType<typeof loadQuestion>>;
+
 async function decide(
-  { state, clock }: SheetModeDeps, threadId: string, input: string, said: string,
+  { state, clock }: SheetModeDeps, threadId: string, said: string, question: Question,
+  { heard, knownFile }: OpenedTurn,
 ): Promise<Route & { call?: boolean }> {
   const now = clock.now();
   const known = await readState(state, PRICE_SHEET_MODE_NAMESPACE, threadId, recordSchema);
   const record = known !== null && Date.parse(known.expiresAt) > now.getTime() ? known : null;
-  const question = await loadQuestion(state, threadId, now);
-  const call = mustCall(input, question?.reply?.kind);
+  const call = mustCall(heard, question?.reply?.kind);
   if (record?.said === said && !record.closed) {
     return { mode: record.mode, reason: 'repeat', call };
   }
@@ -252,12 +281,13 @@ async function decide(
   const open = question !== null && reply !== 'cancel' && reply !== 'other' &&
     (record?.mode !== 'wide' || reply === 'answer');
   const route = routeOf({
-    input,
+    input: heard,
     question: open,
     prior: record === null
       ? undefined
       : { narrow: record.mode === 'narrow' && !record.closed, waiting: record.waiting },
     lastFile: lastTurnFileOf(threadId) !== undefined,
+    knownFile,
   });
   return { ...route, call };
 }
@@ -266,10 +296,16 @@ async function decide(
 export function createSheetModeChooser(deps: SheetModeDeps): SheetModeChooser {
   const { state, clock, log } = deps;
   return async (spec, threadId, input) => {
-    const plain: SheetModeChoice = { spec, done: async () => undefined };
+    const plain: SheetModeChoice = { spec, input, done: async () => undefined };
     try {
-      const said = stableHash(input).slice(0, PRINT_CHARS);
-      const { mode, reason, call } = await decide(deps, threadId, input, said);
+      const question = await loadQuestion(state, threadId, clock.now());
+      const reply = question?.reply?.kind;
+      const turn = await openSheetTurn(deps, threadId, input, {
+        asksSheet, rowQuestion: reply !== undefined && reply !== 'other' && reply !== 'cancel',
+      });
+      const finish = (output: string): Promise<void> => turn.done(output).catch(() => undefined);
+      const said = stableHash(`${input}\n${turn.heard}`).slice(0, PRINT_CHARS);
+      const { mode, reason, call } = await decide(deps, threadId, said, question, turn);
       const record: ModeRecord = {
         said,
         mode,
@@ -282,12 +318,15 @@ export function createSheetModeChooser(deps: SheetModeDeps): SheetModeChooser {
         writeState(state, PRICE_SHEET_MODE_NAMESPACE, threadId, value, { done: true });
       await save(record);
       log(PRICE_SHEET_MODE_EVENT, { mode, reason });
-      if (mode === 'wide') return plain;
-      const chosen = narrowSpec(spec, input);
+      if (mode === 'wide') return { ...plain, done: finish };
+      const chosen = narrowSpec(spec, turn.heard);
       if (call === true) toolRequired.add(chosen);
+      heardTurns.set(chosen, { heard: turn.heard, settled: turn.settled });
       return {
         spec: chosen,
+        input: turn.input,
         done: async (output) => {
+          await finish(output);
           await save({
             ...record,
             waiting: output.includes('?'),

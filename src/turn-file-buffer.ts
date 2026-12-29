@@ -170,6 +170,12 @@ function rememberSentFile(threadId: string, file: Omit<LastTurnFile, 'sentAt'>):
   }
 }
 
+/** Вернуть в кэш файл, отправленный до перезапуска или раньше срока кэша. */
+export function restoreLastFile(threadId: string, file: LastTurnFile): void {
+  if (file.content.byteLength > LAST_FILE_MAX_BYTES) return;
+  lastFiles.set(threadId, { file, sentAtMs: Date.now() });
+}
+
 /**
  * Сотрудник прислал файл с тем же именем: отправленный раньше больше не подменяет присланный.
  */
@@ -220,6 +226,8 @@ export interface TurnFileStore {
   readonly undelivered: Set<string>;
   /** Реплика сотрудника этого хода (только память): по ней охраны прайса сверяют вызов. */
   said?: string | undefined;
+  /** Сотрудник согласился с вопросом бота о просьбе. */
+  settled?: boolean | undefined;
   /** Узкий ход: первый запрос к модели обязан вызвать инструмент. */
   requireTool?: boolean | undefined;
 }

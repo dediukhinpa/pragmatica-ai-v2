@@ -1,0 +1,212 @@
+import { describe, expect, test } from 'bun:test';
+import { MemoryIntakeStore, MemoryWorkflowStateStore } from '@business-ai/adapters';
+import type { AgentRunSpec } from '@business-ai/core';
+import { isAssent, isRefusal } from '../../src/price-sheet-guards';
+import {
+  createSheetModeChooser, dropSheetMode, heardOf, requiresToolCall,
+} from '../../src/price-sheet-mode';
+import {
+  lastTurnFileOf, resetTurnFileBufferForTests, restoreLastFile,
+} from '../../src/turn-file-buffer';
+
+/** Пакет 233: просьба, файл и ответ отдельными сообщениями (жалоба 29.12). */
+
+const THREAD = 'prices/233';
+const ASK = 'подними цены в столбце Цена на 10%';
+const HOUR = 3_600_000;
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const file = (path = 'dir/1_Прайс.xlsx', name = 'Прайс.xlsx'): string =>
+  `Сотрудник прислал файл «${name}», путь ${path}`;
+const spec = { id: 'prices', prompt: 'ШИРОКИЙ', tools: [] } as unknown as AgentRunSpec;
+
+/** Чат: реплики подряд, ответ бота и отправка файла задаются на каждом ходе. */
+function chat() {
+  resetTurnFileBufferForTests();
+  let now = Date.parse('2026-12-29T05:00:00Z');
+  const clock = { now: () => new Date(now) };
+  const state = new MemoryWorkflowStateStore();
+  const intake = new MemoryIntakeStore();
+  let sends = 0;
+  const say = async (
+    input: string, { reply = 'Готово.', sent = false, crash = false } = {},
+  ) => {
+    const reasons: string[] = [];
+    const choose = createSheetModeChooser({
+      state, clock, intake, log: (_event, fields) => reasons.push(String(fields?.['reason'])),
+    });
+    const choice = await choose(spec, THREAD, input);
+    if (sent) {
+      sends += 1;
+      restoreLastFile(THREAD, {
+        name: 'Прайс.xlsx', mimeType: XLSX, content: new Uint8Array([80, 75, 3, 4, sends]),
+        sentAt: clock.now().toISOString(),
+      });
+    }
+    if (!crash) await choice.done(reply);
+    return {
+      narrow: choice.spec !== spec, reason: reasons[0], input: choice.input,
+      heard: heardOf(choice.spec)?.heard, settled: heardOf(choice.spec)?.settled,
+      must: requiresToolCall(choice.spec),
+    };
+  };
+  return {
+    say, state, intake,
+    later: (hours: number) => { now += hours * HOUR; },
+    /** Перезапуск приложения: память процесса пуста. */
+    restart: () => resetTurnFileBufferForTests(),
+  };
+}
+
+describe('просьба и файл в любом порядке', () => {
+  test('жалоба: просьба, потом файл без подписи', async () => {
+    const { say } = chat();
+    expect((await say(ASK, { reply: 'Файл не приложен. Пришлите?' })).narrow).toBe(false);
+    const turn = await say(file());
+    expect(turn).toMatchObject({ narrow: true, must: true, heard: `${ASK}\n\n${file()}` });
+    // Слова сотрудника первыми, просьба после них
+    expect(turn.input.startsWith(file())).toBe(true);
+    expect(turn.input).toContain(`«${ASK}»`);
+  });
+
+  test.each(['вот файл', 'Держите', 'вот прайс, забыл'])('файл с подписью «%s»', async (text) => {
+    const { say } = chat();
+    await say(ASK, { reply: 'Пришлите файл.' });
+    expect((await say(`${text}\n\n${file()}`)).heard).toBe(`${ASK}\n\n${file()}`);
+  });
+
+  test('файл, потом просьба', async () => {
+    const { say } = chat();
+    expect((await say(file(), { reply: 'Что сделать с файлом?' })).narrow).toBe(false);
+    expect(await say(ASK)).toMatchObject({
+      narrow: true, reason: 'file_request', must: true, heard: `${ASK}\n\n${file()}`,
+    });
+  });
+
+  test.each([
+    'подтверждаю', 'верно', 'Конечно', 'все', 'да, все 103', 'весь столбец', '+', 'именно',
+    'всё верно', 'да, для всех 103 позиций', 'правильно', 'делайте', 'ну что?',
+  ])('ответ «%s» выполняет исходную просьбу', async (answer) => {
+    const { say } = chat();
+    await say(`${ASK}\n\n${file()}`, { reply: 'Для всех 103 позиций?' });
+    const turn = await say(answer.replace('?', ''));
+    expect(turn).toMatchObject({
+      narrow: true, must: true, settled: true, heard: `${ASK}\n\n${file()}`,
+    });
+    expect(turn.input.startsWith(answer.replace('?', ''))).toBe(true);
+  });
+
+  test('уточнение дополняет просьбу, новый процент заменяет прежний', async () => {
+    const { say } = chat();
+    await say(`подними цены\n\n${file()}`, { reply: 'На сколько?' });
+    expect((await say('на 10% и только в разделе «Зефир»', { reply: 'Какой?' })).heard)
+      .toBe(`подними цены\nна 10% и только в разделе «Зефир»\n\n${file()}`);
+    const other = chat();
+    await other.say(`${ASK}\n\n${file()}`, { reply: 'Для всех?' });
+    expect((await other.say('нет, на 15%')).heard).toContain('подними цены в столбце Цена на 15%');
+  });
+});
+
+describe('ночь и перезапуск', () => {
+  test('правка продолжается по последнему отправленному файлу', async () => {
+    const { say, later, restart } = chat();
+    await say(`удали зефир\n\n${file()}`, { sent: true });
+    later(15);
+    restart();
+    expect(lastTurnFileOf(THREAD)).toBeUndefined();
+    const turn = await say(ASK);
+    expect(turn).toMatchObject({ narrow: true, reason: 'known_file', heard: ASK });
+    expect(lastTurnFileOf(THREAD)?.content).toEqual(new Uint8Array([80, 75, 3, 4, 1]));
+  });
+
+  test('копия не попадает в список присланных файлов и живёт 72 часа', async () => {
+    const { say, later, restart, intake } = chat();
+    await say(`удали зефир\n\n${file()}`, { sent: true });
+    expect(await intake.list(THREAD)).toEqual([]);
+    later(73);
+    restart();
+    expect((await say(ASK)).narrow).toBe(false);
+  });
+
+  test('просьба ждёт файла сутки, не дольше', async () => {
+    const { say, later } = chat();
+    await say(ASK, { reply: 'Пришлите файл.' });
+    later(25);
+    expect((await say(file())).narrow).toBe(false);
+  });
+
+  test('повтор упавшего хода даёт модели тот же текст', async () => {
+    const { say } = chat();
+    await say(ASK, { reply: 'Пришлите файл.' });
+    const first = await say(file(), { crash: true });
+    expect(await say(file(), { sent: true })).toMatchObject({
+      narrow: true, input: first.input, heard: first.heard,
+    });
+  });
+});
+
+describe('просьба снимается', () => {
+  test.each(['да', 'подтверждаю', 'спасибо', 'все'])(
+    'после отправки файла «%s» ничего не повторяет', async (text) => {
+      const { say } = chat();
+      await say(`${ASK}\n\n${file()}`, { sent: true });
+      expect((await say(text)).input).toBe(text);
+    });
+
+  test.each(['нет, не надо', 'отмена', 'найди поставщика орехов в базе'])(
+    '«%s», потом файл: файл не правится', async (text) => {
+      const { say } = chat();
+      await say(ASK, { reply: 'Пришлите файл?' });
+      await say(text);
+      expect((await say(file())).narrow).toBe(false);
+    });
+
+  test('«нет» на вопрос: ни файл, ни «да» просьбу не запускают, уточнение - запускает', async () => {
+    const { say } = chat();
+    await say(`${ASK}\n\n${file()}`, { reply: 'Для всех 103?' });
+    await say('нет', { reply: 'Каким позициям?' });
+    expect((await say('да', { reply: 'Каким?' })).input).toBe('да');
+    expect((await say('только зефир')).heard).toBe(`${ASK}\nтолько зефир\n\n${file()}`);
+  });
+
+  test('«да» на вопрос о базе - не согласие с правкой', async () => {
+    const { say } = chat();
+    await say(`${ASK}\n\n${file()}`, { reply: 'Обновить цены и в базе?' });
+    expect((await say('да')).input).toBe('да');
+  });
+
+  test('вопрос сотрудника просьбу не отменяет', async () => {
+    const { say } = chat();
+    await say(`${ASK}\n\n${file()}`, { reply: 'Для всех 103?' });
+    expect((await say('а почему спрашиваешь?', { reply: 'Уточняю. Для всех?' })).heard)
+      .not.toContain(ASK);
+    expect((await say('верно')).heard).toContain(ASK);
+  });
+
+  test('«Новый диалог» снимает просьбу и файл', async () => {
+    const { say, state } = chat();
+    await say(ASK, { reply: 'Пришлите файл?' });
+    await dropSheetMode(state, THREAD);
+    expect((await say(file())).narrow).toBe(false);
+  });
+
+  test('pdf и несколько файлов - прежний режим, просьба без файла к ним не относится', async () => {
+    const { say } = chat();
+    await say(`удали зефир\n\n${file()}`, { sent: true });
+    expect((await say(file('dir/2', 'Прайс.pdf'))).narrow).toBe(false);
+    expect((await say(ASK)).narrow).toBe(false);
+  });
+});
+
+describe('слова согласия и отказа', () => {
+  test.each(['10', 'на 10%', 'спасибо', 'хорошо, спасибо', 'все?', 'да, на 10%', 'только зефир',
+    'всё, спасибо', 'да, удали зефир', ''])('не согласие: «%s»', (text) => {
+    expect(isAssent(text)).toBe(false);
+  });
+  test('отказ', () => {
+    expect(isRefusal('нет')).toBe('no');
+    expect(isRefusal('Нет, не надо')).toBe('all');
+    expect(isRefusal('нет, на 15%')).toBeUndefined();
+    expect(isRefusal('нет, только зефир')).toBeUndefined();
+    expect(isRefusal('все')).toBeUndefined();
+  });
+});

@@ -34,8 +34,8 @@ import { withEmployeeReason } from './employee-reason';
 import {
   botAsked, confirmQuestion, employeeSaid, noteBotReply, noteEmployeeSaid, repeatedAction, restNote,
   roundKey, saidChoice, saidDelete, saidNumber, namesAmount, sameWord, saidSection, saysWholeColumn,
-  unclearFill, unsaidAmount, unsaidColumns, wordsOf,
-  type DoneActions,
+  partQuestion, unclearFill, unsaidAmount, unsaidColumns, wordsOf,
+  type DoneActions, type SheetFacts,
 } from './price-sheet-guards';
 import { previousActions } from './price-turn-recap';
 import { turnAttachments } from './turn-captions';
@@ -1216,6 +1216,21 @@ function columnTitles(book: PriceWorkbook, said: string): string[] {
   }).flat());
 }
 
+/** Слова названий и число позиций: по ним видно, назвал ли сотрудник часть столбца. */
+function sheetFacts(book: PriceWorkbook, said: string): SheetFacts {
+  const views = book.sheets.map((sheet) => viewOf(book, sheet));
+  const perSheet = views.map((view) => view.positions.length);
+  return {
+    titles: columnTitles(book, said),
+    names: new Set(wordsOf(views.flatMap((view) => [
+      ...view.positions.flatMap((item) => [item.name, ...item.sections]),
+      ...view.sectionRows.map((row) => row.text),
+    ]))),
+    counts: [...perSheet, perSheet.reduce((sum, count) => sum + count, 0)],
+    settled: currentTurnFiles()?.settled === true,
+  };
+}
+
 const MAX_QUOTED_CHARS = 200;
 /** Слова сотрудника для отказа модели. */
 const quoted = (said: string): string =>
@@ -1508,7 +1523,7 @@ async function updateSheet(
       addRows: [...(earlier?.edits.addRows ?? []), ...call.addRows],
       fills: [...(earlier?.edits.fills ?? []), ...call.fills],
       header: call.header ?? earlier?.edits.header,
-    }, said, columnTitles(book, said));
+    }, said, sheetFacts(book, said));
     const parts = mixedParts(
       book, expandAll(book, [...(earlier?.edits.fills ?? []), ...call.fills]));
     if (parts.length > 0 && !saysWholeColumn(said, parts)) {
@@ -1519,11 +1534,11 @@ async function updateSheet(
       return {
         ...EMPTY,
         status: 'refused',
-        ...(amountQuestion === undefined ? {} : { question: amountQuestion }),
+        question: amountQuestion ?? partQuestion(unclear),
         message:
           `Файл не отправлен: в реплике названо: ${unclear.join(', ')}. Если цена нужна не всему ` +
           'столбцу, передай в fills only (items, text, weight или rows словами сотрудника); если ' +
-          'всему - спроси сотрудника: весь столбец или часть строк? Все расчёты реплики ' +
+          'всему - задай сотруднику вопрос из поля question и закончи ход. Все расчёты реплики ' +
           'передавай одним вызовом.',
       };
     }
