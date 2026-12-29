@@ -34,7 +34,7 @@ import { withEmployeeReason } from './employee-reason';
 import {
   botAsked, confirmQuestion, employeeSaid, noteBotReply, noteEmployeeSaid, repeatedAction, restNote,
   roundKey, saidChoice, saidDelete, saidNumber, namesAmount, sameWord, saidSection, saysWholeColumn,
-  partQuestion, unclearFill, unsaidAmount, unsaidColumns, wordsOf,
+  partQuestion, unclearFill, unsaidAmount, unsaidColumns, WHOLE_ROUBLES, wordsOf,
   type DoneActions, type SheetFacts,
 } from './price-sheet-guards';
 import { previousActions } from './price-turn-recap';
@@ -1526,8 +1526,15 @@ async function updateSheet(
     }, said, sheetFacts(book, said));
     const parts = mixedParts(
       book, expandAll(book, [...(earlier?.edits.fills ?? []), ...call.fills]));
-    if (parts.length > 0 && !saysWholeColumn(said, parts)) {
+    if (parts.length > 0 && !saysWholeColumn(said, parts, currentTurnFiles()?.settled)) {
       return { ...EMPTY, status: 'refused', message: ONE_FILL };
+    }
+    if (unclear.length === 1 && unclear[0] === WHOLE_ROUBLES) {
+      return {
+        ...EMPTY,
+        status: 'refused',
+        message: 'Файл не отправлен: просили без копеек. Повтори вызов с round {to:1}.',
+      };
     }
     if (unclear.length > 0) {
       if (said !== undefined) noteBotReply(context.threadId, '?', said);

@@ -2,7 +2,7 @@ import { readState, stableHash, writeState } from '@business-ai/core';
 import type { Clock, IntakeStore, WorkflowStateStore } from '@business-ai/core';
 import { z } from 'zod';
 import { normalize } from './price-sheet/fill';
-import { isAssent, namesAmount, isRefusal } from './price-sheet-guards';
+import { isAssent, isLater, isNudge, isRefusal, namesAmount } from './price-sheet-guards';
 import { turnAttachments } from './turn-captions';
 import { lastTurnFileOf, restoreLastFile, type LastTurnFile } from './turn-file-buffer';
 
@@ -54,6 +54,7 @@ const recordSchema = z.object({
   /** Идущий ход: повтор после сбоя обязан дать модели тот же текст. */
   turn: z.object({
     said: z.string(), input: z.string(), heard: z.string(), settled: z.boolean(),
+    at: z.string(),
   }).optional(),
   expiresAt: z.string(),
 });
@@ -109,7 +110,21 @@ const EMPTY_WORDS = /спасибо|благодар|^\s*(?:да|нет|ок|х�
 /** Бот ждёт ответа: вопрос или просьба подтвердить и уточнить. */
 const ASKS = /\?|подтверд|уточн|(?:напиш|назов|укаж|пришл)ите/iu;
 /** Вопрос о другой задаче: «да» на него - не согласие с правкой листа. */
-const ASKS_OTHER = /(?<!\p{L})(?:баз|диск|поставщик|что-то ещ|чем(?:-то)? ещ|помочь)/iu;
+const ASKS_OTHER = new RegExp(
+  '(?<!\\p{L})(?:баз(?:а|ы|е|у|ой)(?!\\p{L})|диск(?:а|е|у|ом)?(?!\\p{L})|поставщик|что-то ещ|' +
+  'чем(?:-то)? ещ|помочь)', 'iu',
+);
+/** Вопрос бота - о ценах листа: после посторонней реплики «да» засчитывается только на такой. */
+const ASKS_PRICE = new RegExp(
+  'цен|столб|процент|%|позици|(?<!\\p{L})(?:все[мхйю]?|весь|каки[емх]|часть)(?!\\p{L})', 'iu',
+);
+/** «И ещё на 5%», «и округли»: прибавка к просьбе, а не новая. */
+const ADDS_MORE = /^(?:и|еще|плюс|также|а также|потом|затем|округл\p{L}*)(?: |$)/u;
+/** Слова правки числа: «нет, лучше на 15%». */
+const CORRECTION = new RegExp(
+  '^(?:нет|да|лучше|давай|давайте|тогда|а|не|на|все|всем|же|ой|точнее|вернее|пусть|будет|извини|' +
+  'извините|ошибка|ошибся|ошиблась|пожалуйста)$', 'u',
+);
 const PERCENT = /\d+(?:[.,]\d+)?\s*(?:%|проц\p{L}*)/gu;
 
 const plainOf = (text: string): string => text.toLowerCase().replaceAll('ё', 'е');
@@ -123,18 +138,18 @@ const isHanding = (text: string): boolean => wordsOf(text).every((word) => HANDI
 function isDetail(text: string): boolean {
   const said = plainOf(text);
   const words = wordsOf(text);
-  if (text.includes('?') || isAssent(text) || EMPTY_WORDS.test(said) || TASK_VERB.test(said) || words.length === 0 ||
-    words.length > MAX_DETAIL_WORDS) return false;
+  if (text.includes('?') || isAssent(text) || EMPTY_WORDS.test(said) || TASK_VERB.test(said) ||
+    words.length === 0 || words.length > MAX_DETAIL_WORDS) return false;
   return namesAmount(text) || SCOPE_WORD.test(said) || words.length <= MAX_BARE_WORDS;
 }
 
-/** Просьба с уточнением; названный заново процент заменяет прежний, а не добавляется к нему. */
+/** Просьба с уточнением; «нет, на 15%» заменяет процент, прочее - прибавляется целиком. */
 function withDetail(request: string, detail: string): string {
   const [before, now] = [request.match(PERCENT) ?? [], detail.match(PERCENT) ?? []];
   const [percent] = now;
-  return before.length === 1 && now.length === 1 && percent !== undefined
-    ? `${request.replace(PERCENT, percent)}\n${detail.replace(PERCENT, ' ').trim()}`.trim()
-    : `${request}\n${detail}`;
+  const corrects = wordsOf(detail.replace(PERCENT, ' ')).every((word) => CORRECTION.test(word));
+  return before.length === 1 && now.length === 1 && percent !== undefined && corrects
+    ? request.replace(PERCENT, percent) : `${request}\n${detail}`;
 }
 
 /** Действующая запись: просроченные части отброшены. */
@@ -160,13 +175,13 @@ export function readTurn(
   const at = now.toISOString();
   const { files, text } = turnAttachments(input);
   const { request, file, ...rest } = task;
-  const asIs = { input, heard: input, settled: false };
+  const plain = { input, heard: input, settled: false };
   const [name] = files;
   if (name !== undefined || REJECTED_FILE.test(input)) {
     const path = FILE_PATH.exec(input)?.[1];
     if (files.length !== 1 || name === undefined || !SHEET_FILE.test(name) ||
       path === undefined || REJECTED_FILE.test(input)) {
-      return { task: { ...rest, file: { kind: 'other', name: name ?? '', at } }, turn: asIs };
+      return { task: { ...rest, file: { kind: 'other', name: name ?? '', at } }, turn: plain };
     }
     const next = { ...rest, file: { kind: 'upload' as const, name, path, at } };
     if (request !== undefined && request.denied !== true && isHanding(text)) {
@@ -181,15 +196,18 @@ export function readTurn(
     }
     return {
       task: asksSheet(text) ? { ...next, request: { text, at, asked: false } } : next,
-      turn: asIs,
+      turn: plain,
     };
   }
   const kept = file === undefined ? rest : { ...rest, file };
   const same = request === undefined ? kept : { ...kept, request };
-  if (rowQuestion) return { task: same, turn: asIs };
   // К присланному файлу просьба относится, пока бот не отправил свой
   const line = file?.kind === 'upload' && file.path !== undefined
     ? `\n\n${fileLine(file.name, file.path)}` : '';
+  if (rowQuestion) {
+    return { task: same, turn: { input: `${input}${line}`, heard: input, settled: false } };
+  }
+  const asIs = plain;
   if (request !== undefined) {
     const refusal = isRefusal(text);
     if (refusal === 'all') return { task: kept, turn: asIs };
@@ -197,8 +215,11 @@ export function readTurn(
       return { task: { ...kept, request: { ...request, denied: true } }, turn: asIs };
     }
     const settled = request.asked && isAssent(text) && request.denied !== true;
-    if (settled || (request.asked && isDetail(text))) {
-      const whole = settled ? request.text : withDetail(request.text, text);
+    const nudged = isNudge(text) && request.denied !== true;
+    if (!settled && !nudged && isLater(text)) return { task: same, turn: asIs };
+    const more = ADDS_MORE.test(normalize(text)) && (asksSheet(text) || namesAmount(text));
+    if (settled || nudged || more || (request.asked && isDetail(text))) {
+      const whole = settled || nudged ? request.text : withDetail(request.text, text);
       return {
         task: { ...kept, request: { text: whole, at: request.at, asked: request.asked } },
         turn: {
@@ -214,7 +235,20 @@ export function readTurn(
     };
   }
   // «А почему?» и «да» не о ней просьбу не отменяют, посторонняя реплика - отменяет
-  return { task: text.includes('?') || isAssent(text) ? same : kept, turn: asIs };
+  const aside = (text.includes('?') && !ASKS_OTHER.test(text)) || isAssent(text);
+  return { task: aside ? same : kept, turn: asIs };
+}
+
+/** Что с просьбой после ответа бота без файла. */
+function afterReply(
+  request: NonNullable<SheetTask['request']>, heard: string, output: string,
+): NonNullable<SheetTask['request']> {
+  const about = heard === request.text;
+  const other = ASKS_OTHER.test(output);
+  const asked = ASKS.test(output) && !other && (about || ASKS_PRICE.test(output));
+  // Разговор ушёл к другой задаче: файл пришлют уже для неё
+  const parked = !about && other && ASKS.test(output);
+  return { ...request, asked, ...(parked ? { denied: true } : {}) };
 }
 
 const load = async (state: WorkflowStateStore, threadId: string): Promise<SheetTask | null> =>
@@ -279,7 +313,9 @@ export async function openSheetTurn(
   const known = live(await load(state, threadId), now);
   const said = stableHash(input).slice(0, PRINT_CHARS);
   // Запись хода снимает его конец: если она есть, это повтор той же реплики после сбоя
-  const repeat = known.turn?.said === said ? known.turn : undefined;
+  const repeat = known.turn?.said === said &&
+    now.getTime() - Date.parse(known.turn.at) < TASK_REQUEST_TTL_HOURS * MS_PER_HOUR
+    ? known.turn : undefined;
   const read = repeat === undefined
     ? readTurn(known, input, { ...facts, now })
     : { task: known, turn: repeat };
@@ -287,6 +323,7 @@ export async function openSheetTurn(
     ...read.task,
     turn: {
       said, input: read.turn.input, heard: read.turn.heard, settled: read.turn.settled,
+      at: repeat?.at ?? now.toISOString(),
     },
   };
   await save(state, threadId, task);
@@ -308,7 +345,11 @@ export async function openSheetTurn(
         : {
           ...rest,
           ...(request === undefined
-            ? {} : { request: { ...request, asked: ASKS.test(output) && !ASKS_OTHER.test(output) } }),
+            ? {}
+            : {
+              request: afterReply(
+                request, turnAttachments(task.turn?.heard ?? '').text, output),
+            }),
         };
       await save(state, threadId, next);
     },

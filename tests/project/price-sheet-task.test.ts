@@ -84,15 +84,15 @@ describe('просьба и файл в любом порядке', () => {
 
   test.each([
     'подтверждаю', 'верно', 'Конечно', 'все', 'да, все 103', 'весь столбец', '+', 'именно',
-    'всё верно', 'да, для всех 103 позиций', 'правильно', 'делайте', 'ну что?',
+    'всё верно', 'да, для всех 103 позиций', 'правильно', 'делайте',
   ])('ответ «%s» выполняет исходную просьбу', async (answer) => {
     const { say } = chat();
     await say(`${ASK}\n\n${file()}`, { reply: 'Для всех 103 позиций?' });
-    const turn = await say(answer.replace('?', ''));
+    const turn = await say(answer);
     expect(turn).toMatchObject({
       narrow: true, must: true, settled: true, heard: `${ASK}\n\n${file()}`,
     });
-    expect(turn.input.startsWith(answer.replace('?', ''))).toBe(true);
+    expect(turn.input.startsWith(answer)).toBe(true);
   });
 
   test('уточнение дополняет просьбу, новый процент заменяет прежний', async () => {
@@ -194,6 +194,65 @@ describe('просьба снимается', () => {
     await say(`удали зефир\n\n${file()}`, { sent: true });
     expect((await say(file('dir/2', 'Прайс.pdf'))).narrow).toBe(false);
     expect((await say(ASK)).narrow).toBe(false);
+  });
+});
+
+describe('ревью 1', () => {
+  const asked = async (reply = 'Для всех 103 позиций?') => {
+    const talk = chat();
+    await talk.say(`${ASK}\n\n${file()}`, { reply });
+    return talk;
+  };
+
+  test.each(['где файл', 'жду', 'ну что', 'повтори'])(
+    'Б1: «%s» - просьба в силе, но не согласие', async (text) => {
+      expect(await (await asked()).say(text)).toMatchObject({
+        heard: `${ASK}\n\n${file()}`, settled: false,
+      });
+    });
+
+  test('Б2: «да» на посторонний вопрос после другой темы', async () => {
+    const { say } = await asked();
+    await say('кстати какой курс доллара?', { reply: 'Не знаю. Создать напоминание?' });
+    expect((await say('да')).input).toBe('да');
+  });
+
+  test.each([
+    ['а в базу цены загружены?', 'Загрузить прайс в базу?'],
+    ['а ты умеешь искать поставщиков?', 'Да, пришлите название?'],
+    ['а что ещё можешь?', 'Загрузить прайс в базу?'],
+  ])('Б3: после «%s» файл просьбу не запускает', async (text, reply) => {
+    const { say } = chat();
+    await say(ASK, { reply: 'Пришлите файл.' });
+    await say(text, { reply });
+    expect((await say(file('dir/2', 'Новый.xlsx'))).narrow).toBe(false);
+  });
+
+  test.each([
+    ['и ещё на 5%', `${ASK}\nи ещё на 5%`], ['а зефир на 5%', `${ASK}\nа зефир на 5%`],
+    ['и округли до 10', `${ASK}\nи округли до 10`],
+    ['нет, лучше на 15%', ASK.replace('10%', '15%')],
+  ])('Б5: «%s»', async (text, whole) => {
+    expect((await (await asked()).say(text)).heard).toBe(`${whole}\n\n${file()}`);
+  });
+
+  test('Б7: вопрос о столбце «Базовая цена» - о просьбе', async () => {
+    const { say } = await asked('Изменить столбец «Базовая цена» целиком?');
+    expect((await say('подтверждаю')).settled).toBe(true);
+  });
+
+  test.each(['сейчас пришлю', 'сек, сейчас скину', 'подожди, сейчас найду файл',
+    'спасибо, сейчас отправлю', 'завтра'])('Б8: «%s», потом файл', async (text) => {
+    const { say } = chat();
+    await say(ASK, { reply: 'Пришлите файл?' });
+    await say(text, { reply: 'Хорошо, жду.' });
+    expect((await say(file())).heard).toBe(`${ASK}\n\n${file()}`);
+  });
+
+  test.each(['стой', 'не делай', 'забудь', 'неа'])('«%s» снимает просьбу', async (text) => {
+    const { say } = await asked();
+    await say(text);
+    expect((await say(file())).narrow).toBe(false);
   });
 });
 
