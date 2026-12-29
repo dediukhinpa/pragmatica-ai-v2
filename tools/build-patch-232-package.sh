@@ -93,9 +93,9 @@ UNCHANGED_DIRS=(db services deploy/platform)
 # Каталогов файлов дерева и миграций в пакете нет (их проверяет и patch.sh).
 NO_PKG_DIRS=(deploy migration db stack/db deploy/db)
 # Ревизия, файлы deploy которой лежат на бою после patch-233: prod после слияния patch-233
-# (.84n): prod 3e3847b2. Суммы закреплены:
+# (.84n): prod 74091849. Суммы закреплены:
 # другая сумма - не тот бой. PLATFORM-VERSION - копия 1.3.4.
-BATTLE_FILES_REV="3e3847b2e26a92b76dd5a5f47ced22a417073433"
+BATTLE_FILES_REV="740918495ef6e22b7e2c0debdd7f9d65688cc483"
 REFERENCE_SHA256=(
   "compose.yml=dee3b7e6a738e373b9da5dae5bea7f0750b6912f8a79507ce5756f151200d9d8"
   "compat.env=754e389f7ae1b8f72a8e37f09bb4b0554713a55dd737662d8dedf89a9898d198"
