@@ -645,6 +645,68 @@ describe('R5: переименование между попытками', () =>
     expect(tasks).toHaveLength(1);
     expect(tasks[0]?.payload).toContain(renamed);
   });
+
+  test('имя вернули (A -> B -> A): файл доводится до failed, а не теряется', async () => {
+    const deps = await baseDeps();
+    const scheduler = new MemoryScheduler(new SequentialIdGenerator());
+    const hash = await fileHash(deps);
+    await startDiskRun(deps.state, { path: PATH, hash }, deps.clock.now().toISOString());
+    (deps.files as MemoryFileSource).remove(PATH);
+    putFile(deps, RENAMED, CSV);
+    await settleDiskRun(deps, scheduler, THREAD, 'x', { attempt: 1, hash });
+    (deps.files as MemoryFileSource).remove(RENAMED);
+    putFile(deps, PATH, CSV);
+    const renamed = diskSyncThreadId(RENAMED);
+    await settleDiskRun(deps, scheduler, renamed, 'x', { attempt: 2, hash });
+    expect(await readDiskRun(deps.state, THREAD)).toMatchObject({
+      path: PATH,
+      status: 'failed',
+      notified: true,
+    });
+    expect(await readDiskRun(deps.state, renamed)).toMatchObject({ reason: 'renamed' });
+    expect(messages(deps).length).toBeGreaterThan(0);
+  });
+});
+
+describe('убранный в архив файл повтором не импортируется', () => {
+  const ARCHIVED = 'МеталлТорг/Архив/прайс 12.2026.csv';
+
+  async function archived() {
+    const deps = await baseDeps();
+    const scheduler = new MemoryScheduler(new SequentialIdGenerator());
+    const logged: string[] = [];
+    deps.log = (event) => void logged.push(event);
+    const hash = await fileHash(deps);
+    await startDiskRun(deps.state, { path: PATH, hash }, deps.clock.now().toISOString());
+    (deps.files as MemoryFileSource).remove(PATH);
+    putFile(deps, ARCHIVED, CSV);
+    return { deps, scheduler, logged, hash };
+  }
+
+  test('конец хода: архивная копия - как пропавший файл', async () => {
+    const { deps, scheduler, logged, hash } = await archived();
+    await settleDiskRun(deps, scheduler, THREAD, 'x', { attempt: 1, hash });
+    expect(await scheduler.claimDue(FAR_FUTURE)).toHaveLength(0);
+    expect(logged).toEqual([PRICE_DISK_RUN_MISSING_EVENT]);
+  });
+
+  test('обход записей: ни повтора, ни ежечасного события', async () => {
+    const { deps, scheduler, logged } = await archived();
+    const later = new Date(deps.clock.now().getTime() + PRICE_DISK_RUN_STALE_MS + 1);
+    deps.clock.now = () => later;
+    await settleBackgroundRuns(deps, scheduler, [], 'x');
+    expect(await scheduler.claimDue(FAR_FUTURE)).toHaveLength(0);
+    expect(logged).toEqual([]);
+  });
+
+  test('сам путь треда архивный: ни с записью, ни без неё повтора нет', async () => {
+    const { deps, scheduler, hash } = await archived();
+    const thread = diskSyncThreadId(ARCHIVED);
+    await settleDiskRun(deps, scheduler, thread, 'x');
+    await startDiskRun(deps.state, { path: ARCHIVED, hash }, deps.clock.now().toISOString());
+    await settleDiskRun(deps, scheduler, thread, 'x', { attempt: 1, hash });
+    expect(await scheduler.claimDue(FAR_FUTURE)).toHaveLength(0);
+  });
 });
 
 describe('R5: ход по прежнему содержимому не закрывает запись нового', () => {

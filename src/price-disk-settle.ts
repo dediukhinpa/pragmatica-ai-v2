@@ -22,6 +22,7 @@ import {
   reserveRunSlots,
   sourcesWithHashes,
 } from './agents/prices/price-disk-sync';
+import { selectImportablePriceFiles } from './agents/prices/stale-price-files';
 import { listAllSuppliers } from './agents/shared/supplier-email-index';
 import {
   DISK_SYNC_THREAD_PREFIX,
@@ -196,6 +197,17 @@ async function supplierForRetry(
   }
 }
 
+/** Файл треда, если проход всё ещё взял бы его: убранный в архив повтором не импортируется. */
+async function importableAssigned(
+  deps: PricesDeps,
+  threadId: string,
+): Promise<FileEntry | undefined> {
+  const file = await assignedDiskFile(deps, threadId);
+  if (file === undefined) return undefined;
+  const [importable] = await selectImportablePriceFiles(deps, [file]);
+  return importable;
+}
+
 /** Тред без записи (завис до пакета 232): итог восстанавливается по файлу и базе. */
 async function settleUnrecorded(
   deps: PricesDeps,
@@ -203,7 +215,7 @@ async function settleUnrecorded(
   scheduler: RunScheduler | undefined,
   threadId: string,
 ): Promise<void> {
-  const file = await assignedDiskFile(deps, threadId);
+  const file = await importableAssigned(deps, threadId);
   if (file === undefined) {
     deps.log?.(PRICE_DISK_RUN_MISSING_EVENT, {});
     return;
@@ -224,7 +236,8 @@ async function settleUnrecorded(
 
 /**
  * Файл переименовали между попытками: запись переносится на тред нового пути (по хэшу
- * содержимого), прежняя закрывается. `undefined` - такого содержимого на диске нет.
+ * содержимого), прежняя закрывается. `undefined` - среди файлов, которые берёт проход, такого
+ * содержимого нет.
  */
 async function moveRun(
   deps: PricesDeps,
@@ -232,12 +245,16 @@ async function moveRun(
   threadId: string,
   run: PriceDiskRun,
 ): Promise<string | undefined> {
-  const file = (await deps.files.list()).find((entry) => entry.hash === run.hash);
+  const same = (await deps.files.list()).filter((entry) => entry.hash === run.hash);
+  const [file] = await selectImportablePriceFiles(deps, same);
   if (file === undefined) return undefined;
   const target = diskSyncThreadId(file.path);
   // Сначала новая запись: сбой между двумя записями не теряет файл.
   const existing = await readDiskRun(state, target);
-  if (existing?.hash !== run.hash) await saveDiskRun(state, target, { ...run, path: file.path });
+  // Запись `renamed` - след прежнего переноса (имя вернули), а не итог файла.
+  if (existing?.hash !== run.hash || existing.reason === 'renamed') {
+    await saveDiskRun(state, target, { ...run, path: file.path });
+  }
   await saveDiskRun(state, threadId, { ...run, status: 'reported', reason: 'renamed' });
   return target;
 }
@@ -279,7 +296,7 @@ export async function settleDiskRun(
     if (run.scheduled === false) await enqueueRetry(deps, scheduler, threadId, run);
     return;
   }
-  const file = await assignedDiskFile(deps, threadId);
+  const file = await importableAssigned(deps, threadId);
   if (file === undefined) {
     const target = await moveRun(deps, state, threadId, run);
     if (target !== undefined) {
@@ -339,7 +356,8 @@ async function sweepRuns(
     }
   }
   if (open.length === 0) return;
-  const onDisk = new Set((await deps.files.list()).map((file) => file.hash));
+  const importable = await selectImportablePriceFiles(deps, await deps.files.list());
+  const onDisk = new Set(importable.map((file) => file.hash));
   for (const { threadId, run } of open) {
     if (suspended.has(threadId)) continue;
     await guarded(deps, async () => {
