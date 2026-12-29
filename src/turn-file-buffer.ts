@@ -228,6 +228,8 @@ export interface TurnFileStore {
   said?: string | undefined;
   /** Сотрудник согласился с вопросом бота о просьбе. */
   settled?: boolean | undefined;
+  /** Согласие относилось ко всему столбцу: отбор строк, которых нет, спрашивать не о чем. */
+  whole?: boolean | undefined;
   /** Узкий ход: первый запрос к модели обязан вызвать инструмент. */
   requireTool?: boolean | undefined;
 }

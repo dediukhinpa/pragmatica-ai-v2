@@ -2,7 +2,9 @@ import { readState, stableHash, writeState } from '@business-ai/core';
 import type { Clock, IntakeStore, WorkflowStateStore } from '@business-ai/core';
 import { z } from 'zod';
 import { normalize } from './price-sheet/fill';
-import { isAssent, isLater, isNudge, isRefusal, namesAmount } from './price-sheet-guards';
+import {
+  isAssent, isLater, isNudge, isRefusal, limitsPart, namesAmount,
+} from './price-sheet-guards';
 import { turnAttachments } from './turn-captions';
 import { lastTurnFileOf, restoreLastFile, type LastTurnFile } from './turn-file-buffer';
 
@@ -38,8 +40,14 @@ const recordSchema = z.object({
     at: z.string(),
     /** Бот ответил на неё вопросом. */
     asked: z.boolean(),
+    /** В вопросе предлагали весь столбец: согласие относится к нему. */
+    whole: z.boolean().optional(),
+    /** В вопросе названа часть строк («все новинки»): «да, все» - о ней. */
+    part: z.boolean().optional(),
     /** На вопрос ответили «нет»: ждём, что назовут вместо; файл и «да» её не запускают. */
     denied: z.boolean().optional(),
+    /** Разговор ушёл к другой задаче: просьба ждёт, пока бот сам не переспросит о цене. */
+    parked: z.boolean().optional(),
   }).optional(),
   /** Последний файл чата: присланный, отправленный ботом или не таблица. */
   file: z.object({
@@ -124,11 +132,67 @@ const ASKS_WHOLE = new RegExp(
   '^(?:(?:подтвердите|уточните)[\\p{L} ]*[,:]? *(?:что )?)?(?:для всех|все|весь|во вс[её]м столб|' +
   'меня(?:ем|ю|ть)|выполня(?:ем|ю|ть)|верно|правильно)(?!\\p{L})', 'iu',
 );
+/** Ответ «да, все 115» снимает вопрос о части, даже если в просьбе есть непонятное слово. */
+const WHOLE_WORD = /(?<!\p{L})(?:все|всем|всех|весь|целиком|полностью)(?!\p{L})/u;
+/** Весь столбец или прайс назван прямо. */
+const WHOLE_COLUMN =
+  /(?<!\p{L})(?:весь|всем|всему|всего) (?:столб|прайс|файл|лист|ассортимент|колонк)/u;
+/** «Для всех 115 позиций?», «все строки?»: часть после «все» не названа. */
+const ALL_ROWS = new RegExp(
+  '^ *(?:\\d+ *)?' +
+  '(?:(?:строк|позици|товар|цен|столб|прайс|файл|лист|ассортимент|колонк)\\p{L}*)? *' +
+  '(?:[?.!,:;()-]|$|(?:или|на|прайс\\p{L}*|файл\\p{L}*|столб\\p{L}*)(?!\\p{L}))', 'u',
+);
+/** Спрашивает ли бот о названной части: «поднять все новинки?», «все 4 позиции мармелада?». */
+const asksPart = (question: string): boolean =>
+  question.split(/(?<!\p{L})(?:все|всех|всем)(?!\p{L})/u).slice(1)
+    .some((rest) => !ALL_ROWS.test(rest));
+const WHOLE_LINE = 'Сотрудник ответил, что менять нужно все строки столбца: передай расчёт без ' +
+  'only и не уточняй, какие позиции он имел в виду.';
+/** Вопрос сотрудника о самой правке: «а копейки останутся?», «это сколько позиций?». */
+const ABOUT_SHEET = /копе|позици|файл|цен|строк|столб|процент|формул|округл/u;
+const OTHER_TASK = new RegExp(
+  '(?<!\\p{L})(?:заказ|шорт|кп|счет|письм|описани|баз|диск|поставщик|pdf|пдф|картин|фото|объедин|' +
+  'напомин|презентац)', 'u',
+);
+/** Сотрудник переспрашивает о самом вопросе бота: повтор вопроса относится к просьбе. */
+const ABOUT_QUESTION = new RegExp(
+  'почему|зачем|не понял|непонятн|не понятн|в смысле|о чем|что именно|какой вопрос|' +
+  'что (?:надо|нужно)', 'u',
+);
 /** Обещание прислать файл: другие слова рядом («новый», «после обеда») его не отменяют. */
 const SENDING = new RegExp(
-  '(?<!\\p{L})(?:пришлю|скину|кину|отправлю|приложу|прикреплю|вышлю|найду|поищу|открою)(?!\\p{L})',
-  'gu',
+  '(?<!\\p{L})(?:пр[ие]шлю|присылаю|скину|скидываю|кину|кидаю|отправлю|отправляю|приложу|' +
+  'прикреплю|прикрепляю|вышлю|высылаю|загружу|загружаю|найду|поищу|открою)(?!\\p{L})', 'u',
 );
+/** Слова обещания, которые к просьбе ничего не добавляют. */
+const SENDING_WRAP = new RegExp(
+  '^(?:я|да|ну|и|а|ок|хорошо|ладно|спасибо|сейчас|щас|секунд\\p{L}*|сек|минут\\p{L}*|подожди|' +
+  'подождите|погоди|завтра|позже|потом|вечером|утром|чуть|уже|тогда|через|после|обед\\p{L}*|' +
+  'полчаса|час\\p{L}*|пару|вам|тебе|его|ее|новый|новую|другой|свежий|актуальный|правильный|' +
+  'нужный|этот|сам|файл\\p{L}*|прайс\\p{L}*|таблиц\\p{L}*|excel|xlsx|эксель|документ|компьютер|' +
+  'сюда|проверю|\\d+)$', 'u',
+);
+const NOT_SENDING = /(?<!\p{L})не (?:пр[ие]шлю|скину|кину|отправлю|загружу|найду)/u;
+const REFUSAL_WORD = /^(?:не|нет|надо|нужно|стоит|пока|стоп|стой|отмена|буду|будем)$/u;
+const CHANGE_VERB = /(?<!\p{L})(?:подн|повы|сни[зж]|увелич|уменьш)/u;
+
+/**
+ * Что сказано вместе с обещанием файла: «сейчас скину, зефир не трогай» -> «зефир не трогай».
+ * Дописывается к просьбе целиком: перечислить все способы оговорки нельзя. undefined - не обещание.
+ */
+function promised(text: string): string | undefined {
+  const said = normalize(text);
+  if (!SENDING.test(said) || NOT_SENDING.test(said) || OTHER_TASK.test(said) ||
+    text.includes('?') || (namesAmount(text) && CHANGE_VERB.test(said))) return undefined;
+  const words = said.replace(/проверю только/u, 'проверю').split(' ')
+    .filter((word) => word !== '' && !SENDING.test(word));
+  while (words[0] !== undefined && SENDING_WRAP.test(words[0])) words.shift();
+  while (words.length > 0 && SENDING_WRAP.test(words.at(-1) ?? '')) words.pop();
+  if (words.length > 0 && words.every((word) => REFUSAL_WORD.test(word) ||
+    SENDING_WRAP.test(word))) return undefined;
+  return words.join(' ');
+}
 const THANKS = /^(?:спасибо|благодарю|понятно|понял|поняла|хорошо|ладно|ок)(?: (?:большое|вам))?$/u;
 /** Сотрудник уточняет, каким прислать файл: приглашение прислать его относится к просьбе. */
 const ABOUT_FILE = /формат|xlsx|excel|эксел|какой файл|куда (?:присл|скин|отправ)/iu;
@@ -160,11 +224,12 @@ function isDetail(text: string): boolean {
 /** Просьба ждёт дальше: «сейчас пришлю новый файл», «спасибо», «завтра». */
 function isWaiting(text: string): boolean {
   const said = normalize(text);
-  if (isLater(text) || THANKS.test(said)) return true;
-  const rest = plainOf(said).replace(SENDING, ' ');
-  return rest !== plainOf(said) && isRefusal(text) === undefined && !namesAmount(text) &&
-    !TASK_VERB.test(rest) && !ASKS_OTHER.test(rest) && wordsOf(text).length <= MAX_DETAIL_WORDS;
+  return isLater(text) || THANKS.test(said) || promised(text) !== undefined;
 }
+
+/** Просьба отклонена или отложена: файл и «да» её не запускают. */
+const isHeld = ({ denied, parked }: NonNullable<SheetTask['request']>): boolean =>
+  denied === true || parked === true;
 
 /** Просьба с уточнением; «нет, на 15%» заменяет процент, прочее - прибавляется целиком. */
 function withDetail(request: string, detail: string): string {
@@ -207,7 +272,7 @@ export function readTurn(
       return { task: { ...rest, file: { kind: 'other', name: name ?? '', at } }, turn: plain };
     }
     const next = { ...rest, file: { kind: 'upload' as const, name, path, at } };
-    if (request !== undefined && request.denied !== true && isHanding(text)) {
+    if (request !== undefined && !isHeld(request) && isHanding(text)) {
       return {
         task: { ...next, request },
         turn: {
@@ -232,23 +297,33 @@ export function readTurn(
   }
   const asIs = plain;
   if (request !== undefined) {
+    // Оговорка с обещанием файла раньше отказа: «сейчас пришлю, зефир не надо»
+    const extra = promised(text);
+    if (extra !== undefined && !isHeld(request)) {
+      const whole = extra === '' ? request.text : withDetail(request.text, extra);
+      return { task: { ...kept, request: { ...request, text: whole } }, turn: asIs };
+    }
     const refusal = isRefusal(text);
     if (refusal === 'all') return { task: kept, turn: asIs };
     if (refusal === 'no') {
       return { task: { ...kept, request: { ...request, denied: true } }, turn: asIs };
     }
-    const settled = request.asked && isAssent(text) && request.denied !== true;
-    const nudged = isNudge(text) && request.denied !== true;
-    if (!settled && !nudged && !asksSheet(text) && isWaiting(text)) {
+    const settled = request.asked && isAssent(text) && !isHeld(request);
+    const nudged = isNudge(text) && !isHeld(request);
+    if (!settled && !nudged && isWaiting(text)) {
       return { task: same, turn: asIs };
     }
     const more = ADDS_MORE.test(normalize(text)) && (asksSheet(text) || namesAmount(text));
     if (settled || nudged || more || (request.asked && isDetail(text))) {
+      const all = settled && !limitsPart(request.text) &&
+        (request.whole === true || WHOLE_COLUMN.test(plainOf(text)) ||
+          (request.part !== true && WHOLE_WORD.test(plainOf(text))));
       const whole = settled || nudged ? request.text : withDetail(request.text, text);
       return {
         task: { ...kept, request: { text: whole, at: request.at, asked: request.asked } },
         turn: {
-          input: `${input}${line}\n\n${requestLine(whole)}`, heard: `${whole}${line}`, settled,
+          input: `${input}${line}\n\n${requestLine(whole)}${all ? `\n${WHOLE_LINE}` : ''}`,
+          heard: `${whole}${line}`, settled,
         },
       };
     }
@@ -278,15 +353,23 @@ function afterReply(
 ): NonNullable<SheetTask['request']> {
   const question = lastQuestion(output);
   const about = heard === request.text;
+  // Обещание или «спасибо» без нового вопроса заданный вопрос не снимают
+  if (question === '' && isWaiting(heard)) return request;
+  const said = plainOf(heard);
   const other = ASKS_OTHER.test(output);
+  const near = ABOUT_QUESTION.test(said) || (ABOUT_SHEET.test(said) && !OTHER_TASK.test(said));
   const asked = question !== '' && !other &&
     (about || ASKS_CHANGE.test(question) ||
-      (ASKS_WHOLE.test(question) && !TASK_VERB.test(plainOf(heard))) ||
+      (ASKS_WHOLE.test(question) && near) ||
       isRefusal(heard) !== undefined ||
       (request.denied === true && isAssent(heard)));
-  const parked = question !== '' && !asked && !about && !isWaiting(heard) &&
-    !ABOUT_FILE.test(heard);
-  return { ...request, asked, ...(parked ? { denied: true } : {}) };
+  const { parked: held, ...rest } = request;
+  const parked = !asked && (held === true ||
+    (question !== '' && !about && !near && !isWaiting(heard) && !ABOUT_FILE.test(heard)));
+  const text = plainOf(question);
+  const part = asked && asksPart(text);
+  const whole = asked && !part && (WHOLE_COLUMN.test(text) || WHOLE_WORD.test(text));
+  return { ...rest, asked, whole, part, ...(parked ? { parked } : {}) };
 }
 
 const load = async (state: WorkflowStateStore, threadId: string): Promise<SheetTask | null> =>
@@ -337,6 +420,8 @@ async function keep(
 }
 
 export interface OpenedTurn extends SheetTurn {
+  /** Сотрудник подтвердил весь столбец. */
+  whole: boolean;
   /** Конец хода: отправлен ли файл и спросил ли бот. */
   done(output: string): Promise<void>;
 }
@@ -372,6 +457,7 @@ export async function openSheetTurn(
     input: read.turn.input,
     heard: read.turn.heard,
     settled: read.turn.settled,
+    whole: read.turn.input.endsWith(WHOLE_LINE),
     knownFile: file?.kind === 'upload' ||
       (file?.kind !== 'other' && before !== undefined && SHEET_FILE.test(before.name)),
     async done(output) {
