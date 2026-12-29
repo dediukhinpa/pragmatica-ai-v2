@@ -243,12 +243,12 @@ const toolRequired = new WeakSet<AgentRunSpec>();
 /** Выбран ли этот spec с обязательным вызовом инструмента. */
 export const requiresToolCall = (spec: AgentRunSpec): boolean => toolRequired.has(spec);
 
-const heardTurns = new WeakMap<AgentRunSpec, Pick<OpenedTurn, 'heard' | 'settled'>>();
+const heardTurns = new WeakMap<AgentRunSpec, Pick<OpenedTurn, 'heard' | 'settled' | 'whole'>>();
 
 /** Просьба хода целиком для сверки вызовов; нет - сверяется сама реплика. */
 export const heardOf = (
   spec: AgentRunSpec,
-): Pick<OpenedTurn, 'heard' | 'settled'> | undefined => heardTurns.get(spec);
+): Pick<OpenedTurn, 'heard' | 'settled' | 'whole'> | undefined => heardTurns.get(spec);
 
 /** spec узкого хода: id и модель прежние. */
 function narrowSpec(spec: AgentRunSpec, input: string): AgentRunSpec {
@@ -321,7 +321,9 @@ export function createSheetModeChooser(deps: SheetModeDeps): SheetModeChooser {
       if (mode === 'wide') return { ...plain, done: finish };
       const chosen = narrowSpec(spec, turn.heard);
       if (call === true) toolRequired.add(chosen);
-      heardTurns.set(chosen, { heard: turn.heard, settled: turn.settled });
+      heardTurns.set(chosen, {
+        heard: turn.heard, settled: turn.settled, whole: turn.whole,
+      });
       return {
         spec: chosen,
         input: turn.input,

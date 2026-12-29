@@ -197,10 +197,25 @@ export const sameWord = (word: string, asked: string): boolean =>
 
 /** Слова оговорки «зефир не трогай», «без зефира», «пусть как был»: исполнены строкой с «*1». */
 const EXCEPT_WORD = new RegExp(
-  '^(?:кроме|исключая|исключи|исключить|без|не|нет|только|пусть|как|был[аио]?|есть|прежн\\p{L}*|' +
+  '^(?:кроме|исключ\\p{L}*|за|без|не|нет|только|пусть|как|был[аио]?|есть|прежн\\p{L}*|' +
   'оста\\p{L}*|трога\\p{L}*|трожь|меня\\p{L}*|измен\\p{L}*|повыша\\p{L}*|поднима\\p{L}*|' +
   'счита\\p{L}*|мимо|надо|нужно|распространя\\p{L}*|а|там|старая|старой)$', 'u',
 );
+
+/** Реплика кого-то исключает: «без зефира», «зефир не трогай», «пусть как был». */
+const EXCEPTS = new RegExp(
+  '(?<!\\p{L})(?:кроме|исключ\\p{L}*|без|не (?:трог|меня|повыша|поднима|счита|надо|нужно|' +
+  'распростран)\\p{L}*|мимо|как (?:был|есть)|прежн\\p{L}*|оставь|оставьте|оставить)', 'u',
+);
+
+/** Просьба называет часть или исключение: согласие с «весь столбец» их не отменяет. */
+export const limitsPart = (request: string): boolean =>
+  EXCEPTS.test(normalize(lower(request))) || /(?<!\p{L})(?:только|лишь)(?!\p{L})/iu.test(request);
+
+/** Расчёт части строк, который исполняет оговорку: цена названных в ней строк остаётся прежней. */
+export const keepsNamed = (fill: Call['fills'][number], reply: string): boolean =>
+  fill.only !== undefined && fill.steps.length > 0 && fill.steps.every(isIdentity) &&
+  EXCEPTS.test(normalize(lower(reply)));
 
 /** «*1»: цена остаётся прежней. */
 const isIdentity = (step: string): boolean => {
@@ -223,7 +238,7 @@ function unexplained(
   const conditions = [...deleteRows, ...only];
   // «Кроме зефира»: названные строки остаются как были, меняются прочие
   const spared = only.length > 0 && fills.every((fill) =>
-    fill.only === undefined || (fill.steps.length > 0 && fill.steps.every(isIdentity)));
+    fill.only === undefined || keepsNamed(fill, said));
   const grams = new Set(conditions.flatMap(({ weight }) => weightsOf(weight ?? '')));
   const condition = wordsOf(conditions.flatMap(
     ({ items = [], text: word, weight }) => [...items, word, weight]));

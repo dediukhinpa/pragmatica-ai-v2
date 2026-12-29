@@ -408,6 +408,12 @@ describe('ревью 5 и живой прогон', () => {
     const { say } = chat();
     await say(`подними цены на 10% новинки\n\n${file()}`, { reply: 'Какие позиции новинки?' });
     expect((await say('да, все 115')).input).toContain('все строки столбца');
+    const whole = chat();
+    await whole.say(`${ASK}\n\n${file()}`, { reply: 'Во всём файле или только у части?' });
+    expect((await whole.say('конечно')).input).toContain('все строки столбца');
+    const part = chat();
+    await part.say(`${ASK}, зефир не трогай\n\n${file()}`, { reply: 'Весь столбец или часть?' });
+    expect((await part.say('да')).input).not.toContain('все строки столбца');
     const other = chat();
     await other.say(`${ASK}\n\n${file()}`, { reply: 'Поднять цены?' });
     expect((await other.say('да')).input).not.toContain('все строки столбца');

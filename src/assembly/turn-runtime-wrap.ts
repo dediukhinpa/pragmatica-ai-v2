@@ -139,9 +139,11 @@ function noteSaid(
     if (requiresToolCall(spec)) emit(TOOL_CHOICE_NO_STORE_EVENT);
     return;
   }
-  const { heard, settled } = heardOf(spec) ?? { heard: input, settled: false };
+  const { heard, settled, whole } = heardOf(spec) ??
+    { heard: input, settled: false, whole: false };
   store.said = heard;
   store.settled = settled;
+  store.whole = whole;
   store.requireTool = requiresToolCall(spec);
   noteEmployeeSaid(threadId, heard);
 }

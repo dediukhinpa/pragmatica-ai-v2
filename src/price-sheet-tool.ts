@@ -34,7 +34,7 @@ import { withEmployeeReason } from './employee-reason';
 import {
   botAsked, confirmQuestion, employeeSaid, noteBotReply, noteEmployeeSaid, repeatedAction, restNote,
   roundKey, saidChoice, saidDelete, saidNumber, namesAmount, sameWord, saidSection, saysWholeColumn,
-  partQuestion, unclearFill, unsaidAmount, unsaidColumns, WHOLE_ROUBLES, wordsOf,
+  keepsNamed, partQuestion, unclearFill, unsaidAmount, unsaidColumns, WHOLE_ROUBLES, wordsOf,
   type DoneActions, type SheetFacts,
 } from './price-sheet-guards';
 import { previousActions } from './price-turn-recap';
@@ -1006,6 +1006,10 @@ function mixedParts(book: PriceWorkbook, fills: SheetInput['fills']): DeleteRequ
     whole.some((other) => sameColumn(book, fill, other)) ? [fill.only] : []));
 }
 
+const WITHOUT_ONLY =
+  'Файл не отправлен: строк с таким отбором нет, а сотрудник уже подтвердил, что менять нужно ' +
+  'весь столбец. Не спрашивай: сразу повтори вызов с тем же расчётом без only.';
+
 const ONE_FILL =
   'Файл не отправлен: в одном вызове расчёт всего столбца и расчёт части строк того же ' +
   'столбца, а реплика не говорит о всём столбце прямо. Передай один расчёт; если нужны оба, ' +
@@ -1525,7 +1529,8 @@ async function updateSheet(
       header: call.header ?? earlier?.edits.header,
     }, said, sheetFacts(book, said));
     const parts = mixedParts(
-      book, expandAll(book, [...(earlier?.edits.fills ?? []), ...call.fills]));
+      book, expandAll(book, [...(earlier?.edits.fills ?? []), ...call.fills])
+        .filter((fill) => !keepsNamed(fill, said ?? '')));
     if (parts.length > 0 && !saysWholeColumn(said, parts, currentTurnFiles()?.settled)) {
       return { ...EMPTY, status: 'refused', message: ONE_FILL };
     }
@@ -1607,7 +1612,10 @@ async function updateSheet(
   for (const fill of planned) {
     if (fill.only === undefined) continue;
     const pick = pickPriceRows(book, fill, fill.only, withRows, known);
-    if (pick.status !== 'ok') return pick.output;
+    if (pick.status !== 'ok') {
+      return pick.output.status === 'no_rows' && currentTurnFiles()?.whole === true
+        ? { ...EMPTY, status: 'refused', message: WITHOUT_ONLY } : pick.output;
+    }
     picks.set(fill, pick.rows);
   }
   const clash = clashOf(book, picks, planned);

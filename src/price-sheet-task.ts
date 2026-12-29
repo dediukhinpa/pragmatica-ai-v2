@@ -2,7 +2,9 @@ import { readState, stableHash, writeState } from '@business-ai/core';
 import type { Clock, IntakeStore, WorkflowStateStore } from '@business-ai/core';
 import { z } from 'zod';
 import { normalize } from './price-sheet/fill';
-import { isAssent, isLater, isNudge, isRefusal, namesAmount } from './price-sheet-guards';
+import {
+  isAssent, isLater, isNudge, isRefusal, limitsPart, namesAmount,
+} from './price-sheet-guards';
 import { turnAttachments } from './turn-captions';
 import { lastTurnFileOf, restoreLastFile, type LastTurnFile } from './turn-file-buffer';
 
@@ -38,6 +40,8 @@ const recordSchema = z.object({
     at: z.string(),
     /** Бот ответил на неё вопросом. */
     asked: z.boolean(),
+    /** В вопросе предлагали весь столбец: согласие относится к нему. */
+    whole: z.boolean().optional(),
     /** На вопрос ответили «нет»: ждём, что назовут вместо; файл и «да» её не запускают. */
     denied: z.boolean().optional(),
     /** Разговор ушёл к другой задаче: просьба ждёт, пока бот сам не переспросит о цене. */
@@ -128,8 +132,8 @@ const ASKS_WHOLE = new RegExp(
 );
 /** Ответ «да, все 115» снимает вопрос о части, даже если в просьбе есть непонятное слово. */
 const WHOLE_WORD = /(?<!\p{L})(?:все|всем|всех|весь|целиком|полностью)(?!\p{L})/u;
-const WHOLE_LINE = 'Сотрудник ответил, что менять нужно все строки столбца: выполни, не уточняя, ' +
-  'какие позиции он имел в виду.';
+const WHOLE_LINE = 'Сотрудник ответил, что менять нужно все строки столбца: передай расчёт без ' +
+  'only и не уточняй, какие позиции он имел в виду.';
 /** Вопрос сотрудника о самой правке: «а копейки останутся?», «это сколько позиций?». */
 const ABOUT_SHEET = /копе|позици|файл|цен|строк|столб|процент|формул|округл/u;
 const OTHER_TASK = new RegExp(
@@ -296,12 +300,13 @@ export function readTurn(
     }
     const more = ADDS_MORE.test(normalize(text)) && (asksSheet(text) || namesAmount(text));
     if (settled || nudged || more || (request.asked && isDetail(text))) {
+      const all = settled && !limitsPart(request.text) &&
+        (request.whole === true || WHOLE_WORD.test(plainOf(text)));
       const whole = settled || nudged ? request.text : withDetail(request.text, text);
       return {
         task: { ...kept, request: { text: whole, at: request.at, asked: request.asked } },
         turn: {
-          input: `${input}${line}\n\n${requestLine(whole)}${
-            settled && WHOLE_WORD.test(plainOf(text)) ? `\n${WHOLE_LINE}` : ''}`,
+          input: `${input}${line}\n\n${requestLine(whole)}${all ? `\n${WHOLE_LINE}` : ''}`,
           heard: `${whole}${line}`, settled,
         },
       };
@@ -345,7 +350,8 @@ function afterReply(
   const { parked: held, ...rest } = request;
   const parked = !asked && (held === true ||
     (question !== '' && !about && !near && !isWaiting(heard) && !ABOUT_FILE.test(heard)));
-  return { ...rest, asked, ...(parked ? { parked } : {}) };
+  const whole = asked && WHOLE_WORD.test(plainOf(question));
+  return { ...rest, asked, whole, ...(parked ? { parked } : {}) };
 }
 
 const load = async (state: WorkflowStateStore, threadId: string): Promise<SheetTask | null> =>
@@ -396,6 +402,8 @@ async function keep(
 }
 
 export interface OpenedTurn extends SheetTurn {
+  /** Сотрудник подтвердил весь столбец. */
+  whole: boolean;
   /** Конец хода: отправлен ли файл и спросил ли бот. */
   done(output: string): Promise<void>;
 }
@@ -431,6 +439,7 @@ export async function openSheetTurn(
     input: read.turn.input,
     heard: read.turn.heard,
     settled: read.turn.settled,
+    whole: read.turn.input.endsWith(WHOLE_LINE),
     knownFile: file?.kind === 'upload' ||
       (file?.kind !== 'other' && before !== undefined && SHEET_FILE.test(before.name)),
     async done(output) {
