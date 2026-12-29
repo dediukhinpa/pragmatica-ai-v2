@@ -210,16 +210,31 @@ const EXCEPTS = new RegExp(
 
 /** Исключает ли реплика строки: «без копеек» и «без НДС» - не о строках. */
 export const excludesRows = (reply: string): boolean => EXCEPTS.test(
-  normalize(lower(reply)).replace(/без (?:копе|ндс|округл|скид|наценк|подтвержд)\p{L}*/gu, ' '));
+  withoutOthers(reply).replace(/без (?:копе|ндс|округл|скид|наценк|подтвержд)\p{L}*/gu, ' '));
 
 /** Просьба называет часть или исключение: согласие с «весь столбец» их не отменяет. */
 export const limitsPart = (request: string): boolean =>
   EXCEPTS.test(normalize(lower(request))) || /(?<!\p{L})(?:только|лишь)(?!\p{L})/iu.test(request);
 
+/**
+ * «Остальное не трогай»: прежними остаются не названные строки, а все прочие. К паре «весь столбец»
+ * и «названное с *1» это не относится - вышло бы наоборот.
+ */
+const OTHERS_KEPT = new RegExp(
+  '(?<!\\p{L})(?:(?:все|а|цены|на) )*(?:остальн|проч|друг)\\p{L}* ' +
+  '(?:(?:пока|цены|позиции|товары|разделы|строки) )*' +
+  '(?:не \\p{L}+|без изменени\\p{L}*|как (?:есть|был\\p{L}*)|' +
+  'остав\\p{L}*(?: как (?:есть|был\\p{L}*))?|' +
+  'прежн\\p{L}*)|(?<!\\p{L})(?:не \\p{L}+|остав\\p{L}*) (?:все )?(?:остальн|проч|друг)\\p{L}*' +
+  '(?: (?:как (?:есть|был\\p{L}*)|без изменени\\p{L}*))?', 'gu',
+);
+const withoutOthers = (reply: string): string =>
+  normalize(lower(reply)).replace(OTHERS_KEPT, ' ');
+
 /** Расчёт части строк, который исполняет оговорку: цена названных в ней строк остаётся прежней. */
 export const keepsNamed = (fill: Call['fills'][number], reply: string): boolean =>
   fill.only !== undefined && fill.steps.length > 0 && fill.steps.every(isIdentity) &&
-  EXCEPTS.test(normalize(lower(reply)));
+  EXCEPTS.test(withoutOthers(reply));
 
 /** «*1»: цена остаётся прежней. */
 const isIdentity = (step: string): boolean => {
@@ -729,7 +744,10 @@ function partSigns(
   call: Call, said: string, { titles, names, counts, settled }: SheetFacts,
 ): string[] {
   const rounded = call.fills.some(({ round }) => round !== undefined);
-  const plain = said.replace(PRICE_ASIDE, ' ').replace(NO_KOPECKS, ' ');
+  // Считаются только названные строки: «остальное не трогай» уже исполнено
+  const partial = call.fills.length > 0 && call.fills.every(({ only }) => only !== undefined);
+  const own = partial ? withoutOthers(said) : said;
+  const plain = own.replace(PRICE_ASIDE, ' ').replace(NO_KOPECKS, ' ');
   const left = new Set(unexplained(call, plain, 0, titles));
   const kopecks = !rounded && NO_KOPECKS.test(said) ? [WHOLE_ROUBLES] : [];
   NO_KOPECKS.lastIndex = 0;
