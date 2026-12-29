@@ -682,11 +682,13 @@ const ASIDE = new RegExp(
   'делайте|выполняй|точно|нет|лучше)$', 'u',
 );
 /** Оговорки, которые расчёт цен и так выполняет: прочие ячейки он не трогает. */
+const SAME_CELLS = '(?:названи[яеий]|наименовани[яеий]|формул[аы]?|фото|фотографи[ияй]|' +
+  'оформлени[ея]|раздел[аы]?|строк[аи]?|вес)';
 const PRICE_ASIDE = new RegExp(
-  '(?:названи|наименовани|остальн|формул|фото|оформлени|раздел|строк|вес)\\p{L}* ' +
-  '(?:не (?:трога|меня|измен)\\p{L}*|остав\\p{L}* как есть)|' +
-  'не (?:трога|меня|измен)\\p{L}* (?:названи|наименовани|остальн|раздел|строк|вес)\\p{L}*|' +
-  '(?:(?:меня|ничего|больше|только) )*не (?:спрашивай|переспрашивай|уточняй)(?:те)?', 'gu',
+  `(?<!\\p{L})(?:${SAME_CELLS} (?:не (?:трога|меня|измен)\\p{L}*|остав\\p{L}* как есть)|` +
+  `не (?:трога|меня|измен)\\p{L}* ${SAME_CELLS}|` +
+  '(?:(?:меня|ничего|больше|только) )*не (?:спрашивай|переспрашивай|уточняй)(?:те)?)(?!\\p{L})',
+  'gu',
 );
 const NO_KOPECKS = /без копе\p{L}*/gu;
 /** Эти признаки согласие не снимает: «да» не говорит, кого исключить и какое число верно. */
@@ -758,9 +760,9 @@ const PREPOSITIONS: ReadonlySet<string> = new Set(['на', 'у', 'по', 'для
 export function saysWholeColumn(
   reply: string, only: readonly DeleteRequest[], settled = false,
 ): boolean {
-  if (settled) return true;
   const words = normalize(lower(turnAttachments(reply).text).replace(HARMLESS, ' ')).split(' ');
   if (words.some((word) => STACKED.test(word))) return false;
+  if (settled) return true;
   if (words.some((word) => /^(?:кроме|исключая)$/u.test(word))) return true;
   const part = wordsOf(only.flatMap(({ items = [], text, weight }) => [...items, text, weight]));
   const after = (at: number): boolean => {
@@ -815,16 +817,30 @@ export function isAssent(text: string): boolean {
 /** «Где файл», «ну что»: просьба в силе, но это не ответ на вопрос о ней. */
 export const isNudge = (text: string): boolean => WAITING_FOR.test(normalize(text));
 
-/** «Сейчас пришлю», «завтра», «подожди»: просьба ждёт дальше. */
-const LATER = new RegExp(
-  '(?:^| )(?:пришлю|скину|кину|отправлю|приложу|прикреплю|вышлю|найду|поищу|сейчас|секунд\\p{L}|' +
-  'сек|минут\\p{L}|подожди|подождите|погоди|погодите|завтра|позже|потом|вечером)(?: |$)', 'u',
+/**
+ * «Сейчас пришлю», «завтра», «подожди»: просьба ждёт дальше. Словарь закрытый: любое другое слово
+ * («сейчас загрузи в базу», «подожди, не надо») - уже не ожидание.
+ */
+const LATER_WORD = whole(
+  'пришлю|скину|кину|отправлю|приложу|прикреплю|вышлю|найду|поищу|сейчас|щас|секунду|секундочку|' +
+  'сек|минуту|минутку|минут|подожди|подождите|погоди|погодите|завтра|позже|потом|вечером|чуть',
 );
-const MAX_LATER_WORDS = 8;
+const LATER_FILLER = whole(
+  'да|ок|хорошо|ладно|спасибо|пожалуйста|я|его|ее|вам|тебе|уже|через|пару|тогда|и|ну|файл|файлик|' +
+  'прайс|таблицу|пять|пока|а',
+);
 export function isLater(text: string): boolean {
-  const said = normalize(text);
-  return LATER.test(said) && said.split(' ').length <= MAX_LATER_WORDS && !PRICE_CHANGE.test(said);
+  const words = normalize(text).split(' ').filter((word) => word !== '');
+  return words.some((word) => LATER_WORD.test(word)) &&
+    words.every((word) => LATER_WORD.test(word) || LATER_FILLER.test(word) || /^\d+$/u.test(word));
 }
+
+/** «Подожди, не надо», «пока не надо, я уточню»: отказ среди других слов. */
+const STOPS = new RegExp(
+  '(?:^| )(?:не (?:надо|нужно|стоит|делай|делайте|поднимай|поднимайте)|стоп|стой|отмена|отмени|' +
+  'отмените|отбой|передумал|передумала|забудь|забудьте)(?: |$)', 'u',
+);
+const NOT_A_STOP = /спрашив|спросит/u;
 
 const REFUSES = /нет|не |неа|забуд|неакт|отмен|отбой|сто[пй]|хватит|передум|как есть/u;
 const REFUSED = new RegExp(
@@ -837,9 +853,11 @@ const REFUSED = new RegExp(
 /** Отказ от просьбы: `all` - снять её, `no` - «нет» на вопрос, вместо чего - ещё скажут. */
 export function isRefusal(text: string): 'all' | 'no' | undefined {
   const said = normalize(text);
-  if (said === 'нет') return 'no';
-  return REFUSED.test(said) && REFUSES.test(said)
-    ? 'all' : undefined;
+  if (said === 'нет' || said === 'не') return 'no';
+  if (REFUSED.test(said) && REFUSES.test(said)) return 'all';
+  if (/^нет /u.test(said) && isLater(said.slice('нет '.length))) return 'no';
+  // Кого или что не надо, скажут уточнением: до него просьбу не выполняем
+  return STOPS.test(said) && !NOT_A_STOP.test(said) && !namesAmount(text) ? 'no' : undefined;
 }
 
 const MAX_QUESTION_NAMES = 5;
