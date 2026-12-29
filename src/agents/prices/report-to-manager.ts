@@ -144,7 +144,8 @@ export const reportToManager = defineTool<
  * не записав, и файл пропал бы молча. Записанный прайс уже помечен written (recordWritten).
  */
 async function markReported(input: ReportInput, deps: PricesDeps, threadId: string): Promise<void> {
-  if (input.kind !== 'import_done') await markDiskRun(deps, threadId, 'reported');
+  if (input.kind === 'import_done') return;
+  await markDiskRun(deps, threadId, 'reported', { hash: input.fileHash });
 }
 
 /** Виды итога, при которых файл не записан: попадают в сводку с причиной. */

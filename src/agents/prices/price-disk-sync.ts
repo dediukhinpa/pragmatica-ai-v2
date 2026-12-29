@@ -304,6 +304,9 @@ export async function runPriceDiskSync(
   }
   const taken = tick.taken;
   const slots = await reserveRunSlots(state, now, taken.length);
+  // Задача на содержимое одна (ключ по хэшу): запись итога заводится только на тот файл, чья
+  // задача ставится, иначе копия считалась бы потерянной и запускалась повторно.
+  const started = new Set<string>();
   for (const [index, { entry, supplierId, draft }] of taken.entries()) {
     const runAt = slots[index] ?? now;
     if (trackedRun !== null) {
@@ -326,7 +329,8 @@ export async function runPriceDiskSync(
       diskHash: entry.hash,
     });
     const file = { path: entry.path, hash: entry.hash, supplierId };
-    await startDiskRun(state, file, runAt.toISOString());
+    if (!started.has(entry.hash)) await startDiskRun(state, file, runAt.toISOString());
+    started.add(entry.hash);
     await scheduler.schedule(
       PRICE_DISK_SYNC_RUN_TASK,
       payload,

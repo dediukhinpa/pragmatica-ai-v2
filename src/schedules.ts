@@ -131,12 +131,13 @@ function duties(options: DefaultJobsOptions, now: Date): readonly MonitoringDuty
                   state: runtime.state,
                   log,
                   signal: (code) => signalDutyFailure(tick, THREAD_HEALTH_DUTY, code, now),
-                  settleBackground: (threadIds) =>
+                  settleBackground: (suspended) =>
                     settleBackgroundRuns(
                       prices,
                       options.app.scheduler,
-                      threadIds,
+                      [],
                       BACKGROUND_RELEASE_CODE,
+                      suspended,
                     ),
                 },
                 now,

@@ -1,0 +1,11 @@
+--- src/application/agents/prices/commit-price-import.ts
++++ src/application/agents/prices/commit-price-import.ts
+@@ -157,6 +157,8 @@
+     await recordWritten(deps, context.threadId, result.status, candidate.items, {
+       supplierId: input.supplierId,
+       path: candidate.sourceFile,
++      // Набор собран из файла с этим отпечатком: запись нового содержимого не закрывается.
++      hash: input.fileHash,
+     });
+     return importOutput(input.supplierId, candidate.items.length, result);
+   },

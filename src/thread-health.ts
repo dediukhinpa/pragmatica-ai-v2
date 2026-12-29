@@ -1,6 +1,7 @@
 import type { PgClient } from '@business-ai/adapters';
 import { failureName, hasSlot, markSlot, type WorkflowStateStore } from '@business-ai/core';
 import { DISK_SYNC_THREAD_PREFIX } from './agents/prices/price-disk-sync';
+import { rememberReleased } from './price-disk-run';
 
 /**
  * Самоисцеление застрявших тредов (patch-199).
@@ -44,8 +45,6 @@ export interface ThreadHealthReport {
   releasedRunning: number;
   /** Приостановок старше порога сигнала, оставшихся после снятия (между сигналом и снятием). */
   pendingSuspended: number;
-  /** Снятые треды синхронизации диска (входят в `releasedSuspended`); нет - таких не было. */
-  releasedBackground?: string[] | undefined;
 }
 
 /** Хранилище для самоисцеления: только запросы по таблице `threads`. */
@@ -56,6 +55,8 @@ export interface ThreadHealthStore {
   releaseRunning(before: Date): Promise<number>;
   /** Сколько приостановок не менялось с `before`. */
   countSuspended(before: Date): Promise<number>;
+  /** Приостановленные треды синхронизации диска; без `before` - все, независимо от срока. */
+  listBackgroundSuspended?(before?: Date): Promise<string[]>;
   /** Снять приостановки тредов синхронизации диска; возвращает их идентификаторы. */
   releaseBackgroundSuspended?(before: Date): Promise<string[]>;
 }
@@ -63,6 +64,14 @@ export interface ThreadHealthStore {
 /** Реализация на Postgres. Условие по `updated_at` стоит и в самом запросе: гонки нет. */
 export function pgThreadHealth(db: Pick<PgClient, 'query'>): ThreadHealthStore {
   return {
+    async listBackgroundSuspended(before) {
+      const older = before === undefined ? '' : ' AND updated_at < $2::timestamptz';
+      const rows = await db.query(
+        `SELECT id FROM threads WHERE status = 'suspended' AND id LIKE $1${older}`,
+        [`${DISK_SYNC_THREAD_PREFIX}%`, ...(before === undefined ? [] : [before.toISOString()])],
+      );
+      return rows.map((row) => String(row['id']));
+    },
     async releaseBackgroundSuspended(before) {
       const rows = await db.query(
         `UPDATE threads SET status = 'completed', suspension = NULL, updated_at = now()
@@ -107,21 +116,12 @@ export async function healThreads(
   store: ThreadHealthStore,
   now: Date,
 ): Promise<ThreadHealthReport> {
-  // Треды диска - первыми: у них свой, короткий срок.
-  const background =
-    (await store.releaseBackgroundSuspended?.(hoursAgo(now, BACKGROUND_RELEASE_AFTER_HOURS))) ??
-    [];
-  const releasedSuspended =
-    background.length +
-    (await store.releaseSuspended(hoursAgo(now, SUSPENDED_RELEASE_AFTER_HOURS)));
+  const releasedSuspended = await store.releaseSuspended(
+    hoursAgo(now, SUSPENDED_RELEASE_AFTER_HOURS),
+  );
   const releasedRunning = await store.releaseRunning(hoursAgo(now, RUNNING_RELEASE_AFTER_HOURS));
   const pendingSuspended = await store.countSuspended(hoursAgo(now, SUSPENDED_ALERT_AFTER_HOURS));
-  return {
-    releasedSuspended,
-    releasedRunning,
-    pendingSuspended,
-    ...(background.length === 0 ? {} : { releasedBackground: background }),
-  };
+  return { releasedSuspended, releasedRunning, pendingSuspended };
 }
 
 /** Зависимости обязанности. */
@@ -131,8 +131,39 @@ export interface ThreadHealthDutyDeps {
   log: (event: string, fields?: Record<string, string | number>) => void;
   /** Сообщить оператору (в проекте - `signalDutyFailure` платформы); сбой сигнала не роняет. */
   signal: (code: string) => Promise<void>;
-  /** Довести до итога файлы снятых тредов диска; вызывается каждый проход, и с пустым списком. */
-  settleBackground?: ((threadIds: readonly string[]) => Promise<void>) | undefined;
+  /**
+   * Довести до итога файлы снятых тредов диска (вызывается каждый проход); `suspended` - треды,
+   * приостановка которых ещё не снята.
+   */
+  settleBackground?: ((suspended: ReadonlySet<string>) => Promise<void>) | undefined;
+}
+
+/**
+ * Треды диска: запомнить, снять, довести до итога. Порядок важен: идентификаторы сохраняются до
+ * снятия, поэтому сбой или перезапуск между шагами тред не теряет. Идёт раньше прочих запросов
+ * обязанности и от их сбоя не зависит. Возвращает число снятых.
+ */
+async function healBackground(deps: ThreadHealthDutyDeps, now: Date): Promise<number> {
+  const before = hoursAgo(now, BACKGROUND_RELEASE_AFTER_HOURS);
+  const fail = (error: unknown): void =>
+    deps.log(BACKGROUND_SETTLE_FAILED_EVENT, { error: failureName(error) });
+  let released = 0;
+  try {
+    const found = (await deps.store.listBackgroundSuspended?.(before)) ?? [];
+    if (found.length > 0) {
+      await rememberReleased(deps.state, found);
+      released = (await deps.store.releaseBackgroundSuspended?.(before))?.length ?? 0;
+    }
+  } catch (error) {
+    fail(error);
+  }
+  try {
+    const suspended = (await deps.store.listBackgroundSuspended?.()) ?? [];
+    await deps.settleBackground?.(new Set(suspended));
+  } catch (error) {
+    fail(error);
+  }
+  return released;
 }
 
 /**
@@ -143,13 +174,10 @@ export interface ThreadHealthDutyDeps {
 export async function runThreadHealthDuty(deps: ThreadHealthDutyDeps, now: Date): Promise<string> {
   const hourKey = now.toISOString().slice(0, HOUR_KEY_LENGTH);
   if (await hasSlot(deps.state, THREAD_HEALTH_DUTY, hourKey)) return 'already_done';
-  const report = await healThreads(deps.store, now);
+  const background = await healBackground(deps, now);
+  const healed = await healThreads(deps.store, now);
+  const report = { ...healed, releasedSuspended: healed.releasedSuspended + background };
   await markSlot(deps.state, THREAD_HEALTH_DUTY, hourKey, now);
-  try {
-    await deps.settleBackground?.(report.releasedBackground ?? []);
-  } catch (error) {
-    deps.log(BACKGROUND_SETTLE_FAILED_EVENT, { error: failureName(error) });
-  }
   const found = report.releasedSuspended + report.releasedRunning + report.pendingSuspended;
   if (found === 0) return 'clean';
   const fields = {

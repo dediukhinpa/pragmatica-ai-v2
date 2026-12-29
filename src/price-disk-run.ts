@@ -136,13 +136,27 @@ export async function assignedDiskFile(
   return entries.find((entry) => diskSyncThreadId(entry.path) === threadId);
 }
 
-/** Итог хода: прайс записан или о файле отчитались. `written` позднейшим отчётом не меняется. */
+/** Что вызывающий знает об итоге: причина и хэш содержимого, по которому шёл ход. */
+export interface RunOutcomeDetails {
+  reason?: string | undefined;
+  hash?: string | undefined;
+}
+
+/** Хэш из отчёта пишет модель: сверяется только то, что похоже на sha256. */
+const SHA256_RE = /^[0-9a-f]{64}$/u;
+
+/**
+ * Итог хода: прайс записан или о файле отчитались. `written` позднейшим отчётом не меняется.
+ * Ход по прежнему содержимому (хэш известен и другой) запись нового не закрывает.
+ */
 export async function markDiskRun(
   deps: Pick<PricesDeps, 'state' | 'clock' | 'files'>,
   threadId: string,
   status: 'written' | 'reported',
-  reason?: string,
+  details: RunOutcomeDetails = {},
 ): Promise<void> {
+  const { reason } = details;
+  const hash = SHA256_RE.test(details.hash ?? '') ? details.hash : undefined;
   const state = deps.state;
   if (state === undefined || !threadId.startsWith(DISK_SYNC_THREAD_PREFIX)) return;
   let current = await readDiskRun(state, threadId);
@@ -152,7 +166,7 @@ export async function markDiskRun(
     if (file === undefined) return;
     current = { path: file.path, hash: file.hash, attempt: 1, status: 'queued', at: '' };
   }
-  if (current.status === 'written') return;
+  if (current.status === 'written' || (hash !== undefined && current.hash !== hash)) return;
   await save(state, threadId, {
     ...current,
     status,
@@ -161,12 +175,10 @@ export async function markDiskRun(
   });
 }
 
-/** Есть ли в базе строки из этого файла с этим содержимым. */
+/** Есть ли в базе строки с этим содержимым файла, под любым путём (копии, переименование). */
 async function fileInBase(deps: PricesDeps, file: FileEntry): Promise<boolean> {
   const sources = await sourcesWithHashes(deps);
-  return sources.some(
-    (source) => source.sourceFile === file.path && source.fileHash === file.hash,
-  );
+  return sources.some((source) => source.fileHash === file.hash);
 }
 
 /** Поставить автоповтор по записи и отметить, что задача в очереди. */
@@ -304,11 +316,31 @@ async function settleUnrecorded(
   // Сотруднику уже задан вопрос «чей прайс» по этому содержимому: запуск поставит ответ.
   const asked = await readSupplierAsk(state, file.hash);
   if (asked !== null && (await readSupplierAnswer(state, file.hash)) === null) {
-    await markDiskRun(deps, threadId, 'reported', 'supplier_ask');
+    await markDiskRun(deps, threadId, 'reported', { reason: 'supplier_ask' });
     return;
   }
   const supplierId = await supplierForRetry(deps, state, file);
   await retry(deps, scheduler, threadId, file, supplierId);
+}
+
+/**
+ * Файл переименовали между попытками: запись переносится на тред нового пути (по хэшу
+ * содержимого), прежняя закрывается. `undefined` - такого содержимого на диске нет.
+ */
+async function moveRun(
+  deps: PricesDeps,
+  state: WorkflowStateStore,
+  threadId: string,
+  run: PriceDiskRun,
+): Promise<string | undefined> {
+  const file = (await deps.files.list()).find((entry) => entry.hash === run.hash);
+  if (file === undefined) return undefined;
+  const target = diskSyncThreadId(file.path);
+  // Сначала новая запись: сбой между двумя записями не теряет файл.
+  const existing = await readDiskRun(state, target);
+  if (existing?.hash !== run.hash) await save(state, target, { ...run, path: file.path });
+  await save(state, threadId, { ...run, status: 'reported', reason: 'renamed' });
+  return target;
 }
 
 /**
@@ -328,7 +360,7 @@ export async function settleDiskRun(
   const run = await readDiskRun(state, threadId);
   // Первичный импорт и догрузка: итог идёт в их сводку, автоповтор на них не действует.
   if (await closeUnreportedDiskSyncRun(deps, threadId, code)) {
-    await markDiskRun(deps, threadId, 'reported', 'initial_import');
+    await markDiskRun(deps, threadId, 'reported', { reason: 'initial_import' });
     return;
   }
   if (run === null) return settleUnrecorded(deps, state, scheduler, threadId);
@@ -350,6 +382,10 @@ export async function settleDiskRun(
   }
   const file = await assignedDiskFile(deps, threadId);
   if (file === undefined) {
+    const target = await moveRun(deps, state, threadId, run);
+    if (target !== undefined) {
+      return settleDiskRun(deps, scheduler, target, code, delivery);
+    }
     deps.log?.(PRICE_DISK_RUN_MISSING_EVENT, {});
     return;
   }
@@ -381,7 +417,11 @@ async function closeWait(state: WorkflowStateStore, threadId: string): Promise<v
 }
 
 /** Незавершённые действия по записям: постановка, сообщение, потерянный конец хода. */
-async function sweepRuns(deps: PricesDeps, scheduler: RunScheduler): Promise<void> {
+async function sweepRuns(
+  deps: PricesDeps,
+  scheduler: RunScheduler,
+  suspended: ReadonlySet<string>,
+): Promise<void> {
   const state = deps.state;
   if (state === undefined) return;
   const border = deps.clock.now().getTime() - PRICE_DISK_RUN_STALE_MS;
@@ -400,37 +440,53 @@ async function sweepRuns(deps: PricesDeps, scheduler: RunScheduler): Promise<voi
     }
   }
   if (open.length === 0) return;
-  const onDisk = new Set((await deps.files.list()).map((file) => `${file.hash}:${file.path}`));
+  const onDisk = new Set((await deps.files.list()).map((file) => file.hash));
   for (const { threadId, run } of open) {
+    if (suspended.has(threadId)) continue;
     await guarded(deps, async () => {
       if (run.status === 'failed') return notifyFailed(deps, threadId, run);
       if (run.scheduled === false) return enqueueRetry(deps, scheduler, threadId, run);
-      // Пропавший или изменённый файл пропускается молча: иначе событие шло бы каждый час.
-      if (!onDisk.has(`${run.hash}:${run.path}`)) return;
+      // Пропавшее содержимое пропускается молча: иначе событие шло бы каждый час.
+      if (!onDisk.has(run.hash)) return;
       return settleDiskRun(deps, scheduler, threadId, STALE_CODE);
     });
   }
 }
 
+/** Запомнить треды диска, по которым нужен итог; пишется до снятия их приостановки. */
+export async function rememberReleased(
+  state: WorkflowStateStore,
+  threadIds: readonly string[],
+): Promise<void> {
+  const saved = await readState(state, PENDING_NAMESPACE, PENDING_KEY, pendingSchema);
+  const all = [...new Set([...(saved?.threadIds ?? []), ...threadIds])];
+  await writeState(state, PENDING_NAMESPACE, PENDING_KEY, { threadIds: all });
+}
+
 /**
  * Обязанность мониторинга: довести до итога файлы снятых тредов диска и доделать то, что не
  * удалось раньше. Список снятых тредов сохраняется до успеха: сбой диска или очереди не теряет
- * файл.
+ * файл. Треды из `suspended` ещё не сняты: они остаются в списке до следующего прохода.
  */
 export async function settleBackgroundRuns(
   deps: PricesDeps,
   scheduler: RunScheduler,
   released: readonly string[],
   code: string,
+  suspended: ReadonlySet<string> = new Set(),
 ): Promise<void> {
   const state = deps.state;
   if (state === undefined) return;
+  await rememberReleased(state, released);
   const saved = await readState(state, PENDING_NAMESPACE, PENDING_KEY, pendingSchema);
-  const pending = [...new Set([...(saved?.threadIds ?? []), ...released])];
+  const pending = saved?.threadIds ?? [];
   if (pending.length > 0) {
-    await writeState(state, PENDING_NAMESPACE, PENDING_KEY, { threadIds: pending });
     const left: string[] = [];
     for (const threadId of pending) {
+      if (suspended.has(threadId)) {
+        left.push(threadId);
+        continue;
+      }
       const done = await guarded(deps, async () => {
         await closeWait(state, threadId);
         await settleDiskRun(deps, scheduler, threadId, code);
@@ -439,5 +495,5 @@ export async function settleBackgroundRuns(
     }
     await writeState(state, PENDING_NAMESPACE, PENDING_KEY, { threadIds: left });
   }
-  await sweepRuns(deps, scheduler);
+  await sweepRuns(deps, scheduler, suspended);
 }

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   MemoryAuditRepository,
   MemoryChatChannel,
+  MemoryFileSource,
   MemoryScheduler,
   MemoryThreadStore,
   PostgresThreadStore,
@@ -49,6 +50,7 @@ import { reportToManager } from '../../src/agents/prices/report-to-manager';
 import { runDataScript } from '../../src/agents/prices/run-data-script';
 import { savePriceImport } from '../../src/agents/prices/save-price-import';
 import { commitPriceImport } from '../../src/agents/prices/commit-price-import';
+import { stagePriceRows } from '../../src/agents/prices/stage-price-rows';
 import { workSubject } from '../../src/agents/shared/work-owner.owned';
 import { RepeatCallGuard } from '../../src/assembly/repeat-call-guard';
 import { configureSuspendedRelease } from '../../src/assembly/suspended-thread-release';
@@ -67,7 +69,11 @@ import {
   setPragmatikaRuntime,
   type PragmatikaRuntime,
 } from '../../src/runtime';
-import { pgThreadHealth, runThreadHealthDuty } from '../../src/thread-health';
+import {
+  pgThreadHealth,
+  runThreadHealthDuty,
+  type ThreadHealthStore,
+} from '../../src/thread-health';
 import { buildFullPricesDeps, type FullPricesDeps } from '../agents/prices-support';
 import { MODEL_ALIAS, SUPPLIER_ID, priceCsv, putFile } from '../agents/support';
 import { pragmatikaEnv } from './support';
@@ -505,6 +511,194 @@ describe('тред без записи: поставщик по неточном
   });
 });
 
+describe('R8: сбой в любой точке снятия тред не теряет', () => {
+  const HOUR_MS = 3_600_000;
+
+  /** Двойник таблицы тредов с одним приостановленным тредом диска и заданными сбоями. */
+  function disk(fail: { release?: 'before' | 'after'; others?: boolean }) {
+    let suspended = true;
+    const store: ThreadHealthStore = {
+      listBackgroundSuspended: async () => (suspended ? [THREAD] : []),
+      releaseBackgroundSuspended: async () => {
+        if (fail.release === 'before') throw new Error('UPDATE не прошёл');
+        const found = suspended ? [THREAD] : [];
+        suspended = false;
+        if (fail.release === 'after') throw new Error('связь оборвалась после UPDATE');
+        return found;
+      },
+      releaseSuspended: async () => {
+        if (fail.others === true) throw new Error('сбой базы');
+        return 0;
+      },
+      releaseRunning: async () => 0,
+      countSuspended: async () => 0,
+    };
+    return { store, fail };
+  }
+
+  async function duty(table: ReturnType<typeof disk>) {
+    const deps = await baseDeps();
+    const scheduler = new MemoryScheduler(new SequentialIdGenerator());
+    const pass = (hours: number) =>
+      runThreadHealthDuty(
+        {
+          store: table.store,
+          state: deps.state,
+          log: () => undefined,
+          signal: async () => undefined,
+          settleBackground: (suspended) =>
+            settleBackgroundRuns(deps, scheduler, [], 'x', suspended),
+        },
+        new Date(deps.clock.now().getTime() + hours * HOUR_MS),
+      );
+    const tasks = () => scheduler.claimDue(FAR_FUTURE);
+    return { pass, tasks };
+  }
+
+  test('сбой прочих запросов обязанности не отменяет итог снятого треда', async () => {
+    const s = await duty(disk({ others: true }));
+    await expect(s.pass(0)).rejects.toThrow('сбой базы');
+    expect(await s.tasks()).toHaveLength(1);
+  });
+
+  test('обрыв сразу после UPDATE: тред уже в списке и доводится', async () => {
+    const s = await duty(disk({ release: 'after' }));
+    await s.pass(0);
+    expect(await s.tasks()).toHaveLength(1);
+  });
+
+  test('UPDATE не прошёл: приостановленный не доводится, следующий проход снимает', async () => {
+    const table = disk({ release: 'before' });
+    const s = await duty(table);
+    await s.pass(0);
+    expect(await s.tasks()).toHaveLength(0);
+    delete table.fail.release;
+    await s.pass(1);
+    expect(await s.tasks()).toHaveLength(1);
+  });
+});
+
+describe('R5, R7: копии одного содержимого', () => {
+  const COPY = 'МеталлТорг/копия прайс 12.2026.csv';
+
+  test('за проход запись и задача только на одну копию', async () => {
+    const deps = await baseDeps();
+    const scheduler = new MemoryScheduler(new SequentialIdGenerator());
+    putFile(deps, COPY, CSV);
+    await writeState(deps.state, 'prices:disk-sync', 'known', { entries: [] });
+    const result = await runPriceDiskSync(deps, scheduler);
+    expect(result).toMatchObject({ enqueued: 2 });
+    const [task, ...rest] = await scheduler.claimDue(FAR_FUTURE);
+    expect(rest).toHaveLength(0);
+    const runs = [
+      await readDiskRun(deps.state, THREAD),
+      await readDiskRun(deps.state, diskSyncThreadId(COPY)),
+    ].filter((run) => run !== null);
+    expect(runs).toHaveLength(1);
+    expect(task?.payload).toContain(diskSyncThreadId(runs[0]?.path ?? ''));
+  });
+
+  test('содержимое записано под другим путём: итог written, повтора нет', async () => {
+    const deps = await baseDeps();
+    const scheduler = new MemoryScheduler(new SequentialIdGenerator());
+    putFile(deps, COPY, CSV);
+    const hash = await fileHash(deps);
+    const ids = { threadId: 'x', agentId: PRICES_AGENT_ID, operationId: '1' };
+    await savePriceImport.execute(
+      {
+        path: PATH,
+        supplierId: SUPPLIER_ID,
+        fileHash: hash,
+        headerRows: 1,
+        columns: { name: 0, price: 1 },
+      },
+      deps,
+      { ...createToolContext(ids), initiator: { kind: 'user', userId: 'u' } },
+    );
+    const copyThread = diskSyncThreadId(COPY);
+    await startDiskRun(deps.state, { path: COPY, hash }, deps.clock.now().toISOString());
+    await settleDiskRun(deps, scheduler, copyThread, 'x', { attempt: 1 });
+    expect(await readDiskRun(deps.state, copyThread)).toMatchObject({ status: 'written' });
+    expect(await scheduler.claimDue(FAR_FUTURE)).toHaveLength(0);
+    expect(messages(deps)).toHaveLength(0);
+  });
+});
+
+describe('R5: переименование между попытками', () => {
+  const RENAMED = 'МеталлТорг/прайс новый.csv';
+
+  test('файл найден по содержимому: повтор под новым путём, старая запись закрыта', async () => {
+    const deps = await baseDeps();
+    const scheduler = new MemoryScheduler(new SequentialIdGenerator());
+    const hash = await fileHash(deps);
+    await startDiskRun(deps.state, { path: PATH, hash }, deps.clock.now().toISOString());
+    (deps.files as MemoryFileSource).remove(PATH);
+    putFile(deps, RENAMED, CSV);
+    await settleDiskRun(deps, scheduler, THREAD, 'x', { attempt: 1, hash });
+    const renamed = diskSyncThreadId(RENAMED);
+    expect(await readDiskRun(deps.state, renamed)).toMatchObject({
+      path: RENAMED,
+      attempt: 2,
+      status: 'queued',
+    });
+    expect(await readDiskRun(deps.state, THREAD)).toMatchObject({ status: 'reported' });
+    const tasks = await scheduler.claimDue(FAR_FUTURE);
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]?.payload).toContain(renamed);
+  });
+});
+
+describe('R5: ход по прежнему содержимому не закрывает запись нового', () => {
+  const context = {
+    ...createToolContext({ threadId: THREAD, agentId: PRICES_AGENT_ID, operationId: '1' }),
+    initiator: { kind: 'scheduler' as const },
+  };
+
+  async function changed(deps: FullPricesDeps): Promise<void> {
+    putFile(deps, PATH, priceCsv([['Болт', 99]]));
+    const hash = await fileHash(deps);
+    await startDiskRun(deps.state, { path: PATH, hash }, deps.clock.now().toISOString());
+  }
+
+  test('запись прежнего прайса', async () => {
+    const deps = await baseDeps();
+    const hash = await fileHash(deps);
+    await stagePriceRows.execute(
+      {
+        path: PATH,
+        supplierId: SUPPLIER_ID,
+        headerRows: 1,
+        columns: { name: 0, price: 1 },
+        reset: true,
+      },
+      deps,
+      context,
+    );
+    await changed(deps);
+    await commitPriceImport.execute({ supplierId: SUPPLIER_ID, fileHash: hash }, deps, context);
+    expect(await readDiskRun(deps.state, THREAD)).toMatchObject({ status: 'queued' });
+  });
+
+  test('отчёт о прежнем прайсе', async () => {
+    const deps = await baseDeps();
+    const hash = await fileHash(deps);
+    await changed(deps);
+    await reportToManager.execute(
+      {
+        kind: 'needs_review',
+        path: fileRefOf(PATH, deps.fileRefSecret),
+        fileHash: hash,
+        updated: 0,
+        needsReview: 0,
+        issueCodes: ['duplicate_row'],
+      },
+      deps,
+      context,
+    );
+    expect(await readDiskRun(deps.state, THREAD)).toMatchObject({ status: 'queued' });
+  });
+});
+
 describe('S6: запись идёт до постановки и отправки, сбой второго действия повторяется', () => {
   async function queuedRun() {
     const deps = await baseDeps();
@@ -686,7 +880,8 @@ describe.skipIf(url === undefined)('S5 на настоящем Postgres (баз�
           state: deps.state,
           log: (event) => void events.push(event),
           signal: async (code) => void signals.push(code),
-          settleBackground: (ids) => settleBackgroundRuns(deps, scheduler, ids, 'x'),
+          settleBackground: (suspended) =>
+            settleBackgroundRuns(deps, scheduler, [], 'x', suspended),
         },
         now,
       );

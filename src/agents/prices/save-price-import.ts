@@ -63,10 +63,10 @@ export async function recordWritten(
   threadId: string,
   status: ImportWriteResult['status'],
   items: readonly PriceItem[],
-  target: { supplierId: string; path?: string | undefined },
+  target: { supplierId: string; path?: string | undefined; hash?: string | undefined },
 ): Promise<void> {
   if (status !== 'written') return;
-  await markDiskRun(deps, threadId, 'written');
+  await markDiskRun(deps, threadId, 'written', { hash: target.hash });
   const forms = countPriceForms(items);
   await recordDiskSyncOutcome(deps, threadId, {
     status: 'written',
@@ -246,6 +246,7 @@ export const savePriceImport = defineTool<SavePriceImportInput, PriceImportOutpu
     await recordWritten(deps, context.threadId, result.status, candidate.items, {
       supplierId: input.supplierId,
       path: candidate.sourceFile,
+      hash: table.source.hash,
     });
     return importOutput(input.supplierId, candidate.items.length, result, currencyWarnings);
   },

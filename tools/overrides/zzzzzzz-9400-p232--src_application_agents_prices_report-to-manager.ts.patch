@@ -14,7 +14,7 @@
        return { delivered: false, inSummary: true };
      }
      // Записанный по расписанию прайс с диска - не повод писать; сбои (не загружен) сообщаются.
-@@ -132,10 +134,19 @@
+@@ -132,10 +134,20 @@
      await recordWorkOwner(deps.state, subject, context, deps.log);
      await deps.chat.reply(await workRecipient(deps, subject), { text }, reportKey(input));
      if (input.kind === 'unknown_sender') await markUnknownReported(input, deps, context);
@@ -28,7 +28,8 @@
 + * не записав, и файл пропал бы молча. Записанный прайс уже помечен written (recordWritten).
 + */
 +async function markReported(input: ReportInput, deps: PricesDeps, threadId: string): Promise<void> {
-+  if (input.kind !== 'import_done') await markDiskRun(deps, threadId, 'reported');
++  if (input.kind === 'import_done') return;
++  await markDiskRun(deps, threadId, 'reported', { hash: input.fileHash });
 +}
 +
  /** Виды итога, при которых файл не записан: попадают в сводку с причиной. */

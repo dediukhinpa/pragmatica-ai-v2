@@ -170,6 +170,8 @@ export const commitPriceImport = defineTool<CommitInput, PriceImportOutput, Pric
     await recordWritten(deps, context.threadId, result.status, candidate.items, {
       supplierId: input.supplierId,
       path: candidate.sourceFile,
+      // Набор собран из файла с этим отпечатком: запись нового содержимого не закрывается.
+      hash: input.fileHash,
     });
     return importOutput(input.supplierId, candidate.items.length, result);
   },
