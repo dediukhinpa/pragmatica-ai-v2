@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { countPriceForms, type PriceItem } from '../../kit/domain/models';
 import { type ValidationIssue } from '@business-ai/core';
+import { markDiskRun } from '../../price-disk-run';
 import { schemaValidator, type AgentValidator } from '@business-ai/core';
 import { defineTool, type ToolContext } from '@business-ai/core';
 import { mailboxThreadScope } from '@business-ai/core';
@@ -62,9 +63,10 @@ export async function recordWritten(
   threadId: string,
   status: ImportWriteResult['status'],
   items: readonly PriceItem[],
-  target: { supplierId: string; path?: string | undefined },
+  target: { supplierId: string; path?: string | undefined; hash?: string | undefined },
 ): Promise<void> {
   if (status !== 'written') return;
+  await markDiskRun(deps, threadId, 'written', { hash: target.hash });
   const forms = countPriceForms(items);
   await recordDiskSyncOutcome(deps, threadId, {
     status: 'written',
@@ -244,6 +246,7 @@ export const savePriceImport = defineTool<SavePriceImportInput, PriceImportOutpu
     await recordWritten(deps, context.threadId, result.status, candidate.items, {
       supplierId: input.supplierId,
       path: candidate.sourceFile,
+      hash: table.source.hash,
     });
     return importOutput(input.supplierId, candidate.items.length, result, currencyWarnings);
   },

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { markDiskRun } from '../../price-disk-run';
 import { intakeFileName, isIntakePath } from '@business-ai/core';
 import { defineTool } from '@business-ai/core';
 import { baseName, mailboxThreadScope, recordWorkOwner } from '@business-ai/core';
@@ -116,6 +117,7 @@ export const reportToManager = defineTool<
     // Скрипт пробовали и он не помог: пометка в итоге и в сводке первичного импорта.
     const scriptFailed = SKIP_KINDS.has(input.kind) && context.scriptTurn?.didNotHelp() === true;
     if (await recordSkipped(input, deps, context.threadId, scriptFailed)) {
+      await markReported(input, deps, context.threadId);
       return { delivered: false, inSummary: true };
     }
     // Записанный по расписанию прайс с диска - не повод писать; сбои (не загружен) сообщаются.
@@ -132,9 +134,19 @@ export const reportToManager = defineTool<
     await recordWorkOwner(deps.state, subject, context, deps.log);
     await deps.chat.reply(await workRecipient(deps, subject), { text }, reportKey(input));
     if (input.kind === 'unknown_sender') await markUnknownReported(input, deps, context);
+    await markReported(input, deps, context.threadId);
     return { delivered: true };
   },
 });
+
+/**
+ * Отчёт закрывает файл диска, кроме import_done: о «загрузке» модель может отчитаться, ничего
+ * не записав, и файл пропал бы молча. Записанный прайс уже помечен written (recordWritten).
+ */
+async function markReported(input: ReportInput, deps: PricesDeps, threadId: string): Promise<void> {
+  if (input.kind === 'import_done') return;
+  await markDiskRun(deps, threadId, 'reported', { hash: input.fileHash });
+}
 
 /** Виды итога, при которых файл не записан: попадают в сводку с причиной. */
 const SKIP_KINDS: ReadonlySet<ReportKind> = new Set([

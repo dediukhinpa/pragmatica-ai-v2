@@ -22,6 +22,7 @@ import { runStalePriceFilesCheck } from './agents/prices/stale-price-files';
 import { runSupplierMailProposals } from './agents/suppliers/mail-proposals';
 import { auditChatAttachments, CHAT_ATTACHMENTS_PURGE_ACTION } from './assembly/chat-attachments';
 import type { PragmatikaConfig } from './config';
+import { settleBackgroundRuns } from './price-disk-settle';
 import { runCrmSuppliersNightly } from './crm-suppliers-nightly';
 import { runSupplierAutoEnrichTick } from './supplier-auto-enrich';
 import { PORTFOLIO_MAX_UPLOADS_PER_TICK, runPortfolioSync } from './portfolio-disk-sync';
@@ -29,6 +30,8 @@ import { pragmatikaRuntime } from './runtime';
 import { THREAD_HEALTH_DUTY, runThreadHealthDuty } from './thread-health';
 import { PRICE_DISK_SYNC_TIME_ZONE, priceDiskSyncAt } from './price-disk-schedule';
 
+/** Код причины файла, чей тред снят обязанностью мониторинга. */
+const BACKGROUND_RELEASE_CODE = 'background_released';
 /** Синхронизация цен с диска (диск - источник правды). */
 export const PRICE_DISK_SYNC_JOB = 'prices.disk-sync';
 /**
@@ -128,6 +131,14 @@ function duties(options: DefaultJobsOptions, now: Date): readonly MonitoringDuty
                   state: runtime.state,
                   log,
                   signal: (code) => signalDutyFailure(tick, THREAD_HEALTH_DUTY, code, now),
+                  settleBackground: (suspended) =>
+                    settleBackgroundRuns(
+                      prices,
+                      options.app.scheduler,
+                      [],
+                      BACKGROUND_RELEASE_CODE,
+                      suspended,
+                    ),
                 },
                 now,
               ),

@@ -6,7 +6,7 @@ import {
 } from '@business-ai/core';
 import { ACTION_WRITE_PRICE_BASE } from './access-actions';
 import { PRICES_AGENT_ID } from './agents/prices/deps';
-import { DISK_SYNC_THREAD_PREFIX } from './agents/prices/price-disk-sync';
+import { DISK_SYNC_THREAD_PREFIX } from './price-disk-run';
 
 /**
  * Право записи цен в общую базу (`prices.write_base`). Проверяется кодом в момент записи, а не

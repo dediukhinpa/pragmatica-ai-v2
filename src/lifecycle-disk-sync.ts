@@ -6,10 +6,11 @@ import {
 import { PRICES_AGENT_ID } from './agents/prices';
 import { NO_FINAL_ACTION_CODE, closeUnreportedDiskSyncRun } from './agents/prices/disk-sync-close';
 import type { PragmatikaConfig } from './config';
+import { settleDiskRun, type RunDelivery } from './price-disk-settle';
 import { pragmatikaRuntime } from './runtime';
 
 /**
- * Закрытие «неотчитанного» итога файла при импорте с диска (`closeUnreportedDiskSyncRun`) и тред
+ * Итог файла при импорте с диска (`settleDiskRun`) и тред
  * вопросов агента прайсов - через штатные точки платформы 1.0.1 (G-8): хуки манифеста
  * `jobHooks` и `waitThreadByAgentOf`. Запуск агента на файл диска - обычная задача `agent.run`.
  */
@@ -17,43 +18,52 @@ import { pragmatikaRuntime } from './runtime';
 /** Что нужно от payload задачи запуска агента. */
 interface RunPayload {
   threadId: string;
+  delivery: RunDelivery;
 }
 
-/** Тред запуска из payload; `undefined`, если payload не разбирается. */
-function threadIdOf(payload: string): string | undefined {
+/** Тред и постановка из payload; `undefined`, если payload не разбирается. */
+function runOf(payload: string): RunPayload | undefined {
   try {
     const parsed: unknown = JSON.parse(payload);
     if (typeof parsed !== 'object' || parsed === null) return undefined;
-    const { threadId } = parsed as Partial<RunPayload>;
-    return typeof threadId === 'string' ? threadId : undefined;
+    const { threadId, diskHash, diskAttempt } = parsed as Record<string, unknown>;
+    if (typeof threadId !== 'string') return undefined;
+    const hash = typeof diskHash === 'string' ? diskHash : undefined;
+    const attempt = typeof diskAttempt === 'number' ? diskAttempt : 1;
+    return { threadId, delivery: { hash, attempt } };
   } catch {
     return undefined;
   }
 }
 
 /**
- * Закрыть итог файла по треду. Хранилище и часы берутся у собранного приложения; пока оно не
- * собрано, закрывать нечего. Сбой уходит платформе: она пишет его в журнал (`job_hook_failed`) и
- * не даёт ему подменить исход задачи.
+ * Довести файл треда до итога. Зависимости берутся у собранного приложения; пока оно не
+ * собрано, делать нечего. Без зависимостей агента прайсов закрывается только итог первичного
+ * импорта. Сбой уходит платформе: она пишет его в журнал (`job_hook_failed`) и не даёт ему
+ * подменить исход задачи.
  */
-async function closeRun(threadId: string, code: string): Promise<void> {
+async function closeRun(task: { payload: string }, threadId: string, code: string): Promise<void> {
   const runtime = pragmatikaRuntime();
   if (runtime === undefined) return;
-  await closeUnreportedDiskSyncRun({ state: runtime.state, clock: runtime.clock }, threadId, code);
+  const { prices, scheduler, state, clock } = runtime;
+  if (prices === undefined) {
+    await closeUnreportedDiskSyncRun({ state, clock }, threadId, code);
+    return;
+  }
+  await settleDiskRun(prices, scheduler, threadId, code, runOf(task.payload)?.delivery);
 }
 
 /**
- * Хуки конца задач (манифест `jobHooks`). Ход закончился (тред не приостановлен), а итог файла
- * остался «в очереди» - закрыть сразу кодом `no_final_action`, а не ждать 2 часа. Воркер снял
- * задачу запуска агента (попытки кончились, ошибка неповторяемая, таймаут) - закрыть кодом
- * причины. Чужие задачи и треды (не диска) `closeUnreportedDiskSyncRun` не трогает.
+ * Хуки конца задач (манифест `jobHooks`). Ход закончился (тред не приостановлен) или воркер
+ * снял задачу запуска агента (попытки кончились, ошибка неповторяемая, таймаут) - файл треда
+ * доводится до итога (`settleDiskRun`). Чужие задачи и треды (не диска) не трогаются.
  */
 export const diskSyncJobHooks: ProjectJobHooks = {
-  afterAgentRun: ({ threadId }) => closeRun(threadId, NO_FINAL_ACTION_CODE),
+  afterAgentRun: ({ task, threadId }) => closeRun(task, threadId, NO_FINAL_ACTION_CODE),
   onJobGivenUp: async ({ task, code }) => {
     if (task.name !== AGENT_RUN_JOB) return;
-    const threadId = threadIdOf(task.payload);
-    if (threadId !== undefined) await closeRun(threadId, code);
+    const run = runOf(task.payload);
+    if (run !== undefined) await closeRun(task, run.threadId, code);
   },
 };
 

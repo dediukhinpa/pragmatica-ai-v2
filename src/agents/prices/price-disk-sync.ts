@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { FileEntry, Scheduler, WorkflowStateStore } from '@business-ai/core';
 import { baseName, failureName, readState, stableHash, writeState } from '@business-ai/core';
+import { DISK_SYNC_THREAD_PREFIX, diskSyncThreadId, startDiskRun } from '../../price-disk-run';
 import { listAllSuppliers } from '../shared/supplier-email-index';
 import { PRICES_AGENT_ID, responsibleThread, type PricesDeps } from './deps';
 import {
@@ -79,8 +80,7 @@ export const PRICE_DISK_SYNC_RUN_TASK = 'agent.run';
 /** Известный список файлов диска (ключ `known`). */
 export const PRICE_DISK_SYNC_NAMESPACE = 'prices:disk-sync';
 const KNOWN_KEY = 'known';
-/** Префикс треда запуска агента на файл с диска. */
-export const DISK_SYNC_THREAD_PREFIX = `${PRICES_AGENT_ID}-disk-sync-`;
+export { DISK_SYNC_THREAD_PREFIX, diskSyncThreadId };
 /** Отметка первичного импорта (ключ в том же пространстве): запущен ли он и дочитан ли диск. */
 const INITIAL_IMPORT_KEY = 'initial-import';
 /** Следующий свободный срок запуска агента на файл (полоса очереди прохода и догрузки). */
@@ -223,11 +223,15 @@ export function priceDiskSyncInput(
         'supplierId, поставщика не ищи и новую карточку не заводи. ';
   return (
     `Плановая синхронизация цен с диска: файл ${fileRefOf(path, fileRefSecret)} на сетевом ` +
-    'диске новый или изменён. Везде, где инструменты просят path, передавай этот ' +
-    'идентификатор как есть, ' +
-    'целиком и без изменений (это не путь, переписывать его не нужно). ' +
+    'диске новый или изменён. Передавай этот идентификатор как есть, целиком и без изменений ' +
+    '(это не путь, переписывать его не нужно): в поле path у readPriceFile, ' +
+    'normalizePriceTable, stagePriceRows, savePriceImport и reportToManager, в поле fileRef ' +
+    'у runDataScript. ' +
     'Импортируй именно этот файл в базу (readPriceFile, normalizePriceTable, savePriceImport ' +
     'или stagePriceRows + commitPriceImport) и запиши его. ' +
+    'Если названия товаров повторяются, а вес, размер или фасовка стоят в отдельном столбце, ' +
+    'укажи этот столбец в variantColumns. ' +
+    'После записи сразу закончи ход: файл изменений (sendPriceChangeFile) не готовь. ' +
     supplier +
     'Если записать нельзя (needs_review, structure_changed, скан), ничего не записывай и ' +
     'сообщи reportToManager с причиной.'
@@ -299,6 +303,9 @@ export async function runPriceDiskSync(
   }
   const taken = tick.taken;
   const slots = await reserveRunSlots(state, now, taken.length);
+  // Задача на содержимое одна (ключ по хэшу): запись итога заводится только на тот файл, чья
+  // задача ставится, иначе копия считалась бы потерянной и запускалась повторно.
+  const started = new Set<string>();
   for (const [index, { entry, supplierId, draft }] of taken.entries()) {
     const runAt = slots[index] ?? now;
     if (trackedRun !== null) {
@@ -318,7 +325,11 @@ export async function runPriceDiskSync(
       agentId: PRICES_AGENT_ID,
       threadId: diskSyncThreadId(entry.path),
       input: priceDiskSyncInput(entry.path, deps.fileRefSecret, supplierId),
+      diskHash: entry.hash,
     });
+    const file = { path: entry.path, hash: entry.hash, supplierId };
+    if (!started.has(entry.hash)) await startDiskRun(state, file, runAt.toISOString());
+    started.add(entry.hash);
     await scheduler.schedule(
       PRICE_DISK_SYNC_RUN_TASK,
       payload,
@@ -533,7 +544,7 @@ async function relocateRenamedSources(deps: PricesDeps): Promise<number> {
  * после прежнего импорта) - из происхождения импорта по имени файла: поставщик в ключе происхождения
  * бывает другим, поэтому берётся только путь.
  */
-async function sourcesWithHashes(deps: PricesDeps): Promise<SourceFileHash[]> {
+export async function sourcesWithHashes(deps: PricesDeps): Promise<SourceFileHash[]> {
   const found = await deps.prices.listSourceFileHashes();
   const withHash = new Set(found.map((source) => `${source.supplierId}\n${source.sourceFile}`));
   const bare = (await deps.prices.listPriceSources()).filter(
@@ -841,11 +852,6 @@ async function resolveTickFiles(
     }
   }
   return result;
-}
-
-/** Тред запуска агента на один файл (детерминирован по пути). */
-export function diskSyncThreadId(path: string): string {
-  return `${DISK_SYNC_THREAD_PREFIX}${stableHash([path])}`;
 }
 
 /**

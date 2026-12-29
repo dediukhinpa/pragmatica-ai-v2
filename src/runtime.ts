@@ -1,5 +1,10 @@
 import type { PortfolioSyncDeps } from './portfolio-disk-sync';
-import type { Clock, ConversationHistorySearch, WorkflowStateStore } from '@business-ai/core';
+import type {
+  Clock,
+  ConversationHistorySearch,
+  Scheduler,
+  WorkflowStateStore,
+} from '@business-ai/core';
 import type { BackgroundCommands } from './background-wiring';
 import type { ChatAttachmentArchive } from './chat-attachments';
 import type { MinpromtorgClient } from './minpromtorg-client';
@@ -55,6 +60,8 @@ export interface PragmatikaRuntime {
   state: WorkflowStateStore;
   orderCalc: OrderCalcDeps;
   prices: PricesDeps;
+  /** Очередь задач: автоповтор файла диска из хуков конца хода. */
+  scheduler?: Scheduler | undefined;
   /** Часовой пояс бизнеса (`BUSINESS_TIMEZONE`). */
   timezone: string;
   /** Предел возраста открытого заказа в сводке (`ORDER_DIGEST_OPEN_MAX_DAYS`). */

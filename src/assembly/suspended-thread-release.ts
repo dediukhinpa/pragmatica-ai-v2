@@ -1,6 +1,7 @@
 import { MastraAgentRuntime } from '@business-ai/adapters';
 import { DomainError, SessionSummarizer, toRunSpec } from '@business-ai/core';
 import { isRepeatGuardQuestion } from './repeat-call-guard';
+import { DISK_SYNC_THREAD_PREFIX } from '../agents/prices/price-disk-sync';
 import { forgetEmployeeText } from '../request-intake-grounding';
 import { pragmatikaRuntime } from '../runtime';
 import { dropSheetMode } from '../price-sheet-mode';
@@ -37,7 +38,9 @@ import type {
  *    приостановка снимается и сообщение идёт новым ходом (`run`) с новыми вложениями; настоящие
  *    вопросы агента возобновляются как раньше;
  * 4. кнопка «Новый диалог» в приостановленном треде: приостановка снимается и сессия
- *    закрывается (платформа отвечала «ждём ответа» без выхода).
+ *    закрывается (платформа отвечала «ждём ответа» без выхода);
+ * 5. плановый ход по треду синхронизации диска, закончившийся приостановкой (пакет 232): на
+ *    вопрос некому ответить, приостановка снимается, ход считается законченным.
  */
 
 /** Событие журнала: из сохранённого spec отброшены инструменты, которых нет в декларации. */
@@ -48,7 +51,7 @@ export const RELEASE_NOT_INSTALLED_EVENT = 'suspended_release_not_installed';
 export const THREAD_CONFLICT_EVENT = 'thread_conflict';
 /** Предел длины списка имён в событии журнала, знаков. */
 const NAMES_MAX_CHARS = 200;
-/** Событие журнала: приостановка снята (поле `why`: `state`, `guard` или `new_dialog`). */
+/** Событие журнала: приостановка снята (`why`: `state`, `guard`, `new_dialog`, `background`). */
 export const SUSPENSION_RELEASED_EVENT = 'suspended_thread_released';
 /** Событие журнала: починить тред не удалось (только код ошибки). */
 export const SUSPENSION_FIX_FAILED_EVENT = 'suspended_thread_fix_failed';
@@ -167,6 +170,23 @@ async function releaseGuardSuspension(
   return release(runtime, threadId, 'guard');
 }
 
+/**
+ * Итог планового хода по треду диска: приостановленный снимается и отдаётся как законченный.
+ * Снять не вышло - результат прежний, тред позже снимет обязанность мониторинга.
+ */
+async function finishBackground(
+  runtime: unknown,
+  threadId: string,
+  options: AgentRunOptions | undefined,
+  result: AgentRunResult,
+): Promise<AgentRunResult> {
+  const unattended = options?.context?.initiator?.kind === 'scheduler';
+  const background = unattended && threadId.startsWith(DISK_SYNC_THREAD_PREFIX);
+  if (!background || result.status !== 'suspended') return result;
+  const released = await release(runtime, threadId, 'background');
+  return released === undefined ? result : { ...result, status: 'completed' };
+}
+
 /** Любой `conflict` платформы. */
 function isConflict(error: unknown): boolean {
   return error instanceof DomainError && error.code === 'conflict';
@@ -194,7 +214,7 @@ function install(): void {
       note(RELEASE_NOT_INSTALLED_EVENT, { part: 'runtime' });
       return;
     }
-    proto.resume = async function releasingResume(
+    const releasingResume = async function releasingResume(
       this: AgentRuntime,
       threadId: string,
       input: string,
@@ -211,6 +231,15 @@ function install(): void {
         if (released === undefined) throw conflictNoted(error, 'resume');
         return run.call(this, released.spec, threadId, input, options);
       }
+    };
+    proto.resume = async function finishingResume(
+      this: AgentRuntime,
+      threadId: string,
+      input: string,
+      options?: AgentRunOptions,
+    ): Promise<AgentRunResult> {
+      const result = await releasingResume.call(this, threadId, input, options);
+      return finishBackground(this, threadId, options, result);
     };
     proto.streamResume = async function* releasingStreamResume(
       this: AgentRuntime,
@@ -238,7 +267,7 @@ function install(): void {
         yield* stream.call(this, released.spec, threadId, input, options);
       }
     };
-    proto.run = async function guardedRun(
+    const guardedRun = async function guardedRun(
       this: AgentRuntime,
       spec: AgentRunSpec,
       threadId: string,
@@ -253,6 +282,16 @@ function install(): void {
         }
         return run.call(this, spec, threadId, input, options);
       }
+    };
+    proto.run = async function finishingRun(
+      this: AgentRuntime,
+      spec: AgentRunSpec,
+      threadId: string,
+      input: string,
+      options?: AgentRunOptions,
+    ): Promise<AgentRunResult> {
+      const result = await guardedRun.call(this, spec, threadId, input, options);
+      return finishBackground(this, threadId, options, result);
     };
     proto.stream = async function* guardedStream(
       this: AgentRuntime,

@@ -448,6 +448,11 @@ export const PROJECT_EVENT_SEVERITY: Readonly<Record<string, Severity>> = {
   sla_check_retired: 'info',
   bitrix24_user_contact: 'info',
   price_disk_sync: 'info',
+  price_disk_run_retried: 'info',
+  price_disk_run_failed: 'serious',
+  price_disk_run_file_missing: 'warning',
+  price_disk_run_settle_failed: 'warning',
+  background_settle_failed: 'warning',
   // П.5 от 07.12: второй проход по диску, пока идёт первый, пропускается.
   price_disk_pass_busy: 'info',
   // П.4 от 07.12: сверка имени файла моделью; сбой и предел - вопрос сотруднику, не авария.
