@@ -396,4 +396,31 @@ describe('оговорка к расчёту всего столбца', () => {
     expect(price(2)).toBe(100);
     expect(price(HEAD + 2)).toBeCloseTo(220, 2);
   });
+
+  test.each([
+    'зефир не трогай, остальные подними на 10%', 'зефир не меняй, все остальное на 10% дороже',
+    'зефир не поднимай остальное на 10% дороже',
+    'подними цены на 10%\nзефир не трогай, остальное подними',
+  ])('«%s»: поднимается остальное, а не зефир', async (said) => {
+    await turn(attached(said), async () => {
+      expect((await run({ path, fills: [calc({ steps: ['+10%'], only: ZEFIR })] })).status)
+        .toBe('refused');
+      expect((await both()).status).toBe('sent');
+    });
+    expect(sent).toHaveLength(1);
+    const file = new PriceWorkbook(sent[0] ?? new Uint8Array());
+    const price = (row: number) => Number(file.cells(file.sheets[0] ?? '')
+      .find((cell) => cell.col === 3 && cell.row === row)?.value);
+    expect(price(2)).toBeCloseTo(110, 2);
+    expect(price(HEAD + 2)).toBe(200);
+  });
+
+  test.each([
+    'подними зефир на 10% и не забудь остальные', 'подними зефир на 10%, и не только остальные',
+    'подними зефир на 10%, остальное не меньше',
+  ])('«%s»: молча меняется не только зефир', async (said) => {
+    const out = await turn(attached(said), () =>
+      run({ path, fills: [calc({ steps: ['+10%'], only: ZEFIR })] }));
+    expect(out.status).toBe('refused');
+  });
 });
